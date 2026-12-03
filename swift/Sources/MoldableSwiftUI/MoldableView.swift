@@ -88,6 +88,20 @@ public struct MoldableBrowser: View {
             .navigationTitle("UIs")
         } detail: {
             MoldableView(session: session, manager: manager)
+                .toolbar {
+                    if session.offline {
+                        Label("Offline", systemImage: "icloud.slash").labelStyle(.titleAndIcon).foregroundStyle(.secondary)
+                    }
+                    if session.cache != nil {
+                        Button {
+                            Task { await session.sync() }
+                        } label: {
+                            Label("Copy for offline", systemImage: "arrow.down.circle")
+                        }
+                        .help("Keep the graph and every UI on this device, to read without the server")
+                        .disabled(session.offline)
+                    }
+                }
         }
         .task { await session.refreshListing() }
         .onChange(of: chosen) { _, name in

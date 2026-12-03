@@ -22,6 +22,9 @@
     gesture(table, tested, presentation, gesture)  what the gesture runs, or null
     menu(table, tested, presentation)              the menu it raises
     run(table, command, given, state)              what running a command does
+    applicable(source, objects)                    the document's tested translators
+                                                   answered for objects (refs), as
+                                                   the server's /api/ui-applicable
 
   What an object is, is the framework's own application's (co.fwoar.moldable.objects):
   an entity with an :object/id. An application with objects of its own builds its
@@ -100,6 +103,13 @@
   [table command given state]
   (out (loop/run (in table) (in command) (in (or given "{}")) (in (or state "{}")))))
 
+(defn ^:export applicable
+  "A UI document (its EDN text) and the objects shown (refs, JSON) -> which of its
+  tested translators apply to which ({id {ref answer}}), as JSON: what the server
+  answers, asked of the graph loaded here."
+  [source objects]
+  (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)))))
+
 (set! (.-moldableCore js/globalThis)
       #js {:load       load
            :setLibrary set-library
@@ -107,4 +117,5 @@
            :panesJSON  panes-json
            :gesture    gesture
            :menu       menu
-           :run        run})
+           :run        run
+           :applicable applicable})

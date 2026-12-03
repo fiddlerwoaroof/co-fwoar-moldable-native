@@ -11,6 +11,9 @@ public struct PaneTree: Hashable, Sendable {
     public var table: JSON
     public var problems: [JSON]
     public var regions: [String]
+    /// The document's EDN text, as the server sends it with the tree: what is kept
+    /// to draw it again offline, and what its tested translators are asked of.
+    public var source: String?
 
     public init(_ json: JSON) {
         title = json["title"]?.string ?? "Untitled UI"
@@ -19,6 +22,27 @@ public struct PaneTree: Hashable, Sendable {
         table = json["table"] ?? [:]
         problems = json["problems"]?.array ?? []
         regions = (json["regions"]?.array ?? []).compactMap(\.string)
+        source = json["source"]?.string
+    }
+
+    /// Every object a presentation in the tree stands for, as the server is asked
+    /// about it (a ref; a plain value with its mark), once each, in order.
+    public var objects: [String] {
+        var seen = Set<String>(), out: [String] = []
+        func walk(_ x: JSON) {
+            switch x {
+            case .object(let o):
+                if x.isPresentation, let object = o["object"]?.string {
+                    let key = o["value"]?.bool == true ? "=" + object : object
+                    if seen.insert(key).inserted { out.append(key) }
+                }
+                o.keys.sorted().forEach { k in if k != "table" { walk(o[k]!) } }
+            case .array(let a): a.forEach(walk)
+            default: break
+            }
+        }
+        if let root { walk(root) }
+        return out
     }
 }
 

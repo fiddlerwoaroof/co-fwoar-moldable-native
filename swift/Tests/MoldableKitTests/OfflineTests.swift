@@ -1,0 +1,112 @@
+import XCTest
+@testable import MoldableCore
+
+/// A transport that can be taken down, as a server out of reach is.
+final class Flaky: Transport, @unchecked Sendable {
+    struct Down: Error {}
+    let inner: Transport
+    var down = false
+    init(_ inner: Transport) { self.inner = inner }
+    func check() throws { if down { throw Down() } }
+    func listing() async throws -> [UIEntry] { try check(); return try await inner.listing() }
+    func panes(name: String, state: JSON) async throws -> PaneTree { try check(); return try await inner.panes(name: name, state: state) }
+    func snapshot() async throws -> String { try check(); return try await inner.snapshot() }
+    func library() async throws -> [String: String] { try check(); return try await inner.library() }
+}
+
+/// Phase 3: reading without the server. The "server" here is the core over the
+/// fixtures (LocalTransport); the session under test keeps its own copy and its own
+/// core, which starts with no graph at all.
+@MainActor
+final class OfflineTests: XCTestCase {
+    var dir: URL!
+
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("moldable-offline-\(UUID().uuidString)")
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    func server() throws -> Flaky {
+        let inputs = try Fixtures.inputs
+        var docs: [String: (title: String, source: String)] = [:]
+        for d in try Fixtures.documents() where !d.name.contains("-") { docs[d.name] = (d.name, d.source) }
+        return Flaky(LocalTransport(core: try Fixtures.core(), documents: docs,
+                                    snapshot: try XCTUnwrap(inputs["snapshot"]).serialized,
+                                    library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string)))
+    }
+
+    func testAUIIsReadFromTheCopyWhenTheServerIsOutOfReach() async throws {
+        let server = try server()
+        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        XCTAssertFalse(session.hasGraph, "nothing kept yet")
+        let kept = await session.sync()
+        XCTAssertEqual(kept, session.uis.count)
+        XCTAssertGreaterThan(kept, 5)
+        XCTAssertTrue(session.hasGraph)
+
+        await session.show("own", state: ["who": "grace"])
+        let online = try XCTUnwrap(session.tree)
+        XCTAssertFalse(session.offline)
+
+        server.down = true
+        await session.show("own", state: ["who": "grace"])
+        XCTAssertTrue(session.offline)
+        XCTAssertEqual(session.tree, online, "the copy draws what the server drew")
+        XCTAssertTrue(session.notice?.hasPrefix("offline") == true)
+
+        // and the loop goes on offline: a tap, a new state, the tree made again from the copy
+        let ada: JSON = ["eid": 3, "type": "person", "title": "Ada Lovelace", "object": "ada", "ns": "person"]
+        await session.gesture("select", on: ada)
+        XCTAssertEqual(session.state["who"], "ada")
+        XCTAssertTrue(session.offline)
+        XCTAssertEqual(session.tree?.root?.children.last?.children.first { $0.tag == "inspector" }?["inspecting"]?["ref"], "ada")
+    }
+
+    func testANewSessionReadsTheCopyKeptBefore() async throws {
+        let server = try server()
+        _ = await Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir)).sync()
+        server.down = true
+        let later = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        XCTAssertTrue(later.hasGraph)
+        await later.refreshListing()
+        XCTAssertTrue(later.offline)
+        XCTAssertTrue(later.uis.contains { $0.name == "browse" })
+        await later.show("browse")
+        XCTAssertEqual(later.tree?.title, "Browse")
+        XCTAssertNotNil(later.tree?.root)
+    }
+
+    func testTestedTranslatorsAreAnsweredOnTheDevice() async throws {
+        let server = try server()
+        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let ada: JSON = ["eid": 3, "type": "person", "title": "Ada Lovelace", "object": "ada", "ns": "person"]
+        let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
+
+        await session.show("own")
+        XCTAssertNotEqual(session.pointerDoc("describe", on: ada), "Show whom they know",
+                          "with no copy of the graph, a tested translator does not apply")
+
+        await session.sync()
+        await session.show("own")
+        XCTAssertEqual(session.tested, ["1": ["ada": true]], "only ada knows someone")
+        XCTAssertEqual(session.pointerDoc("describe", on: ada), "Show whom they know")
+        XCTAssertNotEqual(session.pointerDoc("describe", on: grace), "Show whom they know")
+    }
+
+    func testTheCacheKeepsWhatItIsGiven() throws {
+        let cache = OfflineCache(directory: dir)
+        XCTAssertNil(cache.snapshot)
+        try cache.saveSource("a/b", "{:ui/title \"x\"}")
+        XCTAssertEqual(cache.source("a/b"), "{:ui/title \"x\"}")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("documents/a").path),
+                       "a name is a file name, never a path")
+        try cache.saveListing([UIEntry(name: "n", title: "T", doc: "d")])
+        XCTAssertEqual(cache.listing, [UIEntry(name: "n", title: "T", doc: "d")])
+        try cache.clear()
+        XCTAssertNil(cache.listing)
+        XCTAssertEqual(OfflineCache.forServer(URL(string: "http://127.0.0.1:8799")!).directory.lastPathComponent, "127.0.0.1_8799_")
+    }
+}

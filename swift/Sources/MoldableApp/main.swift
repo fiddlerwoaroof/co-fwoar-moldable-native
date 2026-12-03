@@ -13,9 +13,11 @@ import MoldableSwiftUI
 func makeSession() -> Session {
     let env = ProcessInfo.processInfo.environment
     let address = CommandLine.arguments.dropFirst().first ?? env["MOLDABLE_SERVER"] ?? "http://127.0.0.1:8799"
-    let transport = HTTPTransport(base: URL(string: address)!, token: env["MOLDABLE_TOKEN"])
+    let base = URL(string: address)!
+    let transport = HTTPTransport(base: base, token: env["MOLDABLE_TOKEN"])
     do {
-        return Session(transport: transport, core: try Core())
+        // what is copied to read offline is kept per server, under Application Support
+        return Session(transport: transport, core: try Core(), cache: OfflineCache.forServer(base))
     } catch {
         fatalError("the core did not start: \(error)")
     }

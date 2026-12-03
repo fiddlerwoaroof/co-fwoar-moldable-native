@@ -1,0 +1,85 @@
+import Foundation
+
+/// A server's UIs kept on the device, to be read without it: the graph snapshot,
+/// the composite components, the listing, and the source of each UI drawn or
+/// synced. With them the core makes the same pane trees the server would, over
+/// the graph as it was when it was copied.
+///
+/// One directory per server. What is kept is what the server served to the token
+/// that asked; keep the directory as private as that token (it is under the
+/// user's Application Support, out of backups' way only if the app says so).
+public final class OfflineCache: @unchecked Sendable {
+    public let directory: URL
+    private let lock = NSLock()
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    /// The directory for a server: Application Support/MoldableKit/<host_port>.
+    public static func forServer(_ base: URL) -> OfflineCache {
+        let support = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                    appropriateFor: nil, create: true))
+            ?? FileManager.default.temporaryDirectory
+        let name = [base.host ?? "server", base.port.map(String.init) ?? "", base.path]
+            .joined(separator: "_")
+            .map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" }
+        return OfflineCache(directory: support.appendingPathComponent("MoldableKit").appendingPathComponent(String(name)))
+    }
+
+    private func url(_ name: String) -> URL { directory.appendingPathComponent(name) }
+
+    private func read(_ name: String) -> Data? {
+        lock.withLock { try? Data(contentsOf: url(name)) }
+    }
+
+    private func write(_ name: String, _ data: Data) throws {
+        try lock.withLock {
+            try FileManager.default.createDirectory(at: url(name).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url(name), options: [.atomic, .completeFileProtection])
+        }
+    }
+
+    /// A UI's name as a file name (never a path).
+    private func documentFile(_ name: String) -> String {
+        "documents/" + name.map { $0.isLetter || $0.isNumber || "-_.:".contains($0) ? String($0) : "%" + String($0.asciiValue ?? 0, radix: 16) }.joined() + ".edn"
+    }
+
+    // MARK: what is kept
+
+    public var snapshot: String? { read("graph.json").map { String(decoding: $0, as: UTF8.self) } }
+    public func saveSnapshot(_ text: String) throws { try write("graph.json", Data(text.utf8)) }
+
+    public var library: [String: String]? {
+        read("library.json").flatMap { try? JSON.parse($0) }?.object?.compactMapValues(\.string)
+    }
+    public func saveLibrary(_ sources: [String: String]) throws {
+        try write("library.json", Data(JSON.object(sources.mapValues(JSON.string)).serialized.utf8))
+    }
+
+    public var listing: [UIEntry]? {
+        guard let a = read("listing.json").flatMap({ try? JSON.parse($0) })?.array else { return nil }
+        return a.compactMap { u in u["name"]?.string.map { UIEntry(name: $0, title: u["title"]?.string ?? $0, doc: u["doc"]?.string ?? "") } }
+    }
+    public func saveListing(_ uis: [UIEntry]) throws {
+        let json = JSON.array(uis.map { ["name": .string($0.name), "title": .string($0.title), "doc": .string($0.doc)] })
+        try write("listing.json", Data(json.serialized.utf8))
+    }
+
+    public func source(_ name: String) -> String? {
+        read(documentFile(name)).map { String(decoding: $0, as: UTF8.self) }
+    }
+    public func saveSource(_ name: String, _ text: String) throws { try write(documentFile(name), Data(text.utf8)) }
+
+    /// When the graph was last copied.
+    public var syncedAt: Date? {
+        lock.withLock { (try? FileManager.default.attributesOfItem(atPath: url("graph.json").path))?[.modificationDate] as? Date }
+    }
+
+    /// Forget everything kept for this server.
+    public func clear() throws {
+        try lock.withLock {
+            if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+        }
+    }
+}

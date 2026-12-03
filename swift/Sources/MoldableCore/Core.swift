@@ -78,6 +78,13 @@ public final class Core {
         try json("menu", [table.serialized, tested.serialized, presentation.serialized]).array ?? []
     }
 
+    /// Which of a document's tested translators (a `:when` or `:value` query) apply to
+    /// which objects (refs): {id {ref answer}}, as the server's /api/ui-applicable
+    /// answers, asked of the graph loaded here.
+    public func applicable(source: String, objects: [String]) throws -> JSON {
+        try json("applicable", [source, JSON.array(objects.map(JSON.string)).serialized])
+    }
+
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host),
     /// or {"wanting" {"arg" "type" "index" "doc"}}, or {"unknown" name}.
     public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON) throws -> JSON {

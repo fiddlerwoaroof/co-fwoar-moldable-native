@@ -45,7 +45,10 @@
                   :there  {:query [:find ?p :in $ ?w :where [?p :object/links ?w]] :inputs [[:state :where]]}
                   :years  {:query [:find ?b :where [_ :person/born ?b]]}}
      :ui/commands {:pick {:doc "Show whom they know" :args [[:who :person]] :do [[:set :who :who]]}}
-     :ui/translators [{:from :person :gesture :select :command [:pick :object]}]
+     :ui/translators [{:from :person :gesture :select :command [:pick :object]}
+                      ;; tested: only someone who knows someone
+                      {:from :person :gesture :describe :command [:pick :object]
+                       :when [:find ?k . :in $ ?p :where [?p :object/links ?k]]}]
      :ui/layout [:stack {}
                  [:heading {:level 2} "People"]
                  [:text "Who knows whom."]
@@ -109,6 +112,32 @@
         (when-not (zero? (.waitFor p)) (throw (ex-info (str "node failed: " err) {})))
         (json/read-str out))
       (finally (.delete inputs)))))
+
+(defn- applicable-in-the-core
+  "What the core answers for the own document's tested translators."
+  [refs]
+  (let [inputs (java.io.File/createTempFile "applicable" ".json")
+        script (java.io.File/createTempFile "applicable" ".mjs")]
+    (try
+      (spit inputs (json/write-str {"snapshot" {"db" (d/serializable db) "schema" schema}
+                                    "source" own-document "refs" refs}))
+      (spit script (str "import fs from 'node:fs'; import vm from 'node:vm';\n"
+                        "vm.runInThisContext(fs.readFileSync(process.argv[2], 'utf8'));\n"
+                        "const i = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));\n"
+                        "moldableCore.load(JSON.stringify(i.snapshot));\n"
+                        "process.stdout.write(moldableCore.applicable(i.source, JSON.stringify(i.refs)));\n"))
+      (let [p   (.start (ProcessBuilder. ["node" (str script) "resources/co/fwoar/moldable_native/moldable-core.js" (str inputs)]))
+            out (slurp (.getInputStream p))]
+        (.waitFor p)
+        (json/read-str out))
+      (finally (.delete inputs) (.delete script)))))
+
+(deftest the-core-tests-translators-as-the-server-does
+  (g/adapt! objects/adapter)
+  (let [refs  ["ada" "grace" "london" "nobody"]
+        here  (-> (ui/applicable {:db db :schema schema} (ui/parse own-document) refs) json/write-str json/read-str)]
+    (is (= {"1" {"ada" true}} here) "only ada knows someone")
+    (is (= here (applicable-in-the-core refs)))))
 
 (deftest the-core-makes-the-servers-pane-trees
   (g/adapt! objects/adapter)

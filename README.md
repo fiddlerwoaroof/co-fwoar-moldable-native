@@ -32,6 +32,7 @@ moldableCore.panesJSON(source, state) // the same, as a JSON string
 moldableCore.gesture(table, tested, presentation, gesture) // what a gesture runs (JSON text in and out)
 moldableCore.menu(table, tested, presentation)              // the menu it raises
 moldableCore.run(table, command, given, state)              // what running a command does
+moldableCore.applicable(source, objects)                    // tested translators, answered here
 ```
 
 The last three are the command loop (`co.fwoar.moldable-native.loop`, portable): the
@@ -50,16 +51,17 @@ plain script, as JavaScriptCore evaluates it) must equal the server's.
 
 | Target | What it holds |
 |---|---|
-| `MoldableCore` | the JSON model and the pane tree, the core in JavaScriptCore (`Core`), `HTTPTransport` and `LocalTransport`, and `Session`: the one command loop a window's views go through |
+| `MoldableCore` | the JSON model and the pane tree, the core in JavaScriptCore (`Core`), `HTTPTransport` and `LocalTransport`, `OfflineCache` (a server's graph, components and UIs kept on the device), and `Session`: the one command loop a window's views go through, which reads from the copy when the server is out of reach |
 | `MoldableSwiftUI` | the SwiftUI port: its `FrameManager` (`register(tag) { pane, ctx in … }`), a concrete pane for each of the framework's native panes, presentations (a tap is `select`, the context menu — a right click, a long press — is the core's menu), the HTML island |
 | `moldable-app` | the generic Mac app: a server's UIs in a sidebar, the one chosen drawn |
 
 Its tests run the core in JavaScriptCore over `Tests/MoldableKitTests/Fixtures/` (the
 conformance test's documents: the trees must be the server's), drive taps through a
 session, draw a document to an image, and, where `MOLDABLE_SERVER` names a server,
-draw every UI it serves and tap one over HTTP.
+draw every UI it serves, tap one over HTTP, copy them all and draw them again with the
+server out of reach.
 
-To come: the AppKit port, iOS layouts, the wiki's app, and the transport over Iroh.
+To come: iOS layouts and the wiki's app, the AppKit port, and the transport over Iroh.
 
 ## Building and testing
 

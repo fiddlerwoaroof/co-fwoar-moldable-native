@@ -39,6 +39,26 @@ final class ServerTests: XCTestCase {
         }
         print("drawn: \(session.uis.count) UIs, \(native) native panes, islands \(islands)")
 
+        // offline: copied, then drawn from the copy with the server out of reach
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("moldable-server-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let flaky = Flaky(HTTPTransport(base: base, token: ProcessInfo.processInfo.environment["MOLDABLE_TOKEN"]))
+        let reader = Session(transport: flaky, core: try Core(), cache: OfflineCache(directory: dir))
+        let kept = await reader.sync()
+        XCTAssertEqual(kept, session.uis.count, reader.notice ?? "")
+        var online: [String: PaneTree] = [:]
+        for ui in reader.uis { await reader.show(ui.name); online[ui.name] = reader.tree }
+        flaky.down = true
+        var same: [String] = [], differ: [String] = []
+        for ui in reader.uis {
+            await reader.show(ui.name)
+            XCTAssertTrue(reader.offline, ui.name)
+            XCTAssertNotNil(reader.tree?.root, "\(ui.name) is drawn offline: \(reader.notice ?? "")")
+            (reader.tree == online[ui.name] ? { same.append(ui.name) } : { differ.append(ui.name) })()
+        }
+        print("offline: \(kept) UIs copied; the same as online: \(same); differing (capabilities only the server has): \(differ)")
+        flaky.down = false
+
         // a tap over HTTP: in Browse, a type tapped fills the views waiting for one
         if session.uis.contains(where: { $0.name == "browse" }) {
             await session.show("browse")

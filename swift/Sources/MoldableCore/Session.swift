@@ -9,11 +9,22 @@ import Observation
 /// runs and what a command does to the state; the session applies the state, asks
 /// the transport for the tree again when the state changed, and does the effects
 /// left for the host — showing another UI here; the rest are said, not done yet.
+///
+/// Given an `OfflineCache`, it reads without the server: `sync()` copies the graph,
+/// the components, the listing and every UI's source; each UI drawn online keeps its
+/// source too. When the server cannot be reached, the core draws the tree from the
+/// copy (`offline` says so). Either way the document's tested translators are
+/// answered by the core over the copy of the graph, for the objects shown.
 @MainActor
 @Observable
 public final class Session {
     public let transport: Transport
     private let core: Core
+    public let cache: OfflineCache?
+    /// Whether the tree shown was drawn from the copy, the server not answering.
+    public private(set) var offline = false
+    /// Whether the core holds a copy of the graph (synced, or kept from before).
+    public private(set) var hasGraph = false
 
     public private(set) var uis: [UIEntry] = []
     public private(set) var name: String?
@@ -25,16 +36,77 @@ public final class Session {
     /// Whether a tree is being fetched.
     public private(set) var loading = false
     /// The translators that ask the graph, answered for the objects shown ({id
-    /// {object answer}}). Empty for now: those translators do not apply here yet.
-    public var tested: JSON = [:]
+    /// {object answer}}): by the core over the copy of the graph. With no copy they
+    /// do not apply.
+    public private(set) var tested: JSON = [:]
 
-    public init(transport: Transport, core: Core) {
+    public init(transport: Transport, core: Core, cache: OfflineCache? = nil) {
         self.transport = transport
         self.core = core
+        self.cache = cache
+        if let cache { hasGraph = loadCopy(cache) }
+    }
+
+    /// Give the core the copy kept: the graph and the components -> whether there was one.
+    private func loadCopy(_ cache: OfflineCache) -> Bool {
+        guard let snapshot = cache.snapshot else { return false }
+        do {
+            try core.load(snapshot: snapshot)
+            try core.setLibrary(cache.library ?? [:])
+            return true
+        } catch {
+            notice = "the copy kept could not be read: \(error)"
+            return false
+        }
     }
 
     public func refreshListing() async {
-        do { uis = try await transport.listing() } catch { notice = "could not list the UIs: \(error)" }
+        do {
+            uis = try await transport.listing()
+            try? cache?.saveListing(uis)
+        } catch {
+            if let kept = cache?.listing {
+                uis = kept
+                offline = true
+                notice = offlineNotice
+            } else {
+                notice = "could not list the UIs: \(error)"
+            }
+        }
+    }
+
+    private var offlineNotice: String {
+        let when = cache?.syncedAt.map { " of \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
+        return "offline: drawn from the copy\(when)"
+    }
+
+    /// Copy what it takes to read without the server: the graph, the components,
+    /// the listing, and every UI's source. -> how many UIs were kept.
+    @discardableResult
+    public func sync() async -> Int {
+        guard let cache else { return 0 }
+        do {
+            let snapshot = try await transport.snapshot()
+            let library = try await transport.library()
+            let listing = try await transport.listing()
+            try cache.saveSnapshot(snapshot)
+            try cache.saveLibrary(library)
+            try cache.saveListing(listing)
+            uis = listing
+            var kept = 0
+            for ui in listing {
+                if let source = try? await transport.panes(name: ui.name, state: [:]).source {
+                    try cache.saveSource(ui.name, source)
+                    kept += 1
+                }
+            }
+            hasGraph = loadCopy(cache)
+            notice = "copied \(kept) UIs to read offline"
+            return kept
+        } catch {
+            notice = "could not copy for offline: \(error)"
+            return 0
+        }
     }
 
     /// Show a UI, in its initial state (or `state` over it).
@@ -52,10 +124,36 @@ public final class Session {
         defer { loading = false }
         do {
             let tree = try await transport.panes(name: name, state: state)
-            self.tree = tree
-            state = tree.state
+            if let source = tree.source { try? cache?.saveSource(name, source) }
+            offline = false
+            shown(tree)
         } catch {
-            notice = "could not draw \(name): \(error)"
+            if hasGraph, let source = cache?.source(name) {
+                do {
+                    var tree = try core.panes(source: source, state: state)
+                    tree.source = source
+                    offline = true
+                    shown(tree)
+                    notice = offlineNotice
+                } catch {
+                    notice = "could not draw \(name) from the copy: \(error)"
+                }
+            } else {
+                notice = "could not draw \(name): \(error)"
+            }
+        }
+    }
+
+    /// A tree to show: its state taken, and its tested translators answered for the
+    /// objects in it (by the core, over the copy of the graph, where there is one).
+    private func shown(_ tree: PaneTree) {
+        self.tree = tree
+        state = tree.state
+        tested = [:]
+        let asks = (tree.table["translators"]?.array ?? []).contains { $0["tested"]?.bool == true }
+        if asks, hasGraph, let source = tree.source {
+            let objects = tree.objects
+            if !objects.isEmpty, let answer = try? core.applicable(source: source, objects: objects) { tested = answer }
         }
     }
 
