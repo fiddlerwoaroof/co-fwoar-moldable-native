@@ -84,6 +84,32 @@ final class PortTests: XCTestCase {
         XCTAssertEqual(s.state["who"], "grace")
     }
 
+    /// A document's parts are presentations: what a gesture on each does is the table's
+    /// (the framework's own translators), and the effects are done here.
+    func testADocumentsPartsAreDoneWithByTheirTranslators() async throws {
+        let s = try await session()
+        await s.show("own")
+        let heading: JSON = ["type": "heading", "object": "works", "value": true, "title": "Works"]
+        let code: JSON = ["type": "code-block", "object": "(+ 1 2)", "value": true, "title": "clojure code"]
+        let link: JSON = ["type": "link", "object": "https://example.org", "value": true, "title": "a site"]
+        // a heading: select goes to it
+        XCTAssertEqual(s.hit("select", on: heading)?["command"], ["scroll-to", "object"])
+        let before = s.pointings
+        await s.gesture("select", on: heading)
+        XCTAssertEqual(s.fragment, "works")
+        XCTAssertEqual(s.pointings, before + 1)
+        XCTAssertNil(s.notice)
+        // code: nothing on a click (its text stays selectable), copying in the menu
+        XCTAssertNil(s.hit("select", on: code))
+        XCTAssertEqual(s.menu(for: code).map { $0["command"]?[0]?.string }, ["copy-text"])
+        // a link out: opened by select, its address copied from the menu
+        XCTAssertEqual(s.hit("select", on: link)?["command"], ["open-link", "object"])
+        XCTAssertTrue(s.menu(for: link).contains { $0["command"]?[0]?.string == "copy-text" })
+        // as an address inside a run of text, it comes back whole
+        let url = try XCTUnwrap(PresentationLink.url(for: link))
+        XCTAssertEqual(PresentationLink.presentation(in: url), link)
+    }
+
     /// The pointer's line and the menu are in this platform's words.
     func testTheGesturesAreSaidInThePlatformsWords() async throws {
         let s = try await session()

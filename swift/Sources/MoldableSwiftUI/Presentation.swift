@@ -74,6 +74,71 @@ public struct PresentationView: View {
     }
 }
 
+/// A view that presents an object without being drawn as one (a document's heading,
+/// its code, a table): the same gestures as `PresentationView` — select by a click or
+/// tap where a translator offers one, the menu by a right click or a long press — on
+/// whatever the view draws.
+struct Presenting: ViewModifier {
+    let presentation: JSON
+    let ctx: PaneContext
+
+    func body(content: Content) -> some View {
+        let session = ctx.session
+        let selects = session.hit("select", on: presentation) != nil
+        let menu = session.menu(for: presentation)
+        let line = session.pointerLine(on: presentation) ?? ""
+        let tapped =
+            content
+            .contentShape(Rectangle())
+            // what is inside keeps its own gestures (selecting text) where select does nothing
+            .simultaneousGesture(
+                TapGesture().onEnded { Task { await session.gesture("select", on: presentation) } },
+                including: selects ? .all : .subviews
+            )
+            .help(line)
+            .accessibilityHint(line)
+        if menu.isEmpty {
+            tapped
+        } else {
+            tapped
+                .contextMenu { MenuItems(items: menu, presentation: presentation, session: session) }
+                .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session) }
+        }
+    }
+}
+
+extension View {
+    /// Draw this as a presentation of an object, where there is one.
+    @ViewBuilder
+    public func presenting(_ presentation: JSON?, ctx: PaneContext) -> some View {
+        if let presentation, presentation.isPresentation {
+            modifier(Presenting(presentation: presentation, ctx: ctx))
+        } else {
+            self
+        }
+    }
+}
+
+/// A presentation inside a run of text (a link): as an address, its tap is the select
+/// gesture on it (`MarkdownPane` opens these addresses through the session).
+public enum PresentationLink {
+    static let scheme = "moldable-present"
+
+    public static func url(for presentation: JSON) -> URL? {
+        var parts = URLComponents()
+        parts.scheme = scheme
+        parts.path = presentation.serialized
+        return parts.url
+    }
+
+    static func presentation(in url: URL) -> JSON? {
+        guard url.scheme == scheme, let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path else {
+            return nil
+        }
+        return try? JSON.parse(text)
+    }
+}
+
 /// The entries of a presentation's menu, each running its command (or answering the
 /// argument wanted) through the session.
 struct MenuItems: View {

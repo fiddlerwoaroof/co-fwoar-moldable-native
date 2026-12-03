@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
+
 /// One window's moldable UI: which UI is shown, the state it is in, its pane tree,
 /// and the one command loop every gesture and gadget goes through. A port's views
 /// observe it and call `gesture` and `run`; nothing else changes the state.
@@ -287,11 +293,54 @@ public final class Session {
                 await show("inspect", state: ["path": .string(object)])
                 return true
             }
+        case "navigate":
+            // its page: where a link that presents it goes (a section of it), else its
+            // address by the route table
+            if let object = arg?["object"]?.string, frame != nil {
+                return await follow(arg?["href"]?.string ?? "/" + object)
+            }
+        case "scroll-to":
+            if let target = arg?["object"]?.string ?? arg?.string {
+                point(at: target.hasPrefix("=") ? String(target.dropFirst()) : target)
+                return false
+            }
+        case "copy":
+            if let text = arg?["object"]?.string ?? arg?.string {
+                Self.copy(text.hasPrefix("=") && arg?["object"] == nil ? String(text.dropFirst()) : text)
+                notice = "copied"
+                return false
+            }
+        case "open-url":
+            if let address = arg?["object"]?.string ?? arg?.string, let url = URL(string: address), url.scheme != nil {
+                Self.open(url)
+                return false
+            }
         default:
             break
         }
         notice = "not done here yet: \(what)\(arg.map { " " + ($0["title"]?.string ?? $0["object"]?.string ?? $0.text) } ?? "")"
         return false
+    }
+}
+
+extension Session {
+    /// Text on the platform's clipboard.
+    static func copy(_ text: String) {
+        #if canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #elseif canImport(UIKit)
+        UIPasteboard.general.string = text
+        #endif
+    }
+
+    /// An address outside the application, opened by the system (a browser, mail).
+    static func open(_ url: URL) {
+        #if canImport(AppKit)
+        NSWorkspace.shared.open(url)
+        #elseif canImport(UIKit)
+        UIApplication.shared.open(url)
+        #endif
     }
 }
 

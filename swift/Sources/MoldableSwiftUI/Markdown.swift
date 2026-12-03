@@ -75,7 +75,7 @@ public struct MarkdownContext {
             return intent(intent(inner(), .code), .emphasized)
         case "a":
             var a = inner()
-            if let href = attrs["href"]?.string, let url = URL(string: href) { a.link = url }
+            if let url = link(attrs["presentation"], otherwise: attrs["href"]?.string) { a.link = url }
             return a
         case "img":
             var a = AttributedString(attrs["alt"]?.string ?? node.markdownText)
@@ -100,6 +100,13 @@ public struct MarkdownContext {
             }
             return inner()
         }
+    }
+
+    /// Where a link in the text goes: the select gesture on what it presents, where it
+    /// presents something; else its address.
+    public func link(_ presentation: JSON?, otherwise href: String?) -> URL? {
+        if let presentation, presentation.isPresentation, let url = PresentationLink.url(for: presentation) { return url }
+        return href.flatMap(URL.init(string:))
     }
 
     private func intent(_ a: AttributedString, _ i: InlinePresentationIntent) -> AttributedString {
@@ -166,6 +173,7 @@ struct MarkdownBlock: View {
                     .font(MarkdownBlock.headingFont(level))
                     .padding(.top, level <= 2 ? 8 : 4)
                     .accessibilityAddTraits(.isHeader)
+                    .presenting(attrs["presentation"], ctx: ctx.pane)
                     .id(attrs["id"]?.string ?? "")
             case "p":
                 if children.count == 1, children[0].markdownTag == "img",
@@ -207,6 +215,7 @@ struct MarkdownBlock: View {
                 SidewaysIfWide { code.fixedSize() }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 6).fill(.secondary.opacity(0.08)))
+                    .presenting(attrs["presentation"], ctx: ctx.pane)
             case "hr":
                 Divider()
             case "math-block":
@@ -216,7 +225,7 @@ struct MarkdownBlock: View {
             case "html":
                 Island(html: node.markdownText)
             case "table":
-                MarkdownTable(table: node, ctx: ctx)
+                MarkdownTable(table: node, ctx: ctx).presenting(attrs["presentation"], ctx: ctx.pane)
             default:
                 ctx.blocks(children)
             }
@@ -330,6 +339,11 @@ struct MarkdownPane: View {
                     switch url.scheme {
                     case "moldable-note":
                         ctx.session.point(at: "fn-" + (url.absoluteString.dropFirst("moldable-note:".count).removingPercentEncoding ?? ""))
+                        return .handled
+                    case PresentationLink.scheme:
+                        if let p = PresentationLink.presentation(in: url) {
+                            Task { await ctx.session.gesture("select", on: p) }
+                        }
                         return .handled
                     case "http", "https", "mailto":
                         return .systemAction
