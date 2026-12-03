@@ -29,7 +29,20 @@
       (let [m (loop/menu t {} grace)]
         (is (= "pick" (first (get (first m) "command"))))
         (is (= "click" (get (first m) "gesture")))
-        (is (= (count m) (count (distinct (map #(first (get % "command")) m)))))))))
+        (is (= (count m) (count (distinct (map #(first (get % "command")) m)))))))
+    (testing "the port's words for its gestures: in the menu and the pointer's line"
+      (let [touch {"select" "tap" "menu" "long press"}]
+        (is (= "tap" (get (first (loop/menu t {} grace nil touch)) "gesture")))
+        (is (= "person  ·  tap: Show whom they know  ·  long press: menu"
+               (loop/pointer-doc t {} grace nil touch)))
+        (is (re-find #"^person  ·  click: " (loop/pointer-doc t {} grace nil nil)) "the browser's, given none")
+        (is (nil? (loop/pointer-doc t {} year nil touch)) "nothing applies: not sensitive")))
+    (testing "while an argument is accepted, a presentation of the wanted type answers it"
+      (is (= {"command" nil "translator" -1 "doc" "Choose this"
+              "result" grace}
+             (select-keys (loop/gesture t {} grace "select" "person") ["command" "translator" "doc" "result"])))
+      (is (nil? (loop/gesture t {} london "select" "person")) "another type does not")
+      (is (re-find #"point at a person" (loop/accept-prompt "Show whom they know: who" "person"))))))
 
 (deftest running-a-command-changes-the-state-as-the-browser-does
   (g/adapt! objects/adapter)

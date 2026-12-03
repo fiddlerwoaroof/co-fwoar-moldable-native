@@ -53,6 +53,11 @@ public final class Core {
         return try JSON.parse(value.toString())
     }
 
+    private func string(_ name: String, _ args: [Any]) throws -> String? {
+        let value = try call(name, args)
+        return value.isNull || value.isUndefined ? nil : value.toString()
+    }
+
     /// The graph to draw over: a snapshot as the server writes one ({db, schema}).
     public func load(snapshot: String) throws { _ = try call("load", [snapshot]) }
 
@@ -67,15 +72,48 @@ public final class Core {
     }
 
     /// What a gesture ("select", "describe", "menu") on a presentation runs:
-    /// {"command" "translator" "doc" ["result"]}, or nil when nothing applies.
-    public func gesture(table: JSON, tested: JSON = [:], on presentation: JSON, _ gesture: String) throws -> JSON? {
-        let hit = try json("gesture", [table.serialized, tested.serialized, presentation.serialized, gesture])
+    /// {"command" "translator" "doc" ["result"]}, or nil when nothing applies. In an
+    /// input context (`accepting`: the type of an argument wanted), what answers it:
+    /// "result" is the object to give.
+    public func gesture(
+        table: JSON, tested: JSON = [:], on presentation: JSON, _ gesture: String, accepting: String? = nil
+    ) throws -> JSON? {
+        let hit = try json(
+            "gesture",
+            [table.serialized, tested.serialized, presentation.serialized, gesture, accepting.map { $0 as Any } ?? NSNull()])
         return hit.isNull ? nil : hit
     }
 
-    /// The menu a presentation raises: [{"command" "label" ["gesture"] …}], best first.
-    public func menu(table: JSON, tested: JSON = [:], on presentation: JSON) throws -> [JSON] {
-        try json("menu", [table.serialized, tested.serialized, presentation.serialized]).array ?? []
+    /// The menu a presentation raises: [{"command" "label" ["gesture"] …}], best first,
+    /// each entry's gesture in the port's words (`words`: {gesture words}).
+    public func menu(
+        table: JSON, tested: JSON = [:], on presentation: JSON, accepting: String? = nil, words: JSON? = nil
+    ) throws -> [JSON] {
+        try json(
+            "menu",
+            [
+                table.serialized, tested.serialized, presentation.serialized,
+                accepting.map { $0 as Any } ?? NSNull(), words.map { $0.serialized as Any } ?? NSNull(),
+            ]
+        ).array ?? []
+    }
+
+    /// The line said while a presentation is pointed at (hovered, or held): its type and
+    /// what each gesture would do, in the port's words -> nil when nothing applies.
+    public func pointerDoc(
+        table: JSON, tested: JSON = [:], on presentation: JSON, accepting: String? = nil, words: JSON? = nil
+    ) throws -> String? {
+        try string(
+            "pointerDoc",
+            [
+                table.serialized, tested.serialized, presentation.serialized,
+                accepting.map { $0 as Any } ?? NSNull(), words.map { $0.serialized as Any } ?? NSNull(),
+            ])
+    }
+
+    /// What to say while an argument of `type` is wanted (pointed at).
+    public func acceptPrompt(_ prompt: String, type: String) throws -> String {
+        try string("acceptPrompt", [prompt, type]) ?? prompt
     }
 
     /// Which of a document's tested translators (a `:when` or `:value` query) apply to

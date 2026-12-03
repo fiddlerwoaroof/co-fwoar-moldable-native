@@ -36,8 +36,14 @@
     eid         (assoc "eid" eid)
     (seq also)  (assoc "also" also)))
 
-(defn- env [table tested]
-  {:table table :context "command" :tested (or tested {})})
+(defn- env
+  "The interaction model's environment: the command table, the translators' tested
+  answers, the input context (\"command\" at the top level; the wanted type while an
+  argument is accepted) and the port's words for its gestures (nil: the browser's)."
+  ([table tested] (env table tested nil nil))
+  ([table tested context labels]
+   (cond-> {:table table :context (or context "command") :tested (or tested {})}
+     (map? labels) (assoc :labels labels))))
 
 (defn- hit [{:keys [t result]}]
   (cond-> {"command"     (get t "command")
@@ -51,18 +57,34 @@
   or nil when none does (the presentation is not sensitive to it). `tested` is
   the server's answer for the translators that ask the graph ({id {object
   answer}}); without it they do not apply."
-  [table tested p g]
-  (some-> (first (interact/applicable (env table tested) (presentation p) g)) hit))
+  ([table tested p g] (gesture table tested p g nil))
+  ([table tested p g context]
+   (some-> (first (interact/applicable (env table tested context nil) (presentation p) g)) hit)))
 
 (defn menu
   "The menu a presentation raises (a right click; a long press): one entry per
   command some translator offers -> [{\"command\" \"translator\" \"doc\" \"label\"
   [\"gesture\"]}], best first. \"gesture\" names how the entry is also made, where
-  that gesture runs it."
-  [table tested p]
-  (vec (for [{:keys [label gesture-label] :as item} (interact/menu-items (env table tested) (presentation p))]
-         (cond-> (assoc (hit item) "label" label)
-           gesture-label (assoc "gesture" gesture-label)))))
+  that gesture runs it, in the port's words (`labels`: {gesture words}; nil, the
+  browser's). While an argument is accepted (`context`: its type), the entries
+  are what answers it."
+  ([table tested p] (menu table tested p nil nil))
+  ([table tested p context labels]
+   (vec (for [{:keys [label gesture-label] :as item} (interact/menu-items (env table tested context labels) (presentation p))]
+          (cond-> (assoc (hit item) "label" label)
+            gesture-label (assoc "gesture" gesture-label))))))
+
+(defn pointer-doc
+  "The line said while the pointer is on a presentation (or a finger holds it): its
+  type and what each gesture would do, in the port's words (`labels`) -> nil when
+  nothing applies. While an argument is accepted (`context`), what answers it."
+  [table tested p context labels]
+  (interact/pointer-doc (env table tested context labels) (presentation p) (and context (not= "command" context))))
+
+(defn accept-prompt
+  "What to say while an argument is wanted: pointed at (an object of `type`)."
+  [prompt type]
+  (interact/accept-prompt prompt type))
 
 (def ^:private state-effects #{"set" "clear" "assign" "unassign" "drill"})
 

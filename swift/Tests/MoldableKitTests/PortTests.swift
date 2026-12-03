@@ -49,9 +49,49 @@ final class PortTests: XCTestCase {
         // a gadget: a ✕ empties the slot
         await s.run(["clear-slot", "who"])
         XCTAssertEqual(s.state["who"], .null)
-        // a command lacking a value says so, and runs nothing
+        // a command lacking a value asks for it in a sheet, and runs once it is given
         await s.run(["set-slot", "word"])
-        XCTAssertNotNil(s.notice)
+        XCTAssertEqual(s.asking?.arg, "value")
+        XCTAssertNil(s.accepting)
+        await s.answer(value: "engine")
+        XCTAssertNil(s.wanted)
+        XCTAssertEqual(s.state["word"], "=engine")
+        // given up, it runs nothing
+        await s.run(["set-slot", "word"])
+        s.cancelWanted()
+        XCTAssertNil(s.wanted)
+        XCTAssertEqual(s.state["word"], "=engine")
+    }
+
+    /// A command lacking an object: it is pointed at. While it is wanted, a gesture on
+    /// a presentation of its type answers it — and runs no command of its own — and the
+    /// menu and the pointer's line say what answers.
+    func testAnObjectWantedIsPointedAt() async throws {
+        let s = try await session()
+        await s.show("own")
+        let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
+        let london: JSON = ["eid": 5, "type": "place", "title": "London", "object": "london", "ns": "place"]
+        await s.run(["pick"])
+        XCTAssertEqual(s.accepting, "person")
+        XCTAssertTrue(s.wanted?.prompt.contains("point at a person") ?? false, s.wanted?.prompt ?? "")
+        XCTAssertNil(s.hit("select", on: london), "another type is not sensitive")
+        XCTAssertNotNil(s.pointerLine(on: grace))
+        XCTAssertFalse(s.menu(for: grace).isEmpty)
+        await s.gesture("select", on: london)
+        XCTAssertEqual(s.accepting, "person", "a click on what does not answer does nothing")
+        await s.gesture("select", on: grace)
+        XCTAssertNil(s.wanted)
+        XCTAssertEqual(s.state["who"], "grace")
+    }
+
+    /// The pointer's line and the menu are in this platform's words.
+    func testTheGesturesAreSaidInThePlatformsWords() async throws {
+        let s = try await session()
+        await s.show("own")
+        let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
+        s.gestureWords = ["select": "tap", "menu": "long press"]
+        XCTAssertEqual(s.pointerLine(on: grace), "person  ·  tap: Show whom they know  ·  long press: menu")
+        XCTAssertEqual(s.menu(for: grace).first?["gesture"], "tap")
     }
 
     /// The test document drawn, written as a PNG where $MOLDABLE_SNAPSHOTS names a

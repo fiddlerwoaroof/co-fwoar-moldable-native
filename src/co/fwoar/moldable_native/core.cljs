@@ -19,8 +19,10 @@
   and the command loop (co.fwoar.moldable-native.loop), every argument and
   answer a JSON string:
 
-    gesture(table, tested, presentation, gesture)  what the gesture runs, or null
-    menu(table, tested, presentation)              the menu it raises
+    gesture(table, tested, presentation, gesture, context)  what the gesture runs, or null
+    menu(table, tested, presentation, context, labels)       the menu it raises
+    pointerDoc(table, tested, presentation, context, labels) the line said while it is pointed at
+    acceptPrompt(prompt, type)                               what to say while an argument is wanted
     run(table, command, given, state)              what running a command does
     applicable(source, objects)                    the document's tested translators
                                                    answered for objects (refs), as
@@ -93,14 +95,26 @@
 (defn- out [x] (js/JSON.stringify (clj->js x)))
 
 (defn ^:export gesture
-  "JSON strings in, JSON out: what a gesture on a presentation runs (or null)."
-  [table tested p g]
-  (out (loop/gesture (in table) (in (or tested "{}")) (in p) g)))
+  "JSON strings in, JSON out: what a gesture on a presentation runs (or null), in an
+  input context (null: the top level; a type while an argument is accepted)."
+  [table tested p g context]
+  (out (loop/gesture (in table) (in (or tested "{}")) (in p) g context)))
 
 (defn ^:export menu
-  "JSON strings in, JSON out: the menu a presentation raises."
-  [table tested p]
-  (out (loop/menu (in table) (in (or tested "{}")) (in p))))
+  "JSON strings in, JSON out: the menu a presentation raises, in an input context,
+  its gestures in the port's words (JSON {gesture words}, or null)."
+  [table tested p context labels]
+  (out (loop/menu (in table) (in (or tested "{}")) (in p) context (some-> labels in))))
+
+(defn ^:export pointer-doc
+  "JSON strings in: the line said while a presentation is pointed at (or null)."
+  [table tested p context labels]
+  (loop/pointer-doc (in table) (in (or tested "{}")) (in p) context (some-> labels in)))
+
+(defn ^:export accept-prompt
+  "What to say while an argument of `type` is wanted."
+  [prompt type]
+  (loop/accept-prompt prompt type))
 
 (defn ^:export run
   "JSON strings in, JSON out: what running a command does to the state."
@@ -135,6 +149,8 @@
            :panesJSON  panes-json
            :gesture    gesture
            :menu       menu
+           :pointerDoc pointer-doc
+           :acceptPrompt accept-prompt
            :run        run
            :applicable applicable
            :address    address

@@ -1,0 +1,145 @@
+import MoldableCore
+import SwiftUI
+
+/// A gadget, after CLIM: the framework says what it is — its class and its callbacks,
+/// each a command (`co.fwoar.moldable.ui/gadget`) — and this port draws each class
+/// once, with its own control. A callback runs through the one command loop, as the
+/// browser's `data-command` and `data-value-command` do:
+///
+/// | class | control | callback |
+/// |---|---|---|
+/// | `push-button` | a button | `activate`, as it is |
+/// | `text-field`, `text-area` | a field (Return), an editor (Set) | `value-changed`, the text last |
+/// | `option-pane` | a menu | `value-changed`, the option's value last |
+///
+/// A text is marked a plain value ("=…") where the gadget says `plain`; an option's
+/// value carries its own mark. No pane names a command but through its gadget.
+public struct Gadget {
+    public let spec: JSON
+    public init(_ spec: JSON) { self.spec = spec }
+
+    public var kind: String { spec["class"]?.string ?? "" }
+    public var label: String? { spec["label"]?.string }
+
+    /// The command its activation runs (a push-button's).
+    public var activation: JSON? { spec["activate"] }
+
+    /// The command a new value runs: `value-changed` with the value last, marked as
+    /// the browser's command loop marks it.
+    public func changed(to value: String) -> JSON? {
+        guard let base = spec["value-changed"]?.array else { return nil }
+        let marked = spec["plain"]?.bool == true && !value.isEmpty && !value.hasPrefix("=") ? "=" + value : value
+        return .array(base + [.string(marked)])
+    }
+}
+
+extension PaneContext {
+    /// A gadget's activation, through the command loop.
+    public func activate(_ gadget: Gadget) {
+        if let command = gadget.activation { run(command) }
+    }
+
+    /// A gadget's new value, through the command loop.
+    public func change(_ gadget: Gadget, to value: String) {
+        if let command = gadget.changed(to: value) { run(command) }
+    }
+}
+
+/// A gadget drawn by its class.
+public struct GadgetView: View {
+    let gadget: Gadget
+    let label: String?
+    let ctx: PaneContext
+
+    public init(_ spec: JSON, label: String? = nil, ctx: PaneContext) {
+        gadget = Gadget(spec)
+        self.label = label
+        self.ctx = ctx
+    }
+
+    public var body: some View {
+        switch gadget.kind {
+        case "push-button":
+            Button(gadget.label ?? "") { ctx.activate(gadget) }
+        case "text-field", "text-area":
+            TextGadget(gadget: gadget, label: label, ctx: ctx).id(gadget.spec["value"]?.string)
+        case "option-pane":
+            OptionGadget(gadget: gadget, label: label, ctx: ctx)
+        default:
+            Text("a gadget this port does not draw: \(gadget.kind)").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A push-button that closes or clears something, drawn as the platform draws one: an
+/// icon, its label said to assistive technology and in its tooltip.
+struct DismissGadget: View {
+    let gadget: Gadget
+    let ctx: PaneContext
+    var symbol = "xmark"
+
+    var body: some View {
+        Button {
+            ctx.activate(gadget)
+        } label: {
+            Image(systemName: symbol)
+        }
+        .buttonStyle(.borderless)
+        .help(gadget.label ?? "")
+        .accessibilityLabel(gadget.label ?? "")
+        .fingerSized()
+    }
+}
+
+/// A text field or area: what is typed is its value, given when Return is pressed
+/// (a field) or Set is (an area). A new value from the state starts it again (the
+/// view's identity is the value), so what was typed and not given does not linger.
+private struct TextGadget: View {
+    let gadget: Gadget
+    let label: String?
+    let ctx: PaneContext
+    @State private var text: String?
+
+    var body: some View {
+        let given = gadget.spec["value"]?.string ?? ""
+        let shown = Binding<String>(get: { text ?? given }, set: { text = $0 })
+        let submit = { ctx.change(gadget, to: text ?? given) }
+        HStack {
+            if let label { Text(label).foregroundStyle(.secondary) }
+            if gadget.kind == "text-area" {
+                TextEditor(text: shown).font(.body.monospaced())
+                    .frame(minHeight: CGFloat(gadget.spec["lines"]?.number ?? 3) * 18)
+                    .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
+                Button("Set", action: submit)
+            } else {
+                TextField(gadget.spec["placeholder"]?.string ?? "", text: shown)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(submit)
+                    .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
+            }
+        }
+    }
+}
+
+/// A menu of options: choosing one gives its value; "none" is the value of choosing
+/// nothing (the browser's "—").
+private struct OptionGadget: View {
+    let gadget: Gadget
+    let label: String?
+    let ctx: PaneContext
+
+    var body: some View {
+        let options = gadget.spec["options"]?.array ?? []
+        let none = gadget.spec["none"]?.string
+        let selection = Binding<String>(
+            get: { gadget.spec["value"]?.string ?? none ?? "" },
+            set: { ctx.change(gadget, to: $0) })
+        Picker(label ?? "", selection: selection) {
+            if let none { Text("—").tag(none) }
+            ForEach(Array(options.enumerated()), id: \.offset) { _, o in
+                Text(o["text"]?.string ?? "").tag(o["value"]?.string ?? "")
+            }
+        }
+        .fixedSize()
+    }
+}

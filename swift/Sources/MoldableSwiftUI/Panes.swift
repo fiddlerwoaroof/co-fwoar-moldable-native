@@ -23,11 +23,13 @@ extension FrameManager {
         register("table") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { TablePane(pane: p, ctx: c) }) }
         register("list") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { ListPane(pane: p, ctx: c) }) }
         register("stat") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { StatPane(pane: p) }) }
-        register("choose") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { ChoosePane(pane: p, ctx: c) }) }
+        register("choose") { p, c in
+            AnyView(ViewFigure(pane: p, ctx: c) { GadgetView(p["gadget"] ?? .null, label: p["label"]?.string, ctx: c) })
+        }
         // controls
         register("value") { p, c in AnyView(ValuePane(pane: p, ctx: c)) }
-        register("button") { p, c in AnyView(ButtonPane(pane: p, ctx: c)) }
-        register("input") { p, c in AnyView(InputPane(pane: p, ctx: c)) }
+        register("button") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, ctx: c)) }
+        register("input") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, label: p["label"]?.string, ctx: c)) }
         register("inspector") { p, c in AnyView(InspectorPane(pane: p, ctx: c)) }
         register("columns") { p, c in AnyView(ColumnsPane(pane: p, ctx: c)) }
         registerFramePanes()
@@ -255,31 +257,6 @@ struct StatPane: View {
     }
 }
 
-struct ChoosePane: View {
-    let pane: JSON
-    let ctx: PaneContext
-    var body: some View {
-        let options = pane["options"]?.array ?? []
-        let command = pane["command"] ?? .null
-        let selection = Binding<String>(
-            get: { pane["selected"]?.string ?? "" },
-            set: { value in
-                if value.isEmpty, let slot = pane["slot"]?.string {
-                    ctx.run(["clear-slot", .string(slot)])
-                } else {
-                    ctx.run(.array((command.array ?? []) + [.string(value)]))
-                }
-            })
-        Picker(pane["label"]?.string ?? "", selection: selection) {
-            Text("—").tag("")
-            ForEach(Array(options.enumerated()), id: \.offset) { _, o in
-                Text(o["text"]?.string ?? "").tag(o["value"]?.string ?? "")
-            }
-        }
-        .fixedSize()
-    }
-}
-
 // MARK: controls
 
 struct ValuePane: View {
@@ -296,46 +273,7 @@ struct ValuePane: View {
                 Text(pane["empty"]?.string ?? "nothing yet").foregroundStyle(.tertiary)
             }
             if let clear = pane["clear"] {
-                Button {
-                    ctx.run(clear)
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.borderless).help("clear").accessibilityLabel("clear").fingerSized()
-            }
-        }
-    }
-}
-
-struct ButtonPane: View {
-    let pane: JSON
-    let ctx: PaneContext
-    var body: some View {
-        Button(pane["label"]?.string ?? "") { if let c = pane["command"] { ctx.run(c) } }
-    }
-}
-
-/// A text field: what is typed goes to its command as a plain value (marked "=").
-struct InputPane: View {
-    let pane: JSON
-    let ctx: PaneContext
-    @State private var text: String?
-
-    var body: some View {
-        let shown = Binding<String>(get: { text ?? pane["text"]?.string ?? "" }, set: { text = $0 })
-        let submit = {
-            let typed = (text ?? pane["text"]?.string ?? "")
-            let value = typed.hasPrefix("=") ? typed : "=" + typed
-            ctx.run(.array((pane["command"]?.array ?? []) + [.string(value)]))
-        }
-        HStack {
-            if let label = pane["label"]?.string { Text(label).foregroundStyle(.secondary) }
-            if Int(pane["lines"]?.number ?? 1) > 1 {
-                TextEditor(text: shown).font(.body.monospaced())
-                    .frame(minHeight: CGFloat(pane["lines"]?.number ?? 3) * 18)
-                Button("Set", action: submit)
-            } else {
-                TextField(pane["placeholder"]?.string ?? "", text: shown).textFieldStyle(.roundedBorder).onSubmit(submit)
+                DismissGadget(gadget: Gadget(clear), ctx: ctx, symbol: "xmark.circle.fill")
             }
         }
     }
@@ -381,13 +319,7 @@ struct InspectorPane: View {
                 HStack {
                     Text(title).font(.headline)
                     Spacer()
-                    if let clear = pane["clear"] {
-                        Button {
-                            ctx.run(clear)
-                        } label: {
-                            Image(systemName: "xmark")
-                        }.buttonStyle(.borderless).help("clear").fingerSized()
-                    }
+                    if let clear = pane["clear"] { DismissGadget(gadget: Gadget(clear), ctx: ctx) }
                 }
             }
             if let inspecting = pane["inspecting"] {
@@ -424,7 +356,7 @@ struct ColumnsPane: View {
         return VStack(alignment: .leading, spacing: 6) {
             if panes.count > 1, let back = last["close"] {
                 Button {
-                    ctx.run(back)
+                    ctx.activate(Gadget(back))
                 } label: {
                     Label(panes[panes.count - 2]["object"]?.presentationTitle ?? "back", systemImage: "chevron.backward")
                 }
@@ -432,9 +364,9 @@ struct ColumnsPane: View {
                 .fingerSized()
             } else if let close = last["close"] {
                 Button {
-                    ctx.run(close)
+                    ctx.activate(Gadget(close))
                 } label: {
-                    Label("close", systemImage: "xmark")
+                    Label(Gadget(close).label ?? "close", systemImage: "xmark")
                 }.buttonStyle(.borderless).fingerSized()
             }
             InspectedObject(inspecting: last, ctx: ctx).id(last["ref"]?.string)
@@ -448,14 +380,7 @@ struct ColumnsPane: View {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(Array(panes.enumerated()), id: \.offset) { _, p in
                     VStack(alignment: .trailing, spacing: 4) {
-                        if let close = p["close"] {
-                            Button {
-                                ctx.run(close)
-                            } label: {
-                                Image(systemName: "xmark")
-                            }
-                            .buttonStyle(.borderless).help("close").fingerSized()
-                        }
+                        if let close = p["close"] { DismissGadget(gadget: Gadget(close), ctx: ctx) }
                         InspectedObject(inspecting: p, ctx: ctx).id(p["ref"]?.string)
                     }
                     .frame(width: 300, alignment: .topLeading)

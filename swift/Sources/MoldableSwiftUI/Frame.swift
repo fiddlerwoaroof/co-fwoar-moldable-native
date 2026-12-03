@@ -225,6 +225,7 @@ public struct FramedView: View {
                     .padding(.horizontal, 12).padding(.vertical, 6)
             }
         }
+        .inputContext(session)
         if let aside {
             NavigationSplitView {
                 // the platform's own sidebar, a row for each part of the aside: it keeps
