@@ -1,0 +1,17 @@
+;; co.fwoar/moldable-native — moldable UIs drawn natively: the core a native port runs
+;; (the framework's portable code compiled for a JavaScript engine: JavaScriptCore on iOS
+;; and macOS) and, to come, the SwiftUI and AppKit ports themselves.
+;;
+;;   ./build.sh                    compile the core (resources/co/fwoar/moldable_native/moldable-core.js)
+;;   clojure -M:dev:test -e "(require 'co.fwoar.moldable-native.conformance-test) (clojure.test/run-tests 'co.fwoar.moldable-native.conformance-test)"
+;;
+;; It names the framework by the commit it was published at. Beside the framework in one
+;; repository (libs/moldable), :dev uses that copy instead.
+{:paths ["src" "resources"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.0"}
+        co.fwoar/moldable {:git/url "https://github.com/fiddlerwoaroof/co-fwoar-moldable"
+                           :git/sha "08940beccd08f48a43415433678c68d37ba283be"}}
+ :aliases {:dev  {:override-deps {co.fwoar/moldable {:local/root "../moldable"}}}
+           :test {:extra-paths ["test"]}
+           ;; compiling the core: ./build.sh
+           :cljs {:extra-deps {thheller/shadow-cljs {:mvn/version "3.5.14"}}}}}

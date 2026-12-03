@@ -1,0 +1,113 @@
+(ns co.fwoar.moldable-native.conformance-test
+  "The pane tree made by the core a native port runs (moldable-core.js, in a
+  JavaScript engine) is the one the server makes: for every document the framework
+  comes with and one that uses each native pane, over the same graph, library and
+  state, the two are equal as data. The bundle is evaluated by node as one plain
+  script, as JavaScriptCore evaluates it (test/conformance.mjs).
+
+  It tests the bundle as built: run ./build.sh first after changing the framework's
+  portable code or this library's."
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
+            [co.fwoar.moldable.builtin :as builtin]
+            [co.fwoar.moldable.graph :as g]
+            [co.fwoar.moldable.objects :as objects]
+            [co.fwoar.moldable.ui :as ui]
+            [datascript.core :as d]))
+
+(def ^:private db
+  (d/db-with (d/empty-db {:object/id    {:db/unique :db.unique/identity}
+                          :object/links {:db/valueType :db.type/ref :db/cardinality :db.cardinality/many}
+                          :type/name    {:db/unique :db.unique/identity}
+                          :type/isa     {:db/cardinality :db.cardinality/many}
+                          :entity/isa   {:db/cardinality :db.cardinality/many}})
+             [{:type/name "person"} {:type/name "place"}
+              {:db/id -1 :object/id "ada" :object/title "Ada Lovelace" :object/type "person"
+               :entity/isa ["person"] :person/born 1815 :object/links [-2 -3]}
+              {:db/id -2 :object/id "grace" :object/title "Grace Hopper" :object/type "person"
+               :entity/isa ["person"] :person/born 1906}
+              {:db/id -3 :object/id "london" :object/title "London" :object/type "place" :entity/isa ["place"]}]))
+
+(def ^:private schema
+  {":object/title" {":graph/doc" "what an object is called"}
+   ":person/born"  {":graph/doc" "the year a person was born"}})
+
+(def ^:private own-document
+  "One document using every pane the framework draws natively, a waiting source,
+  an HTML island (:markdown, :choose) and the document's own commands."
+  (pr-str
+   '{:ui/title "People"
+     :ui/state {:who "ada" :where nil}
+     :ui/sources {:people {:query [:find ?p ?b :where [?p :person/born ?b]]}
+                  :count  {:query [:find (count ?p) . :where [?p :entity/isa "person"]]}
+                  :known  {:query [:find ?k :in $ ?p :where [?p :object/links ?k]] :inputs [[:state :who]]}
+                  :there  {:query [:find ?p :in $ ?w :where [?p :object/links ?w]] :inputs [[:state :where]]}
+                  :years  {:query [:find ?b :where [_ :person/born ?b]]}}
+     :ui/commands {:pick {:doc "Show whom they know" :args [[:who :person]] :do [[:set :who :who]]}}
+     :ui/translators [{:from :person :gesture :select :command [:pick :object]}]
+     :ui/layout [:stack {}
+                 [:heading {:level 2} "People"]
+                 [:text "Who knows whom."]
+                 [:row {:ratio [2 1] :align "stretch"}
+                  [:table {:source :people :title "Born" :columns ["person" "year"]}]
+                  [:section {:title "Known"}
+                   [:list {:source :known}]
+                   [:list {:source :there}]
+                   [:list {:source :years :presents :year}]]]
+                 [:stat {:source :count :label "people"}]
+                 [:value {:slot :who :label "who"}]
+                 [:button {:command [:pick] :label "Pick"}]
+                 [:choose {:source :people :slot :who}]
+                 [:markdown {:text "Some *text*."}]]}))
+
+(defn- documents []
+  (concat (for [[n text] (merge (builtin/documents) (builtin/guide))] {"name" n "source" text "state" {}})
+          [{"name" "own" "source" own-document "state" {}}
+           {"name" "own-grace" "source" own-document "state" {"who" "grace"}}
+           {"name" "own-empty" "source" own-document "state" {"who" nil}}]))
+
+(defn- library []
+  (into {} (for [[n text] (builtin/components)
+                 :let [c (ui/parse text)] :when (empty? (ui/check-composite [:ui/components (keyword n)] (keyword n) c))]
+             [(keyword n) c])))
+
+(defn- on-the-jvm [{:strs [source state]}]
+  (-> (ui/panes {:db db :schema schema} (ui/parse source)
+                {:library (library) :state (into {} (for [[k v] state] [(keyword k) v]))})
+      json/write-str json/read-str))
+
+(defn- in-the-core [docs]
+  (let [inputs (java.io.File/createTempFile "conformance" ".json")
+        bundle "resources/co/fwoar/moldable_native/moldable-core.js"]
+    (try
+      (spit inputs (json/write-str {"snapshot" {"db" (d/serializable db) "schema" schema}
+                                    "library"  (builtin/components)
+                                    "documents" docs}))
+      (let [p   (.start (ProcessBuilder. ["node" "test/conformance.mjs" bundle (str inputs)]))
+            out (slurp (.getInputStream p))
+            err (slurp (.getErrorStream p))]
+        (when-not (zero? (.waitFor p)) (throw (ex-info (str "node failed: " err) {})))
+        (json/read-str out))
+      (finally (.delete inputs)))))
+
+(deftest the-core-makes-the-servers-pane-trees
+  (g/adapt! objects/adapter)
+  (is (.isFile (io/file "resources/co/fwoar/moldable_native/moldable-core.js")) "the core is built (./build.sh)")
+  (let [docs  (documents)
+        there (in-the-core docs)]
+    (testing "every document the framework comes with, and one that uses each native pane"
+      (is (>= (count docs) 10))
+      (doseq [{:strs [name] :as doc} docs]
+        (testing name
+          (let [here (on-the-jvm doc)]
+            (is (some? (get here "root")) "the server makes a tree")
+            (is (= here (get there name)))))))
+    (testing "the trees are not trivially equal: the own document has native panes with rows"
+      (let [root (get-in there ["own" "root"])]
+        (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown"]
+               (map #(get % "tag") (get root "children"))))
+        (is (= ["Grace Hopper" 1906] ((juxt #(get-in % [0 "title"]) second)
+                                      (first (filter #(= "grace" (get-in % [0 "object"]))
+                                                     (get-in root ["children" 2 "children" 0 "rows"]))))))
+        (is (string? (get-in root ["children" 7 "html"])) "an island carries its HTML")))))

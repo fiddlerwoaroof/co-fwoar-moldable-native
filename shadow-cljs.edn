@@ -1,0 +1,11 @@
+;; The core a native port runs: one script, evaluated by a JavaScript engine that has no
+;; page (JavaScriptCore; node in the tests). ./build.sh compiles it and installs it as
+;; resources/co/fwoar/moldable_native/moldable-core.js (committed).
+{;; Datascript reads datom fields by name; without its externs an optimized (release)
+ ;; build renames them and every query silently returns nils (the conformance test
+ ;; catches it: every value in every row comes back nil).
+ :build-defaults {:compiler-options {:externs ["datascript/externs.js"]}}
+ :builds
+ {:core {:target :browser
+         :output-dir "target/core"
+         :modules {:moldable-core {:entries [co.fwoar.moldable-native.core]}}}}}

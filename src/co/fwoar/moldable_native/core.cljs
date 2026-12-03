@@ -1,0 +1,81 @@
+(ns co.fwoar.moldable-native.core
+  "The core a native port runs: the framework's portable code (co.fwoar.moldable.ui,
+  views, graph) compiled for a JavaScript engine with no page — JavaScriptCore in
+  the iOS and macOS apps, node in this library's tests. The port draws; this
+  makes what it draws, with the same code the server uses, so a pane tree made
+  on a device cannot differ from one the server would have made.
+
+  It is one script that leaves one object on the global, `moldableCore`:
+
+    load(snapshot)          the graph: a snapshot as the server writes one
+                            ({db: datascript's serializable form, schema, built,
+                            stats}), as a JSON string or an object
+    setLibrary(sources)     the composite components to draw with: {tag: EDN text}
+    panes(source, state)    a UI document (its EDN text) in a state ({slot: value})
+                            -> its pane tree (co.fwoar.moldable.ui/panes), as an object
+    panesJSON(source, state) the same, as a JSON string (what a host bridging
+                            strings wants)
+
+  What an object is, is the framework's own application's (co.fwoar.moldable.objects):
+  an entity with an :object/id. An application with objects of its own builds its
+  own core, telling the framework what they are.
+
+  Nothing reaches outside: no fetch, no page, no clock. What a component needs from
+  elsewhere (a page's text, a search) is a capability its host will answer; until
+  then a component that needs one draws as it does wherever the capability is
+  missing."
+  (:require [co.fwoar.moldable.graph :as g]
+            [co.fwoar.moldable.objects :as objects]
+            [co.fwoar.moldable.ui :as ui]
+            [datascript.core :as d]))
+
+(g/adapt! objects/adapter)
+
+(defonce ^:private loaded (atom {:snapshot nil :library {}}))
+
+(defn- as-js [x] (if (string? x) (js/JSON.parse x) x))
+
+(defn ^:export load
+  "Take the graph to draw over (see the namespace's doc)."
+  [snapshot]
+  (let [^js snap (as-js snapshot)]
+    (swap! loaded assoc :snapshot {:db     (d/from-serializable (.-db snap))
+                                   :built  (.-built snap)
+                                   :stats  (js->clj (.-stats snap))
+                                   :schema (js->clj (or (.-schema snap) #js {}))})
+    nil))
+
+(defn ^:export set-library
+  "Take the composite components to draw with: {tag: EDN text}. One that does not
+  read or check is left out, as the server's store leaves it out."
+  [sources]
+  (swap! loaded assoc :library
+         (into {}
+               (for [[n text] (js->clj (as-js sources))
+                     :let [tag (keyword n)
+                           c   (try (ui/parse text) (catch :default _ nil))]
+                     :when (and c (empty? (ui/check-composite [:ui/components tag] tag c)))]
+                 [tag c])))
+  nil)
+
+(defn- tree [source state]
+  (let [{:keys [snapshot library]} @loaded]
+    (ui/panes snapshot (ui/parse source)
+              {:library library
+               :state   (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})))
+
+(defn ^:export panes
+  "A UI document (its EDN text) in a state -> its pane tree, as an object."
+  [source state]
+  (clj->js (tree source state)))
+
+(defn ^:export panes-json
+  "A UI document (its EDN text) in a state -> its pane tree, as a JSON string."
+  [source state]
+  (js/JSON.stringify (panes source state)))
+
+(set! (.-moldableCore js/globalThis)
+      #js {:load       load
+           :setLibrary set-library
+           :panes      panes
+           :panesJSON  panes-json})
