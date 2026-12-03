@@ -121,6 +121,13 @@
   [table frame path]
   (out (loop/address (in table) (routes/of-document (ui/parse frame)) path)))
 
+(defn ^:export executed
+  "The command table (JSON), the application's frame (its EDN text), a command that
+  has run and what it was given (JSON, as `run` takes them) -> where it is shown,
+  {\"path\" \"history\"} as JSON, or null where no route is for it."
+  [table frame command given]
+  (out (loop/executed (in table) (routes/of-document (ui/parse frame)) (in command) (in given))))
+
 (set! (.-moldableCore js/globalThis)
       #js {:load       load
            :setLibrary set-library
@@ -130,4 +137,5 @@
            :menu       menu
            :run        run
            :applicable applicable
-           :address    address})
+           :address    address
+           :executed   executed})

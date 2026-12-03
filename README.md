@@ -34,9 +34,10 @@ moldableCore.menu(table, tested, presentation)              // the menu it raise
 moldableCore.run(table, command, given, state)              // what running a command does
 moldableCore.applicable(source, objects)                    // tested translators, answered here
 moldableCore.address(table, frame, path)                    // what an address runs, by the frame's routes
+moldableCore.executed(table, frame, command, given)         // where a command that ran is shown ({path history})
 ```
 
-The last three are the command loop (`co.fwoar.moldable-native.loop`, portable): the
+The last four are the command loop (`co.fwoar.moldable-native.loop`, portable): the
 framework's interaction model decides what a tap runs; a command's state effects are
 applied, every other effect is handed back to the host, and a missing argument is
 reported rather than guessed.

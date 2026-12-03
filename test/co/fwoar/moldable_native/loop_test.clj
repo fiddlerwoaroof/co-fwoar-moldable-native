@@ -64,3 +64,21 @@
     (is (= ["show-page" "wp:Alan_Turing"] (loop/address table rows "/wp:Alan_Turing")))
     (is (= ["show-page" "source:a/b.txt"] (loop/address table rows "/source:a/b.txt")))
     (is (nil? (loop/address table [["/ui/{name}" "show-ui"]] "/elsewhere")))))
+
+(deftest a-command-run-is-shown-at-its-address
+  (let [table {"commands" {"show-page" {"args" [["page" "any"]]}
+                           "show-ui"   {"args" [["name" "any"]]}
+                           "show-home" {"args" []}
+                           "inspect"   {"args" [["object" "entity"]]}}}
+        rows  [["/" "show-home"] ["/ui" "show-ui" {:name ""}] ["/ui/{name*}" "show-ui"]
+               ["/ann:{id}" "show-annotation" {:history "replace"}] ["/{page*}" "show-page"]]]
+    (is (= {"path" "/" "history" nil} (loop/executed table rows ["show-home"] {})))
+    (is (= {"path" "/ui" "history" nil} (loop/executed table rows ["show-ui" ""] {})) "a row's fixed arguments")
+    (is (= {"path" "/ui/browse" "history" nil} (loop/executed table rows ["show-ui" "browse"] {})))
+    (is (= {"path" "/wp:Alan_Turing" "history" nil} (loop/executed table rows ["show-page" "wp:Alan_Turing"] {}))
+        "a namespace's colon is left as it is")
+    (is (= {"path" "/example-concept" "history" nil}
+           (loop/executed table rows ["show-page" "object"] {"object" {"object" "example-concept" "type" "concept"}}))
+        "an argument given by a gesture: its object")
+    (is (nil? (loop/executed table rows ["inspect" "x"] {})) "no route is for it")
+    (is (nil? (loop/executed table rows ["show-page"] {})) "an argument missing")))

@@ -132,3 +132,20 @@
   (let [path (if (and (> (count path) 1) (str/ends-with? path "/")) (subs path 0 (dec (count path))) path)]
     (when-let [{:keys [command params]} (routes/match (routes/compile-routes route-rows) path)]
       (into [command] (map (fn [[arg]] (get params arg))) (get-in table ["commands" command "args"])))))
+
+(defn executed
+  "Where a command that has run is shown, by the route table (as the browser's
+  co.fwoar.moldable.route/executed! has the address follow it): `command` as `run`
+  takes it, `given` the same -> {\"path\" \"history\"} (\"history\" \"replace\" where the
+  route says so), or nil where no route is for it or an argument is missing."
+  [table route-rows [name & supplied] given]
+  (when-let [specs (get-in table ["commands" name "args"])]
+    (let [args (into {} (map-indexed (fn [i [arg _]]
+                                       (let [v (nth supplied i nil)]
+                                         [arg (if (and (string? v) (contains? given v))
+                                                (:object (presentation (get given v)))
+                                                v)]))
+                                     specs))]
+      (when (every? some? (vals args))
+        (when-let [{:keys [path history]} (routes/path-for (routes/compile-routes route-rows) name args)]
+          {"path" path "history" history})))))

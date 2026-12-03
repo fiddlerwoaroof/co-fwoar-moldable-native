@@ -92,6 +92,13 @@ public final class Core {
         return command.isNull ? nil : command
     }
 
+    /// Where a command that has run is shown, by the frame's route table ->
+    /// {"path" "history"}, or nil where no route is for it.
+    public func executed(table: JSON, frame: String, command: JSON, given: JSON = [:]) throws -> JSON? {
+        let at = try json("executed", [table.serialized, frame, command.serialized, given.serialized])
+        return at.isNull ? nil : at
+    }
+
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host),
     /// or {"wanting" {"arg" "type" "index" "doc"}}, or {"unknown" name}.
     public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON) throws -> JSON {

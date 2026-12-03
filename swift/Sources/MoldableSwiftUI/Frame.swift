@@ -74,13 +74,11 @@ public struct SidebarSection: Sendable {
 
 public struct SidebarItem: Sendable {
     public var title: AttributedString
+    /// Where it goes: the item is chosen while the session shows this address.
     public var address: String
-    /// What the UI shown calls it (a page's ref): the item is chosen while it is shown.
-    public var key: String?
-    public init(title: AttributedString, address: String, key: String? = nil) {
+    public init(title: AttributedString, address: String) {
         self.title = title
         self.address = address
-        self.key = key
     }
 }
 
@@ -133,7 +131,9 @@ public struct FollowingScroll<Content: View>: View {
     public var body: some View {
         ScrollViewReader { proxy in
             ScrollView { content }
-                .onChange(of: session.fragment) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .top) } } }
+                .onChange(of: session.pointings) { _, _ in
+                    if let id = session.fragment { withAnimation { proxy.scrollTo(id, anchor: .top) } }
+                }
                 .onChange(of: session.tree) { _, _ in
                     if let id = session.fragment {
                         proxy.scrollTo(id, anchor: .top)
@@ -174,13 +174,15 @@ public struct FramedView: View {
         return pane.children.flatMap(flattened)
     }
 
-    /// The address of the sidebar's item for what is shown: its key is the UI's object
-    /// (the state's first value that names one, as a page's ref).
+    /// The sidebar's item for what is shown: the one whose address is the address the
+    /// session shows (its path: a fragment is a place on the page). What is shown is the
+    /// session's address, as the browser's is its location — never guessed from a UI's
+    /// state.
     func shownAddress(_ aside: JSON) -> String? {
-        let shown = Set((session.tree?.state.object ?? [:]).values.compactMap(\.string))
+        guard let shown = session.address?.split(separator: "#", maxSplits: 1).first.map(String.init) else { return nil }
         for part in FramedView.flattened(aside) {
             for section in manager.sidebar(for: part) ?? [] {
-                if let item = section.items.first(where: { $0.key.map(shown.contains) ?? false }) { return item.address }
+                if let item = section.items.first(where: { $0.address == shown }) { return item.address }
             }
         }
         return nil
@@ -241,7 +243,7 @@ public struct FramedView: View {
                 .listStyle(.sidebar)
                 // the row chosen is the UI shown (however it was reached); choosing
                 // another follows its address
-                .onChange(of: session.tree) { _, _ in chosen = shownAddress(aside) }
+                .onChange(of: session.address) { _, _ in chosen = shownAddress(aside) }
                 .onAppear { chosen = shownAddress(aside) }
                 .onChange(of: chosen) { _, address in
                     if let address, address != shownAddress(aside) { Task { _ = await session.follow(address) } }

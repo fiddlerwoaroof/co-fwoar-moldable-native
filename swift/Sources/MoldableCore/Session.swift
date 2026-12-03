@@ -49,50 +49,45 @@ public final class Session {
     /// The part of the page an address pointed at (its fragment), for the view to
     /// scroll to once it is drawn.
     public private(set) var fragment: String?
+    /// How many times something has been pointed at: a view scrolls when this changes,
+    /// so pointing at the same place again scrolls again.
+    public private(set) var pointings = 0
+    /// The address shown (its path, and its fragment if it had one), as the browser's
+    /// address bar would say it: what a link followed went to, or where the route table
+    /// shows a command that ran (`co.fwoar.moldable-native.loop/executed`). Nil before
+    /// anything is shown, or when what is shown has no address.
+    public private(set) var address: String?
+    /// The addresses shown before this one, the most recent last; and those gone back
+    /// from, to go forward to again.
+    public private(set) var backList: [String] = []
+    public private(set) var forwardList: [String] = []
+    /// The name of the application's frame document, for `loadFrame` to try again.
+    private var frameName: String?
+    /// Which redraw is the latest: an answer to an earlier one is dropped.
+    private var generation = 0
     /// Effects of the application's own, done by the app: name -> (argument) ->
     /// whether it drew a tree. Consulted before the session's own.
     public typealias Effect = @MainActor (Session, JSON?) async -> Bool
     private var effects: [String: Effect] = [:]
 
     /// Point at a part of what is drawn (a heading's id, a note): the view scrolls to it.
-    public func point(at fragment: String) { self.fragment = fragment }
+    public func point(at fragment: String) {
+        self.fragment = fragment
+        pointings += 1
+    }
 
     /// Do an effect of the application's own (`show-page`, say) when a command leaves it.
     public func handle(_ effect: String, _ perform: @escaping Effect) { effects[effect] = perform }
 
-    /// Follow a link in what is drawn: an address inside the application goes through
-    /// its route table to the command it runs, through the one loop (as the browser's
-    /// router does) -> false for an address outside it (the host opens it).
-    @discardableResult
     /// Say something under the UI (what the application could not do here).
     public func say(_ text: String) { notice = text }
 
     /// Show a tree the application made itself (what it draws with no document:
     /// the wiki's gallery of its UIs), in place of the UI shown.
     public func present(_ made: PaneTree) {
+        generation += 1
         tree = made
         fragment = nil
-    }
-
-    public func follow(_ href: String) async -> Bool {
-        guard let url = URL(string: href, relativeTo: URL(string: "app:/")) else { return false }
-        if let scheme = URL(string: href)?.scheme, scheme != "app" { return false }
-        let path = url.path.isEmpty ? "/" : url.path
-        guard let frame, let table = tree?.table else {
-            notice = "no route table to follow \(href) by"
-            return true
-        }
-        do {
-            guard let command = try core.address(table: table, frame: frame, path: path) else {
-                notice = "nothing is at \(path)"
-                return true
-            }
-            await run(command)
-            fragment = url.fragment
-        } catch {
-            notice = "\(error)"
-        }
-        return true
     }
 
     public init(transport: Transport, core: Core, cache: OfflineCache? = nil) {
@@ -173,17 +168,23 @@ public final class Session {
         await redraw()
     }
 
-    /// Ask for the tree again, in the state the session holds.
+    /// Ask for the tree again, in the state the session holds. Only the latest redraw's
+    /// answer is shown: one that comes after a later redraw began is dropped.
     public func redraw() async {
         guard let name else { return }
+        generation += 1
+        let mine = generation
+        let state = self.state
         loading = true
-        defer { loading = false }
+        defer { if mine == generation { loading = false } }
         do {
             let tree = try await transport.panes(name: name, state: state)
+            guard mine == generation else { return }
             if let source = tree.source { try? cache?.saveSource(name, source) }
             offline = false
             shown(tree)
         } catch {
+            guard mine == generation else { return }
             if hasGraph, let source = cache?.source(name) {
                 do {
                     var tree = try core.panes(source: source, state: state)
@@ -239,9 +240,15 @@ public final class Session {
     }
 
     /// Run a command `[name arg ...]`; an argument naming a key of `given` is what
-    /// it holds (a translator's "object": the presentation it fired on).
+    /// it holds (a translator's "object": the presentation it fired on). A command the
+    /// route table has a row for is shown at its address, as the browser's address
+    /// follows it (unless it was run for an address).
     public func run(_ command: JSON, given: [String: JSON] = [:]) async {
-        guard let table = tree?.table else { return }
+        guard let table = tree?.table ?? frameTree?.table else { return }
+        await run(command, given: given, table: table, fromAddress: false)
+    }
+
+    private func run(_ command: JSON, given: [String: JSON] = [:], table: JSON, fromAddress: Bool) async {
         do {
             let out = try core.run(table: table, command: command, given: .object(given), state: state)
             if let wanting = out["wanting"] {
@@ -262,6 +269,16 @@ public final class Session {
                 shown = await perform(effect) || shown
             }
             if out["changed"]?.bool == true && !shown { await redraw() }
+            if !fromAddress, let frame,
+                let at = try? core.executed(table: table, frame: frame, command: command, given: .object(given)),
+                let path = at["path"]?.string, path != address
+            {
+                if at["history"]?.string != "replace", let address {
+                    backList.append(address)
+                    forwardList = []
+                }
+                address = path
+            }
         } catch {
             notice = "\(error)"
         }
@@ -289,5 +306,104 @@ public final class Session {
         }
         notice = "not done here yet: \(what)\(arg.map { " " + ($0["title"]?.string ?? $0["object"]?.string ?? $0.text) } ?? "")"
         return false
+    }
+}
+
+// MARK: - Addresses: the frame, links, back and forward
+
+extension Session {
+    /// Load the application's frame document (`name`: the wiki's shell): its route
+    /// table, and its own pane tree to draw pages in. Its source is kept to read
+    /// offline; when the server does not answer, the frame is drawn from the copy.
+    /// -> whether there is a frame. Following a link tries again while there is none.
+    @discardableResult
+    public func loadFrame(_ name: String) async -> Bool {
+        frameName = name
+        do {
+            let made = try await transport.panes(name: name, state: [:])
+            if let source = made.source { try? cache?.saveSource(name, source) }
+            frame = made.source
+            frameTree = made
+            return true
+        } catch {
+            if hasGraph, let source = cache?.source(name), let made = try? core.panes(source: source) {
+                var made = made
+                made.source = source
+                frame = source
+                frameTree = made
+                return true
+            }
+            notice = "could not load the frame (\(name)): \(error)"
+            return false
+        }
+    }
+
+    /// Follow a link in what is drawn: an address inside the application goes through
+    /// its route table to the command it runs, through the one loop (as the browser's
+    /// router does), and becomes the address shown, the one before it kept to go back
+    /// to; a link to a place in what is shown (`#id`) is pointed at, nothing run.
+    /// -> false for an address outside the application (the host opens it).
+    @discardableResult
+    public func follow(_ href: String) async -> Bool {
+        if href.hasPrefix("#") {
+            point(at: String(href.dropFirst()).removingPercentEncoding ?? String(href.dropFirst()))
+            return true
+        }
+        guard let url = URL(string: href, relativeTo: URL(string: "app:/")) else { return false }
+        if let scheme = URL(string: href)?.scheme, scheme != "app" { return false }
+        let path = url.path.isEmpty ? "/" : url.path
+        let shownAt = path + (url.fragment.map { "#" + $0 } ?? "")
+        let previous = address
+        guard await go(to: shownAt) else { return true }
+        if let previous, previous != shownAt {
+            backList.append(previous)
+            forwardList = []
+        }
+        return true
+    }
+
+    /// Back to the address shown before this one -> whether there was one.
+    @discardableResult
+    public func goBack() async -> Bool {
+        guard let previous = backList.popLast() else { return false }
+        if let address { forwardList.append(address) }
+        await go(to: previous)
+        return true
+    }
+
+    /// Forward to the address gone back from -> whether there was one.
+    @discardableResult
+    public func goForward() async -> Bool {
+        guard let next = forwardList.popLast() else { return false }
+        if let address { backList.append(address) }
+        await go(to: next)
+        return true
+    }
+
+    /// Show what an address shows (a path, and a fragment to point at), by the route
+    /// table: it becomes the address shown. -> whether something was run.
+    @discardableResult
+    private func go(to shownAt: String) async -> Bool {
+        if frame == nil, let frameName { await loadFrame(frameName) }
+        guard let url = URL(string: shownAt, relativeTo: URL(string: "app:/")) else { return false }
+        let path = (url.path.isEmpty ? "/" : url.path)
+        // before any UI is shown, the frame's own command table (its router's commands)
+        guard let frame, let table = tree?.table ?? frameTree?.table else {
+            notice = "no route table to follow \(shownAt) by"
+            return false
+        }
+        do {
+            guard let command = try core.address(table: table, frame: frame, path: path) else {
+                notice = "nothing is at \(path)"
+                return false
+            }
+            await run(command, table: table, fromAddress: true)
+            address = shownAt
+            if let fragment = url.fragment { point(at: fragment) }
+            return true
+        } catch {
+            notice = "\(error)"
+            return false
+        }
     }
 }

@@ -20,7 +20,9 @@ public struct MoldableView: View {
                 ScrollView {
                     MoldableContent(session: session, manager: manager)
                 }
-                .onChange(of: session.fragment) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .top) } } }
+                .onChange(of: session.pointings) { _, _ in
+                    if let id = session.fragment { withAnimation { proxy.scrollTo(id, anchor: .top) } }
+                }
                 .onChange(of: session.tree) { _, _ in
                     if let id = session.fragment { proxy.scrollTo(id, anchor: .top) }
                 }
