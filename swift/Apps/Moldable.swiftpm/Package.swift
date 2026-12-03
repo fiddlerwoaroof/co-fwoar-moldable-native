@@ -10,7 +10,7 @@ import AppleProductTypes
 
 let package = Package(
     name: "Moldable",
-    platforms: [.iOS("17.0")],
+    platforms: [.iOS("17.5")],
     products: [
         .iOSApplication(
             name: "Moldable",

@@ -73,7 +73,19 @@ mapper asks the local router for a mapping, so it runs only when asked:
 MOLDABLE_IROH_LIVE=1 clojure -M:dev:test -e "(require 'co.fwoar.moldable-native.iroh-test) (clojure.test/run-tests 'co.fwoar.moldable-native.iroh-test)"
 ```
 
-To come: the apps' transport over Iroh (IrohLib), and the AppKit port.
+`swift-iroh/` is **MoldableIroh**, the apps' side, a package of its own so MoldableKit
+depends on nothing: `HTTPTransport` carried over Iroh (an `HTTPExchange`, one stream per
+request), the device's key in the Keychain (`DeviceKey`), a server named by its ticket or id
+(`IrohServer`), and pairing with the code `wiki pair` shows (`PairingCode`,
+`IrohTransport.pair`). It brings in IrohLib (iroh-ffi 1.2.0, a prebuilt framework of about
+40 MB). Its live test asks a server a ticket names:
+
+```sh
+swift-iroh/swift.sh test                                   # offline: nothing bound
+MOLDABLE_IROH_TICKET=endpoint… swift-iroh/swift.sh test    # a server that serves this device
+```
+
+To come: the AppKit port.
 
 ## Building and testing
 

@@ -1,0 +1,73 @@
+import Foundation
+
+/// How a request reaches a server and its answer comes back: `URLSession` over the
+/// network (the default), or another carrier (MoldableIroh's, over an Iroh stream).
+/// The ports never know which: they talk to a `Transport`.
+public protocol HTTPExchange: Sendable {
+    /// Send one request -> (status, body).
+    func send(_ request: URLRequest) async throws -> (status: Int, body: Data)
+}
+
+/// The network, by URLSession.
+public struct URLSessionExchange: HTTPExchange {
+    public init() {}
+    public func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
+}
+
+/// HTTP/1.1 as bytes, for a carrier that has a stream and no HTTP of its own: one
+/// request per stream, its length given, the connection closed after the answer —
+/// what `co.fwoar.moldable-native.iroh` reads and writes on the server.
+public enum HTTP1 {
+    public struct Malformed: Error, CustomStringConvertible {
+        public var description: String
+    }
+
+    /// A request's bytes: its path and query only (the host is the carrier's), its
+    /// headers, a Content-Length, `Connection: close`.
+    public static func encode(_ request: URLRequest) -> Data {
+        let url = request.url
+        var target = url.map { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? $0.path } ?? "/"
+        if target.isEmpty { target = "/" }
+        if let query = url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedQuery }) {
+            target += "?" + query
+        }
+        let body = request.httpBody ?? Data()
+        var head = "\(request.httpMethod ?? "GET") \(target) HTTP/1.1\r\n"
+        var fields = request.allHTTPHeaderFields ?? [:]
+        fields.removeValue(forKey: "Content-Length")
+        fields.removeValue(forKey: "Connection")
+        if fields.keys.first(where: { $0.lowercased() == "host" }) == nil { fields["Host"] = url?.host ?? "moldable" }
+        for (name, value) in fields.sorted(by: { $0.key < $1.key }) {
+            // a header is one line: what would end it early is dropped
+            let clean = value.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+            head += "\(name): \(clean)\r\n"
+        }
+        head += "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        return Data(head.utf8) + body
+    }
+
+    /// A response's status, headers (names in lower case) and body.
+    public static func decode(_ data: Data) throws -> (status: Int, headers: [String: String], body: Data) {
+        let separator = Data("\r\n\r\n".utf8)
+        guard let end = data.range(of: separator) else { throw Malformed(description: "no end to the response's head") }
+        let head = String(decoding: data[data.startIndex..<end.lowerBound], as: UTF8.self)
+        var lines = head.components(separatedBy: "\r\n")
+        let statusLine = lines.removeFirst().split(separator: " ", maxSplits: 2)
+        guard statusLine.count >= 2, statusLine[0].hasPrefix("HTTP/1."), let status = Int(statusLine[1]) else {
+            throw Malformed(description: "not an HTTP/1.1 status line")
+        }
+        var headers: [String: String] = [:]
+        for line in lines {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        var body = data[end.upperBound...]
+        if let length = headers["content-length"].flatMap(Int.init), length <= body.count {
+            body = body.prefix(length)
+        }
+        return (status, headers, Data(body))
+    }
+}

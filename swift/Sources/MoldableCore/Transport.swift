@@ -27,20 +27,28 @@ public struct HTTPTransport: Transport {
 
     public var base: URL
     public var token: String?
+    /// How a request travels: the network by default; MoldableIroh's over Iroh.
+    public var exchange: any HTTPExchange
 
-    public init(base: URL, token: String? = nil) {
+    public init(base: URL, token: String? = nil, exchange: any HTTPExchange = URLSessionExchange()) {
         self.base = base
         self.token = token
+        self.exchange = exchange
     }
 
-    private func fetch(_ path: String, _ query: [URLQueryItem] = []) async throws -> Data {
+    private func fetch(_ path: String, _ query: [URLQueryItem] = [], method: String = "GET",
+                       body: Data? = nil, token presented: String? = nil) async throws -> Data {
         var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         parts.path = (parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path) + path
         if !query.isEmpty { parts.queryItems = query }
         var request = URLRequest(url: parts.url!)
-        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        request.httpMethod = method
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if let token = presented ?? token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (status, data) = try await exchange.send(request)
         guard status == 200 else {
             let json = (try? JSON.parse(data)) ?? .null
             throw Refused(status: status, message: json["error"]?.string ?? String(decoding: data.prefix(200), as: UTF8.self))
@@ -50,6 +58,12 @@ public struct HTTPTransport: Transport {
 
     private func get(_ path: String, _ query: [URLQueryItem] = []) async throws -> JSON {
         try JSON.parse(try await fetch(path, query))
+    }
+
+    /// POST a JSON body -> the JSON answer; `token`, when given, is presented instead of
+    /// the transport's own (a pairing token, for the one request it is good for).
+    public func post(_ path: String, _ body: JSON, token: String? = nil) async throws -> JSON {
+        try JSON.parse(try await fetch(path, method: "POST", body: Data(body.serialized.utf8), token: token))
     }
 
     /// `GET /graph.json`: served to a token that may read the whole graph.

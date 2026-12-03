@@ -11,7 +11,9 @@ import PackageDescription
 
 let package = Package(
     name: "MoldableKit",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    // (14.5 and 17.5: what IrohLib needs, so an app may use both — MoldableIroh,
+    // ../swift-iroh — though nothing here depends on it)
+    platforms: [.macOS("14.5"), .iOS("17.5")],
     products: [
         .library(name: "MoldableCore", targets: ["MoldableCore"]),
         .library(name: "MoldableSwiftUI", targets: ["MoldableSwiftUI"]),
