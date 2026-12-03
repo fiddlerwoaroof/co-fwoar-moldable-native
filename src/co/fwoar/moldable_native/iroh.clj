@@ -1,0 +1,269 @@
+(ns co.fwoar.moldable-native.iroh
+  "HTTP over Iroh, in the JVM: an Iroh endpoint (computer.iroh:iroh, the Kotlin
+  binding of iroh-ffi) that carries ordinary HTTP/1.1 — one request on each
+  bidirectional stream, the client finishing its side when the request is written —
+  to the same Ring handler the server's own port serves.
+
+  The connection proves who is connecting: an endpoint's id is the public half of
+  its secret key. The id selects a capability, and grants nothing itself:
+
+    (serve! {:handler h :authorize (fn [endpoint-id] -> {:token t} or nil) …})
+
+  A request from an endpoint `authorize` knows is given that endpoint's token as
+  its Bearer authorization, whatever the client sent (its own Authorization and
+  Cookie are dropped). A request from an endpoint it does not know reaches the
+  handler only on one of `:open` paths (pairing), with the client's own
+  authorization; anything else is refused here. Either way the handler is told the
+  endpoint under `:co.fwoar.moldable/endpoint` — a key of the request map, which
+  no HTTP client can set — so a capability's `endpoint` caveat can be checked.
+
+  An endpoint asks the network for what it needs to be reached, whatever the
+  preset: its port mapper asks the router for a port mapping (see `endpoint`), and
+  it binds an IPv6 wildcard socket beside the address given. So only the operator
+  starts one (`wiki serve --iroh`), and the loopback test runs only when asked
+  (MOLDABLE_IROH_LIVE=1).
+
+  The binding's asynchronous calls are Kotlin `suspend` functions: each takes a
+  trailing Continuation, bridged here to a future (`await`). Some carry mangled
+  names (an unsigned argument), so they are called by reflection, by name."
+  (:refer-clojure :exclude [await])
+  (:require [clojure.string :as str])
+  (:import (computer.iroh EndpointAddr EndpointBuilder EndpointId EndpointTicket RelayMode SecretKey)
+           (java.io ByteArrayInputStream ByteArrayOutputStream File InputStream)
+           (java.lang.reflect InvocationTargetException Method)
+           (java.nio.charset StandardCharsets)
+           (java.nio.file Files)
+           (java.util.concurrent CompletableFuture ExecutionException)
+           (kotlin.coroutines Continuation CoroutineContext)
+           (kotlinx.coroutines Dispatchers)
+           (kotlin.coroutines.intrinsics IntrinsicsKt)))
+
+(set! *warn-on-reflection* true)
+
+(def alpn "The protocol a moldable server's endpoint speaks." "moldable/http/1")
+
+;; ------------------------------------------------------------ the binding
+
+(defn- method ^Method [^Class c name n]
+  (or (some (fn [^Method m]
+              (when (and (= n (.getParameterCount m))
+                         (or (= name (.getName m)) (str/starts-with? (.getName m) (str name "-"))))
+                m))
+            (.getMethods c))
+      (throw (ex-info (str "no method " name " of " (.getName c)) {}))))
+
+(defn- invoke [obj name & args]
+  (try (.invoke (method (class obj) name (count args)) obj (object-array args))
+       (catch InvocationTargetException e (throw (.getCause e)))))
+
+(defn- result
+  "A Kotlin Result as it reaches a Continuation: its value, or its failure thrown."
+  [r]
+  (if (= "kotlin.Result$Failure" (.getName (class r)))
+    (throw (.get (.getField (class r) "exception") r))
+    r))
+
+(defn await
+  "Call a suspend method of `obj` by name with `args`, and wait for what it gives."
+  [obj name & args]
+  (let [p    (CompletableFuture.)
+        cont (reify Continuation
+               ;; a dispatcher of its own: the binding's futures resume here, never
+               ;; on the native library's callback thread
+               ;; a dispatcher of its own: the binding's futures resume there, never
+               ;; on the native library's callback thread (where they stall)
+               (getContext [_] ^CoroutineContext (Dispatchers/getIO))
+               (resumeWith [_ r] (try (.complete p (result r)) (catch Throwable t (.completeExceptionally p t)))))
+        r    (apply invoke obj name (concat args [cont]))]
+    (if (identical? r (IntrinsicsKt/getCOROUTINE_SUSPENDED))
+      (try (.get p) (catch ExecutionException e (throw (.getCause e))))
+      (result r))))
+
+(defn- utf8 ^bytes [^String s] (.getBytes s StandardCharsets/UTF_8))
+
+(defn secret-key
+  "A new secret key's 32 bytes."
+  ^bytes []
+  (.toBytes ^SecretKey (.generate SecretKey/Companion)))
+
+(defn endpoint-id
+  "The endpoint id (64 hex characters) a secret key's endpoint has."
+  [^bytes key]
+  (str (.public ^SecretKey (.fromBytes SecretKey/Companion key))))
+
+(defn endpoint
+  "Bind an endpoint. opts: :secret-key (bytes; else a new one), :alpns (strings),
+  :bind (\"host:port\"), :preset — :n0 (n0's relays and discovery: reachable from
+  anywhere) or :local (no relay, no discovery). Either way the native library
+  starts its port mapper, which asks the local network's router (UPnP, NAT-PMP,
+  PCP) to map a port to the endpoint; this binding has no switch for it."
+  [{:keys [secret-key alpns bind preset] :or {preset :local}}]
+  (let [b (EndpointBuilder.)]
+    (case preset
+      :n0    (.applyN0 b)
+      :local (do (.applyMinimal b) (.relayMode b (.disabled RelayMode/Companion))))
+    (when bind (.bindAddr b bind))
+    (when secret-key (.secretKey b secret-key))
+    (.alpns b (mapv utf8 alpns))
+    (await b "bind")))
+
+(defn id-ticket
+  "A ticket naming only an endpoint id: a device finds how to reach it by n0's
+  discovery. What `wiki pair` shows, made with no endpoint bound."
+  [id]
+  (str (.fromAddr EndpointTicket/Companion
+                  (EndpointAddr. (.fromString EndpointId/Companion ^String id) nil []))))
+
+(defn ticket
+  "An endpoint's ticket (its id and how to reach it), as text."
+  [ep]
+  (str (.fromAddr EndpointTicket/Companion ^EndpointAddr (invoke ep "addr"))))
+
+;; ------------------------------------------------------------ HTTP/1.1
+
+(defn- index-of ^long [^bytes bs ^bytes needle]
+  (let [n (alength needle)]
+    (loop [i 0]
+      (cond (> (+ i n) (alength bs)) -1
+            (every? #(= (aget bs (+ i %)) (aget needle %)) (range n)) i
+            :else (recur (inc i))))))
+
+(defn parse-request
+  "A request's bytes -> {:method :path :query :headers {lower-case name value} :body
+  bytes}, or nil if they are not one."
+  [^bytes bs]
+  (let [end (index-of bs (utf8 "\r\n\r\n"))]
+    (when-not (neg? end)
+      (let [[line & fields] (str/split (String. bs 0 (int end) StandardCharsets/ISO_8859_1) #"\r\n")
+            [method target] (str/split (or line "") #" ")
+            headers (reduce (fn [m field]
+                              (if-let [[_ k v] (re-matches #"([^:]+):\s*(.*)" field)]
+                                (update m (str/lower-case (str/trim k)) #(if % (str % ", " (str/trim v)) (str/trim v)))
+                                m))
+                            {} fields)
+            body (java.util.Arrays/copyOfRange bs (int (+ end 4)) (alength bs))
+            body (if-let [n (some-> (headers "content-length") parse-long)]
+                   (java.util.Arrays/copyOf body (int (min n (alength body))))
+                   body)
+            [path query] (str/split (or target "/") #"\?" 2)]
+        (when (and method target)
+          {:method method :path path :query query :headers headers :body body})))))
+
+(def ^:private reasons
+  {200 "OK" 201 "Created" 204 "No Content" 301 "Moved Permanently" 302 "Found" 304 "Not Modified"
+   400 "Bad Request" 401 "Unauthorized" 403 "Forbidden" 404 "Not Found" 405 "Method Not Allowed"
+   413 "Payload Too Large" 500 "Internal Server Error" 501 "Not Implemented" 502 "Bad Gateway"})
+
+(defn- body-bytes ^bytes [body]
+  (cond
+    (nil? body) (byte-array 0)
+    (bytes? body) body
+    (string? body) (utf8 body)
+    (instance? InputStream body) (with-open [^InputStream in body] (.readAllBytes in))
+    (instance? File body) (Files/readAllBytes (.toPath ^File body))
+    (seq? body) (utf8 (apply str body))
+    :else (throw (ex-info "a response body this transport cannot send" {:status 501}))))
+
+(defn response-bytes
+  "A Ring response as HTTP/1.1 bytes, its length given."
+  ^bytes [{:keys [status headers body]}]
+  (let [payload (body-bytes body)
+        out (ByteArrayOutputStream.)
+        status (or status 200)]
+    (.write out (utf8 (str "HTTP/1.1 " status " " (reasons status "Status") "\r\n")))
+    (doseq [[k v] (sort-by key headers)
+            :when (not (#{"content-length" "transfer-encoding" "connection"} (str/lower-case (name k))))
+            v (if (sequential? v) v [v])]
+      (.write out (utf8 (str (name k) ": " v "\r\n"))))
+    (.write out (utf8 (str "Content-Length: " (alength payload) "\r\nConnection: close\r\n\r\n")))
+    (.write out payload)
+    (.toByteArray out)))
+
+(defn parse-response
+  "A response's bytes -> {:status :headers :body bytes}."
+  [^bytes bs]
+  (let [end (index-of bs (utf8 "\r\n\r\n"))
+        [line & fields] (str/split (String. bs 0 (int end) StandardCharsets/ISO_8859_1) #"\r\n")]
+    {:status (parse-long (second (str/split line #" ")))
+     :headers (into {} (keep #(when-let [[_ k v] (re-matches #"([^:]+):\s*(.*)" %)] [(str/lower-case k) v])) fields)
+     :body (java.util.Arrays/copyOfRange bs (int (+ end 4)) (alength bs))}))
+
+;; ------------------------------------------------------------ serving
+
+(defn ring-request
+  "What the handler is given for a request from `endpoint`: the request as Ring has
+  it, the client's own Authorization and Cookie dropped and `token` (if any) given
+  as its Bearer authorization — or, with `keep-auth?`, the client's own kept."
+  [{:keys [method path query headers body]} endpoint token keep-auth?]
+  (let [headers (cond-> headers
+                  (not keep-auth?) (dissoc "authorization" "cookie")
+                  token (assoc "authorization" (str "Bearer " token)))]
+    {:server-port 0 :server-name "iroh" :remote-addr (str "iroh:" endpoint) :scheme :http
+     :protocol "HTTP/1.1" :request-method (keyword (str/lower-case method))
+     :uri path :query-string query :headers headers :body (ByteArrayInputStream. body)
+     :co.fwoar.moldable/endpoint endpoint}))
+
+(defn- refusal [status text]
+  {:status status :headers {"content-type" "text/plain; charset=utf-8"} :body text})
+
+(defn respond
+  "One request's bytes from `endpoint`, answered -> the response's bytes."
+  [{:keys [handler authorize open]} endpoint ^bytes bs]
+  (response-bytes
+   (try
+     (let [request (parse-request bs)
+           known   (authorize endpoint)]
+       (cond
+         (nil? request) (refusal 400 "not an HTTP/1.1 request")
+         known (handler (ring-request request endpoint (:token known) false))
+         (contains? (set open) (:path request)) (handler (ring-request request endpoint nil true))
+         :else (refusal 403 "this device is not paired with this server")))
+     (catch Throwable t
+       (refusal (or (:status (ex-data t)) 500) (or (ex-message t) "error"))))))
+
+(defn- spawn [f] (.start (Thread/ofVirtual) ^Runnable f))
+
+(defn- serve-connection [opts conn]
+  (let [endpoint (str (invoke conn "remoteId"))]
+    (loop []
+      (when-let [bi (try (await conn "acceptBi") (catch Throwable _ nil))]
+        (spawn (fn []
+                 (try
+                   (let [request (await (invoke bi "recv") "readToEnd" (int (:max-request opts (* 64 1024 1024))))
+                         send    (invoke bi "send")]
+                     (await send "writeAll" (respond opts endpoint request))
+                     (await send "finish"))
+                   (catch Throwable _ nil))))
+        (recur)))))
+
+(defn serve!
+  "Serve `handler` over Iroh -> {:id :ticket :endpoint :stop (fn [])}. opts: :handler,
+  :authorize (fn [endpoint-id] -> {:token} or nil), :open (paths an unknown endpoint
+  may ask: pairing), :secret-key, :bind, :preset (see `endpoint`)."
+  [{:keys [preset] :as opts}]
+  (let [ep (endpoint (assoc opts :alpns [alpn] :preset (or preset :local)))]
+    (spawn (fn []
+             (loop []
+               (when-let [incoming (try (await ep "acceptNext") (catch Throwable _ nil))]
+                 (spawn (fn []
+                          (try (serve-connection opts (await (await incoming "accept") "connect"))
+                               (catch Throwable _ nil))))
+                 (recur)))))
+    {:id       (str (invoke ep "id"))
+     :ticket   (ticket ep)
+     :endpoint ep
+     :stop     (fn [] (try (await ep "shutdown") (catch Throwable _ nil)) (.close ^java.lang.AutoCloseable ep))}))
+
+;; ------------------------------------------------------------ asking
+
+(defn request
+  "Ask a server over Iroh: from endpoint `ep` to `addr` (an EndpointAddr), the
+  request's bytes -> the response, parsed. One connection per call: for tests and
+  tools; a device keeps its connection."
+  [ep ^EndpointAddr addr ^bytes bs]
+  (let [conn (await ep "connect" addr (utf8 alpn))
+        bi   (await conn "openBi")
+        send (invoke bi "send")]
+    (await send "writeAll" bs)
+    (await send "finish")
+    (parse-response (await (invoke bi "recv") "readToEnd" (int (* 256 1024 1024))))))

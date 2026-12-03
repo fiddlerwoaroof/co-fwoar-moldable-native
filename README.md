@@ -63,7 +63,17 @@ session, draw a document to an image, and, where `MOLDABLE_SERVER` names a serve
 draw every UI it serves, tap one over HTTP, copy them all and draw them again with the
 server out of reach.
 
-To come: the wiki's app, the AppKit port, and the transport over Iroh.
+`co.fwoar.moldable-native.iroh` is the server's side of Iroh, on the JVM
+(`computer.iroh:iroh`): HTTP/1.1 over one bidirectional stream per request, handed to a
+Ring handler, with the endpoint the connection proved in the request and a paired device's
+token put in place of whatever it sent. Its loopback test binds real endpoints, whose port
+mapper asks the local router for a mapping, so it runs only when asked:
+
+```sh
+MOLDABLE_IROH_LIVE=1 clojure -M:dev:test -e "(require 'co.fwoar.moldable-native.iroh-test) (clojure.test/run-tests 'co.fwoar.moldable-native.iroh-test)"
+```
+
+To come: the apps' transport over Iroh (IrohLib), and the AppKit port.
 
 ## Building and testing
 

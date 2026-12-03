@@ -9,6 +9,9 @@
 ;; repository (libs/moldable), :dev uses that copy instead.
 {:paths ["src" "resources"]
  :deps {org.clojure/clojure {:mvn/version "1.12.0"}
+        ;; HTTP over Iroh (co.fwoar.moldable-native.iroh): the Kotlin binding of iroh-ffi,
+        ;; with its native libraries for macOS arm64, Linux and Windows (about 25 MB)
+        computer.iroh/iroh {:mvn/version "1.2.0"}
         co.fwoar/moldable {:git/url "https://github.com/fiddlerwoaroof/co-fwoar-moldable"
                            :git/sha "08940beccd08f48a43415433678c68d37ba283be"}}
  :aliases {:dev  {:override-deps {co.fwoar/moldable {:local/root "../moldable"}}}
