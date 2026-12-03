@@ -57,16 +57,20 @@ final class PortTests: XCTestCase {
     /// directory (for a person to look at; nothing is compared).
     func testDrawsTheOwnDocument() async throws {
         let s = try await session()
-        await s.show("own")
-        // (an image renderer draws nothing inside a scroll view: the content itself)
-        let view = MoldableContent(session: s).frame(width: 900).background(.white).environment(\.colorScheme, .light)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        let image = try XCTUnwrap(renderer.nsImage, "the view draws")
-        XCTAssertGreaterThan(image.size.height, 300)
-        if let dir = ProcessInfo.processInfo.environment["MOLDABLE_SNAPSHOTS"],
-           let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("own.png"))
+        // a window's width, and a phone's: the panes adapt to their box, so a narrow box
+        // here draws what a phone draws
+        for (width, name) in [(900.0, "own"), (390.0, "own-phone")] {
+            await s.show("own", state: ["path": "ada|london"])
+            // (an image renderer draws nothing inside a scroll view: the content itself)
+            let view = MoldableContent(session: s).frame(width: width).background(.white).environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.nsImage, "the view draws")
+            XCTAssertGreaterThan(image.size.height, 300)
+            if let dir = ProcessInfo.processInfo.environment["MOLDABLE_SNAPSHOTS"],
+               let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+            }
         }
     }
 }

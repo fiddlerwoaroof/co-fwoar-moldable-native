@@ -4,6 +4,7 @@
 //   ./swift.sh run moldable-app [SERVER]     (default http://127.0.0.1:8799, or $MOLDABLE_SERVER)
 //
 // A token, when the server needs one beyond what it grants anyone, is $MOLDABLE_TOKEN.
+#if os(macOS)
 import SwiftUI
 import AppKit
 import MoldableCore
@@ -40,3 +41,7 @@ struct MoldableApp: App {
 }
 
 MoldableApp.main()
+#else
+// the iOS app is an Xcode project of its own (it needs a bundle); this executable is the Mac's
+print("moldable-app runs on macOS")
+#endif

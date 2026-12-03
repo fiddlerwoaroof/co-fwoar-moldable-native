@@ -54,6 +54,7 @@ plain script, as JavaScriptCore evaluates it) must equal the server's.
 | `MoldableCore` | the JSON model and the pane tree, the core in JavaScriptCore (`Core`), `HTTPTransport` and `LocalTransport`, `OfflineCache` (a server's graph, components and UIs kept on the device), and `Session`: the one command loop a window's views go through, which reads from the copy when the server is out of reach |
 | `MoldableSwiftUI` | the SwiftUI port: its `FrameManager` (`register(tag) { pane, ctx in … }`), a concrete pane for each of the framework's native panes, presentations (a tap is `select`, the context menu — a right click, a long press — is the core's menu), the HTML island |
 | `moldable-app` | the generic Mac app: a server's UIs in a sidebar, the one chosen drawn |
+| `Apps/Moldable.swiftpm` | the generic iOS app (an app package, which Xcode builds): a server's address, then its UIs; phone layouts are the port's own, chosen by each pane's box |
 
 Its tests run the core in JavaScriptCore over `Tests/MoldableKitTests/Fixtures/` (the
 conformance test's documents: the trees must be the server's), drive taps through a
@@ -61,7 +62,7 @@ session, draw a document to an image, and, where `MOLDABLE_SERVER` names a serve
 draw every UI it serves, tap one over HTTP, copy them all and draw them again with the
 server out of reach.
 
-To come: iOS layouts and the wiki's app, the AppKit port, and the transport over Iroh.
+To come: the wiki's app, the AppKit port, and the transport over Iroh.
 
 ## Building and testing
 
@@ -78,7 +79,11 @@ clojure -M:dev:test -m co.fwoar.moldable-native.fixtures   # write the Swift tes
 swift/swift.sh test                                         # the Swift package's tests
 MOLDABLE_SERVER=http://127.0.0.1:8799 swift/swift.sh test   # …and against a running server
 swift/swift.sh run moldable-app [SERVER]                    # the Mac app
+(cd swift && ./swift.sh xcodebuild -scheme MoldableKit-Package -destination 'generic/platform=iOS Simulator' build)
+(cd swift/Apps/Moldable.swiftpm && ../../swift.sh xcodebuild -scheme Moldable -destination 'generic/platform=iOS Simulator' build)
 ```
+
+The iOS app's bundle identifier is a placeholder: set your own, and your team, to sign it.
 
 `swift.sh` runs Xcode's toolchain with none of the shell's environment (a nix
 development shell sets an SDK Xcode's Swift cannot use). The fixtures test

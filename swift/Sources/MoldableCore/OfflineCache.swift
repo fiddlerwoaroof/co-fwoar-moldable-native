@@ -29,6 +29,16 @@ public final class OfflineCache: @unchecked Sendable {
 
     private func url(_ name: String) -> URL { directory.appendingPathComponent(name) }
 
+    /// Atomic writes; on iOS also encrypted while the device is locked. (On macOS the
+    /// protection option has been seen refused — "operation not permitted" making the
+    /// temporary file — in a process where plain atomic writes succeed, so it is asked
+    /// for only where it means something.)
+    #if os(iOS)
+    static let writing: Data.WritingOptions = [.atomic, .completeFileProtection]
+    #else
+    static let writing: Data.WritingOptions = [.atomic]
+    #endif
+
     private func read(_ name: String) -> Data? {
         lock.withLock { try? Data(contentsOf: url(name)) }
     }
@@ -36,7 +46,7 @@ public final class OfflineCache: @unchecked Sendable {
     private func write(_ name: String, _ data: Data) throws {
         try lock.withLock {
             try FileManager.default.createDirectory(at: url(name).deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url(name), options: [.atomic, .completeFileProtection])
+            try data.write(to: url(name), options: OfflineCache.writing)
         }
     }
 

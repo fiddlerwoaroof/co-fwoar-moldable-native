@@ -24,6 +24,7 @@ public struct PresentationView: View {
                 .underline(doc != nil, color: .accentColor.opacity(0.4))
         }
         .buttonStyle(.plain)
+        .fingerSized()
         .foregroundStyle(doc != nil ? Color.accentColor : Color.primary)
         .disabled(doc == nil && session.menu(for: presentation).isEmpty)
         .help([presentation["type"]?.string, doc.map { "click: \($0)" }].compactMap { $0 }.joined(separator: "  ·  "))

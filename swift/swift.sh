@@ -3,13 +3,15 @@
 # a development shell (nix) sets an SDK and compiler flags Xcode's Swift cannot use.
 #
 #   ./swift.sh build | test | run moldable-app [SERVER]
+#   ./swift.sh xcodebuild …         (Xcode's build tool, as clean: the iOS builds)
 #
 # DEVELOPER_DIR may name another Xcode.
 set -euo pipefail
-cd "$(dirname "$0")"
+# xcodebuild works on the package in the directory it is run from; swift on this one
+[ "${1:-}" = xcodebuild ] || cd "$(dirname "$0")"
 dev="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 case "$dev" in /nix/*) dev=/Applications/Xcode.app/Contents/Developer ;; esac
-exec env -i HOME="$HOME" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+exec env -i HOME="$HOME" USER="${USER:-}" TMPDIR="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
   DEVELOPER_DIR="$dev" ${MOLDABLE_SERVER:+MOLDABLE_SERVER="$MOLDABLE_SERVER"} \
   ${MOLDABLE_TOKEN:+MOLDABLE_TOKEN="$MOLDABLE_TOKEN"} ${MOLDABLE_SNAPSHOTS:+MOLDABLE_SNAPSHOTS="$MOLDABLE_SNAPSHOTS"} \
-  /usr/bin/swift "$@"
+  $( [ "${1:-}" = xcodebuild ] && echo /usr/bin/xcrun || echo /usr/bin/swift ) "$@"

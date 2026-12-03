@@ -172,6 +172,35 @@ struct TablePane: View {
         if rows.isEmpty {
             Text("no results").foregroundStyle(.secondary)
         } else {
+            // a grid where the box is wide enough for it; else a card per row (a phone)
+            ViewThatFits(in: .horizontal) {
+                grid(columns, rows).fixedSize(horizontal: true, vertical: false)
+                cards(columns, rows)
+            }
+        }
+    }
+
+    private func cards(_ columns: [JSON], _ rows: [JSON]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                let cells = row.array ?? []
+                VStack(alignment: .leading, spacing: 2) {
+                    if let head = cells.first { Cell(cell: head, ctx: ctx).font(.body.weight(.medium)) }
+                    ForEach(Array(cells.dropFirst().enumerated()), id: \.offset) { i, cell in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(columns.indices.contains(i + 1) ? columns[i + 1].text : "").font(.caption).foregroundStyle(.secondary)
+                            Cell(cell: cell, ctx: ctx)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.background))
+            }
+        }
+    }
+
+    private func grid(_ columns: [JSON], _ rows: [JSON]) -> some View {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                 GridRow {
                     ForEach(Array(columns.enumerated()), id: \.offset) { _, c in
@@ -185,7 +214,6 @@ struct TablePane: View {
                     }
                 }
             }
-        }
     }
 }
 
@@ -260,7 +288,7 @@ struct ValuePane: View {
             }
             if let clear = pane["clear"] {
                 Button { ctx.run(clear) } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.borderless).help("clear").accessibilityLabel("clear")
+                    .buttonStyle(.borderless).help("clear").accessibilityLabel("clear").fingerSized()
             }
         }
     }
@@ -341,7 +369,7 @@ struct InspectorPane: View {
                     Text(title).font(.headline)
                     Spacer()
                     if let clear = pane["clear"] {
-                        Button { ctx.run(clear) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).help("clear")
+                        Button { ctx.run(clear) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).help("clear").fingerSized()
                     }
                 }
             }
@@ -366,13 +394,40 @@ struct ColumnsPane: View {
         if panes.isEmpty {
             Text(pane["empty"]?.string ?? "").foregroundStyle(.secondary)
         } else {
+            // side by side where they fit; else a stack: the last pane, and the way back
+            ViewThatFits(in: .horizontal) {
+                sideBySide(panes).frame(minWidth: CGFloat(panes.count) * 320)
+                stacked(panes)
+            }
+        }
+    }
+
+    private func stacked(_ panes: [JSON]) -> some View {
+        let last = panes[panes.count - 1]
+        return VStack(alignment: .leading, spacing: 6) {
+            if panes.count > 1, let back = last["close"] {
+                Button { ctx.run(back) } label: {
+                    Label(panes[panes.count - 2]["object"]?.presentationTitle ?? "back", systemImage: "chevron.backward")
+                }
+                .buttonStyle(.borderless)
+                .fingerSized()
+            } else if let close = last["close"] {
+                Button { ctx.run(close) } label: { Label("close", systemImage: "xmark") }.buttonStyle(.borderless).fingerSized()
+            }
+            InspectedObject(inspecting: last, ctx: ctx).id(last["ref"]?.string)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
+    }
+
+    private func sideBySide(_ panes: [JSON]) -> some View {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(Array(panes.enumerated()), id: \.offset) { _, p in
                         VStack(alignment: .trailing, spacing: 4) {
                             if let close = p["close"] {
                                 Button { ctx.run(close) } label: { Image(systemName: "xmark") }
-                                    .buttonStyle(.borderless).help("close")
+                                    .buttonStyle(.borderless).help("close").fingerSized()
                             }
                             InspectedObject(inspecting: p, ctx: ctx).id(p["ref"]?.string)
                         }
@@ -382,6 +437,17 @@ struct ColumnsPane: View {
                     }
                 }
             }
-        }
+    }
+}
+
+extension View {
+    /// A target a finger can hit: at least 44 points on a touch screen (the web's
+    /// `pointer: coarse` rule); as it is where there is a pointer.
+    func fingerSized() -> some View {
+        #if os(iOS)
+        return self.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        #else
+        return self
+        #endif
     }
 }
