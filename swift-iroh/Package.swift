@@ -11,7 +11,7 @@ let package = Package(
     name: "MoldableIroh",
     platforms: [.macOS("14.5"), .iOS("17.5")],
     products: [
-        .library(name: "MoldableIroh", targets: ["MoldableIroh"]),
+        .library(name: "MoldableIroh", targets: ["MoldableIroh"])
     ],
     dependencies: [
         .package(path: "../swift"),
@@ -19,10 +19,12 @@ let package = Package(
         .package(url: "https://github.com/n0-computer/iroh-ffi", exact: "1.2.0"),
     ],
     targets: [
-        .target(name: "MoldableIroh", dependencies: [
-            .product(name: "MoldableCore", package: "swift"),
-            .product(name: "IrohLib", package: "iroh-ffi"),
-        ]),
+        .target(
+            name: "MoldableIroh",
+            dependencies: [
+                .product(name: "MoldableCore", package: "swift"),
+                .product(name: "IrohLib", package: "iroh-ffi"),
+            ]),
         .testTarget(name: "MoldableIrohTests", dependencies: ["MoldableIroh"]),
     ]
 )

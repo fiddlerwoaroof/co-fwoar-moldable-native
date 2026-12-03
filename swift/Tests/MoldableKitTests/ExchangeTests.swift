@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import MoldableCore
 
 /// An exchange that answers from a function and keeps what it was sent.
@@ -60,9 +61,11 @@ final class ExchangeTests: XCTestCase {
     }
 
     func testARefusalSaysWhy() async throws {
-        let transport = HTTPTransport(base: URL(string: "http://iroh")!, exchange: RecordingExchange { _ in
-            (403, Data("{\"error\":\"this device is not paired with this server\"}".utf8))
-        })
+        let transport = HTTPTransport(
+            base: URL(string: "http://iroh")!,
+            exchange: RecordingExchange { _ in
+                (403, Data("{\"error\":\"this device is not paired with this server\"}".utf8))
+            })
         do {
             _ = try await transport.listing()
             XCTFail("a refusal is an error")

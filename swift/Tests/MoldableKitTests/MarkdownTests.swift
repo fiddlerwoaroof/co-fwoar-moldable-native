@@ -1,5 +1,6 @@
-import XCTest
 import SwiftUI
+import XCTest
+
 @testable import MoldableCore
 @testable import MoldableSwiftUI
 
@@ -19,14 +20,21 @@ final class MarkdownTests: XCTestCase {
     static let doc: JSON = [
         "doc", ["finish": ["footnotes"], "footnotes": ["1": [["p", [:], "in 1843"]]], "order": ["1"]],
         ["h", ["level": 1, "id": "ada"], "Ada Lovelace"],
-        ["p", [:], "She ", ["em", [:], "wrote"], " the ", ["strong", [:], "notes"], " on the ",
-         ["a", ["href": "https://example.org"], "engine"], ", with ", ["code", [:], "Note G"], ".", ["fnref", ["id": "1"]],
-         ["softbreak", [:]], "A link: ", ["wikilink", ["ref": "babbage", "label": "Babbage", "href": "/babbage", "missing": false]], "."],
+        [
+            "p", [:], "She ", ["em", [:], "wrote"], " the ", ["strong", [:], "notes"], " on the ",
+            ["a", ["href": "https://example.org"], "engine"], ", with ", ["code", [:], "Note G"], ".", ["fnref", ["id": "1"]],
+            ["softbreak", [:]], "A link: ", ["wikilink", ["ref": "babbage", "label": "Babbage", "href": "/babbage", "missing": false]], ".",
+        ],
         ["h", ["level": 2, "id": "works"], "Works"],
-        ["ul", ["tight": true], ["li", [:], ["p", [:], ["task", ["checked": true]], " the notes"]], ["li", [:], ["p", [:], "the letters"]]],
-        ["table", ["align": ["left", "right"]],
-         ["thead", [:], ["tr", [:], ["th", ["align": "left"], "work"], ["th", ["align": "right"], "year"]]],
-         ["tbody", [:], ["tr", [:], ["td", ["align": "left"], "Notes"], ["td", ["align": "right"], "1843"]]]],
+        [
+            "ul", ["tight": true], ["li", [:], ["p", [:], ["task", ["checked": true]], " the notes"]],
+            ["li", [:], ["p", [:], "the letters"]],
+        ],
+        [
+            "table", ["align": ["left", "right"]],
+            ["thead", [:], ["tr", [:], ["th", ["align": "left"], "work"], ["th", ["align": "right"], "year"]]],
+            ["tbody", [:], ["tr", [:], ["td", ["align": "left"], "Notes"], ["td", ["align": "right"], "1843"]]],
+        ],
         ["blockquote", [:], ["p", [:], "That brain of mine is something more than merely mortal."]],
         ["pre", ["info": "clojure"], "(+ 1 2)\n"],
         ["island", ["html": "<p>a query's result</p>"]],
@@ -43,8 +51,9 @@ final class MarkdownTests: XCTestCase {
         let mctx = MarkdownContext(pane: ctx, extensions: manager.markdown, notes: ["1": 1])
         let para = MarkdownTests.doc.markdownChildren[1].markdownChildren
         let text = String(mctx.inline(para).characters)
-        XCTAssertEqual(text, "She wrote the notes on the engine, with Note G.1 A link: Babbage.",
-                       "an application's node it does not know is drawn by its label")
+        XCTAssertEqual(
+            text, "She wrote the notes on the engine, with Note G.1 A link: Babbage.",
+            "an application's node it does not know is drawn by its label")
         XCTAssertTrue(mctx.isBlock(["island", ["html": "x"]]), "a node carrying html is a block: an island")
 
         // an application draws its own nodes
@@ -65,7 +74,8 @@ final class MarkdownTests: XCTestCase {
             let image = try XCTUnwrap(renderer.nsImage)
             XCTAssertGreaterThan(image.size.height, 300)
             if let dir = ProcessInfo.processInfo.environment["MOLDABLE_SNAPSHOTS"],
-               let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+            {
                 try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
             }
         }
@@ -75,10 +85,12 @@ final class MarkdownTests: XCTestCase {
         let s = try await session()
         await s.show("own")
         s.frame = """
-        {:ui/title "Frame" :ui/layout [:router {:routes [["/" "show-home"] ["/ui/{name*}" "show-ui"] ["/{page*}" "show-page"]]}]}
-        """
+            {:ui/title "Frame" :ui/layout [:router {:routes [["/" "show-home"] ["/ui/{name*}" "show-ui"] ["/{page*}" "show-page"]]}]}
+            """
         var shown: [String] = []
-        s.handle("show-page") { _, arg in shown.append(arg?.string ?? "?"); return true }
+        s.handle("show-page") { _, arg in
+            shown.append(arg?.string ?? "?"); return true
+        }
 
         await s.follow("/ui/browse")
         XCTAssertEqual(s.name, "browse", "show-ui is the session's own effect")

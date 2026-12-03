@@ -73,7 +73,8 @@ public extension PaneTree {
         func place(_ pane: JSON) -> JSON {
             guard case .object(var o) = pane else { return pane }
             if pane.tag == "el", let id = pane.props["id"]?.string, pane.children.isEmpty,
-               let region = regions[id], !placed.contains(id) {
+                let region = regions[id], !placed.contains(id)
+            {
                 placed.insert(id)
                 o["children"] = .array([region])
                 o["placed"] = .string(id)

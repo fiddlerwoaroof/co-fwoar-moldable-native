@@ -1,5 +1,5 @@
-import SwiftUI
 import MoldableCore
+import SwiftUI
 
 /// An object on the screen, as the framework presents it: a tap is the `select`
 /// gesture, and the menu (a right click on the Mac, a long press on a touch screen)

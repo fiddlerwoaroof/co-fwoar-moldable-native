@@ -1,5 +1,5 @@
-import SwiftUI
 import MoldableCore
+import SwiftUI
 
 // The :markdown pane, drawn natively: the document as data
 // (co.fwoar.moldable.markdown-data) — `["tag" {attrs} child ...]`, text as strings —
@@ -114,8 +114,10 @@ public struct MarkdownContext {
         AnyView(MarkdownBlocks(nodes: nodes, ctx: self))
     }
 
-    static let blockTags: Set<String> = ["p", "h", "ul", "ol", "li", "blockquote", "pre", "hr", "table",
-                                        "html", "math-block", "div", "footnotes"]
+    static let blockTags: Set<String> = [
+        "p", "h", "ul", "ol", "li", "blockquote", "pre", "hr", "table",
+        "html", "math-block", "div", "footnotes",
+    ]
     func isBlock(_ node: JSON) -> Bool {
         guard let tag = node.markdownTag else { return false }
         return MarkdownContext.blockTags.contains(tag) || extensions.blocks[tag] != nil
@@ -167,9 +169,14 @@ struct MarkdownBlock: View {
                     .id(attrs["id"]?.string ?? "")
             case "p":
                 if children.count == 1, children[0].markdownTag == "img",
-                   let src = children[0].markdownAttrs["src"]?.string, let url = URL(string: src), url.scheme != nil {
-                    AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Text(ctx.inline(children)) }
-                        .frame(maxWidth: 560, alignment: .leading)
+                    let src = children[0].markdownAttrs["src"]?.string, let url = URL(string: src), url.scheme != nil
+                {
+                    AsyncImage(url: url) {
+                        $0.resizable().scaledToFit()
+                    } placeholder: {
+                        Text(ctx.inline(children))
+                    }
+                    .frame(maxWidth: 560, alignment: .leading)
                 } else {
                     Text(ctx.inline(children)).textSelection(.enabled)
                 }
@@ -236,7 +243,7 @@ struct MarkdownTable: View {
         }
         SidewaysIfWide {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     GridRow {
                         ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
                             Text(ctx.inline(cell.markdownChildren))
@@ -255,13 +262,25 @@ struct MarkdownTable: View {
     }
 
     static func alignment(_ cell: JSON) -> TextAlignment {
-        switch cell.markdownAttrs["align"]?.string { case "right": .trailing; case "center": .center; default: .leading }
+        switch cell.markdownAttrs["align"]?.string {
+        case "right": .trailing
+        case "center": .center
+        default: .leading
+        }
     }
     static func frameAlignment(_ cell: JSON) -> Alignment {
-        switch cell.markdownAttrs["align"]?.string { case "right": .trailing; case "center": .center; default: .leading }
+        switch cell.markdownAttrs["align"]?.string {
+        case "right": .trailing
+        case "center": .center
+        default: .leading
+        }
     }
     static func horizontal(_ cell: JSON) -> HorizontalAlignment {
-        switch cell.markdownAttrs["align"]?.string { case "right": .trailing; case "center": .center; default: .leading }
+        switch cell.markdownAttrs["align"]?.string {
+        case "right": .trailing
+        case "center": .center
+        default: .leading
+        }
     }
 }
 
@@ -305,18 +324,20 @@ struct MarkdownPane: View {
             }
             .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .environment(\.openURL, OpenURLAction { url in
-                switch url.scheme {
-                case "moldable-note":
-                    ctx.session.point(at: "fn-" + (url.absoluteString.dropFirst("moldable-note:".count).removingPercentEncoding ?? ""))
-                    return .handled
-                case "http", "https", "mailto":
-                    return .systemAction
-                default:
-                    Task { await ctx.session.follow(url.relativeString) }
-                    return .handled
-                }
-            })
+            .environment(
+                \.openURL,
+                OpenURLAction { url in
+                    switch url.scheme {
+                    case "moldable-note":
+                        ctx.session.point(at: "fn-" + (url.absoluteString.dropFirst("moldable-note:".count).removingPercentEncoding ?? ""))
+                        return .handled
+                    case "http", "https", "mailto":
+                        return .systemAction
+                    default:
+                        Task { await ctx.session.follow(url.relativeString) }
+                        return .handled
+                    }
+                })
         } else if pane["waiting"] != nil {
             ProgressView().frame(maxWidth: .infinity, alignment: .leading)
         } else {

@@ -1,5 +1,6 @@
-import XCTest
 import SwiftUI
+import XCTest
+
 @testable import MoldableCore
 @testable import MoldableSwiftUI
 
@@ -12,14 +13,17 @@ final class ServerTests: XCTestCase {
         guard let address = ProcessInfo.processInfo.environment["MOLDABLE_SERVER"], let base = URL(string: address) else {
             throw XCTSkip("set MOLDABLE_SERVER to a moldable server's address")
         }
-        let session = Session(transport: HTTPTransport(base: base, token: ProcessInfo.processInfo.environment["MOLDABLE_TOKEN"]),
-                              core: try Core())
+        let session = Session(
+            transport: HTTPTransport(base: base, token: ProcessInfo.processInfo.environment["MOLDABLE_TOKEN"]),
+            core: try Core())
         await session.refreshListing()
         XCTAssertFalse(session.uis.isEmpty, session.notice ?? "no UIs")
         let manager = FrameManager.standard()
         var islands: [String: Int] = [:], native = 0
         func walk(_ p: JSON) {
-            if p.html != nil { islands[p.tag, default: 0] += 1 } else {
+            if p.html != nil {
+                islands[p.tag, default: 0] += 1
+            } else {
                 native += 1
                 XCTAssertTrue(manager.draws(p.tag) || !p.children.isEmpty, "no concrete pane for \(p.tag)")
             }
@@ -33,7 +37,8 @@ final class ServerTests: XCTestCase {
             let image = ImageRenderer(content: MoldableContent(session: session, manager: manager).frame(width: 900)).nsImage
             XCTAssertNotNil(image, ui.name)
             if let dir = ProcessInfo.processInfo.environment["MOLDABLE_SNAPSHOTS"], let tiff = image?.tiffRepresentation,
-               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+            {
                 try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("server-\(ui.name).png"))
             }
         }

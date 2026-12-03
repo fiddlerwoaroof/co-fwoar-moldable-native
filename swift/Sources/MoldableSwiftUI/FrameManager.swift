@@ -1,5 +1,5 @@
-import SwiftUI
 import MoldableCore
+import SwiftUI
 
 /// What a concrete pane is given besides its abstract pane: the session (the one
 /// command loop) and the way to draw a child pane. A pane is built on these as a

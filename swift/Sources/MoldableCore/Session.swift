@@ -230,7 +230,8 @@ public final class Session {
         guard let table = tree?.table else { return }
         do {
             guard let hit = try core.gesture(table: table, tested: tested, on: presentation, gesture),
-                  let command = hit["command"] else { return }
+                let command = hit["command"]
+            else { return }
             await run(command, given: extra.merging(["object": presentation]) { a, _ in a })
         } catch {
             notice = "\(error)"
@@ -245,7 +246,9 @@ public final class Session {
             let out = try core.run(table: table, command: command, given: .object(given), state: state)
             if let wanting = out["wanting"] {
                 // a sheet, or pointing, asks for it: to come in this port
-                notice = "\(wanting["doc"]?.string ?? "this") needs \(wanting["arg"]?.string ?? "an argument") (\(wanting["type"]?.string ?? "")): not asked for here yet"
+                notice =
+                    "\(wanting["doc"]?.string ?? "this") needs \(wanting["arg"]?.string ?? "an argument") "
+                    + "(\(wanting["type"]?.string ?? "")): not asked for here yet"
                 return
             }
             if let unknown = out["unknown"]?.string {

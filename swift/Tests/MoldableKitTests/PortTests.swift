@@ -1,5 +1,6 @@
-import XCTest
 import SwiftUI
+import XCTest
+
 @testable import MoldableCore
 @testable import MoldableSwiftUI
 
@@ -68,7 +69,8 @@ final class PortTests: XCTestCase {
             let image = try XCTUnwrap(renderer.nsImage, "the view draws")
             XCTAssertGreaterThan(image.size.height, 300)
             if let dir = ProcessInfo.processInfo.environment["MOLDABLE_SNAPSHOTS"],
-               let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+            {
                 try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
             }
         }

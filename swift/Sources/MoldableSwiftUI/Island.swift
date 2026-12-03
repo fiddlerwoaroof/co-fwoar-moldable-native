@@ -1,5 +1,5 @@
-import SwiftUI
 import MoldableCore
+import SwiftUI
 
 /// A pane the port has no concrete view for: the HTML the framework draws for it,
 /// shown as styled text, so every document can be shown from the start. (Its
@@ -27,10 +27,14 @@ public struct Island: View {
         let styled = "<div style=\"font-family: -apple-system; font-size: 13px\">\(html)</div>"
         var out = AttributedString(Island.plain(html))
         if let data = styled.data(using: .utf8),
-           let read = try? NSAttributedString(data: data,
-                                              options: [.documentType: NSAttributedString.DocumentType.html,
-                                                        .characterEncoding: String.Encoding.utf8.rawValue],
-                                              documentAttributes: nil) {
+            let read = try? NSAttributedString(
+                data: data,
+                options: [
+                    .documentType: NSAttributedString.DocumentType.html,
+                    .characterEncoding: String.Encoding.utf8.rawValue,
+                ],
+                documentAttributes: nil)
+        {
             out = AttributedString(read)
         }
         cache[html] = out

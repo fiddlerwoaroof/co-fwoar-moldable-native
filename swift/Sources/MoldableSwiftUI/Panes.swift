@@ -1,5 +1,5 @@
-import SwiftUI
 import MoldableCore
+import SwiftUI
 
 // The framework's components as SwiftUI views: what each abstract pane carries
 // (co.fwoar.moldable.ui's :pane functions) drawn with the platform's own controls.
@@ -14,8 +14,11 @@ extension FrameManager {
         register("section") { p, c in AnyView(SectionPane(pane: p, ctx: c)) }
         // text
         register("heading") { p, _ in AnyView(HeadingPane(pane: p)) }
-        register("text") { p, _ in AnyView(Text(p["text"]?.array?.map(\.text).joined(separator: " ") ?? "")
-                                                .frame(maxWidth: .infinity, alignment: .leading)) }
+        register("text") { p, _ in
+            AnyView(
+                Text(p["text"]?.array?.map(\.text).joined(separator: " ") ?? "")
+                    .frame(maxWidth: .infinity, alignment: .leading))
+        }
         // views: one panel anatomy
         register("table") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { TablePane(pane: p, ctx: c) }) }
         register("list") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { ListPane(pane: p, ctx: c) }) }
@@ -88,8 +91,9 @@ struct RatioRow: Layout {
         let ws = widths(bounds.width, subviews.count)
         var x = bounds.minX
         for (view, w) in zip(subviews, ws) {
-            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
-                       proposal: ProposedViewSize(width: w, height: top ? nil : bounds.height))
+            view.place(
+                at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                proposal: ProposedViewSize(width: w, height: top ? nil : bounds.height))
             x += w + spacing
         }
     }
@@ -203,19 +207,19 @@ struct TablePane: View {
     }
 
     private func grid(_ columns: [JSON], _ rows: [JSON]) -> some View {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                GridRow {
-                    ForEach(Array(columns.enumerated()), id: \.offset) { _, c in
-                        Text(c.text).font(.caption.bold()).foregroundStyle(.secondary)
-                    }
-                }
-                Divider()
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow {
-                        ForEach(Array((row.array ?? []).enumerated()), id: \.offset) { _, cell in Cell(cell: cell, ctx: ctx) }
-                    }
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+            GridRow {
+                ForEach(Array(columns.enumerated()), id: \.offset) { _, c in
+                    Text(c.text).font(.caption.bold()).foregroundStyle(.secondary)
                 }
             }
+            Divider()
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                GridRow {
+                    ForEach(Array((row.array ?? []).enumerated()), id: \.offset) { _, cell in Cell(cell: cell, ctx: ctx) }
+                }
+            }
+        }
     }
 }
 
@@ -260,8 +264,11 @@ struct ChoosePane: View {
         let selection = Binding<String>(
             get: { pane["selected"]?.string ?? "" },
             set: { value in
-                if value.isEmpty, let slot = pane["slot"]?.string { ctx.run(["clear-slot", .string(slot)]) }
-                else { ctx.run(.array((command.array ?? []) + [.string(value)])) }
+                if value.isEmpty, let slot = pane["slot"]?.string {
+                    ctx.run(["clear-slot", .string(slot)])
+                } else {
+                    ctx.run(.array((command.array ?? []) + [.string(value)]))
+                }
             })
         Picker(pane["label"]?.string ?? "", selection: selection) {
             Text("—").tag("")
@@ -289,8 +296,12 @@ struct ValuePane: View {
                 Text(pane["empty"]?.string ?? "nothing yet").foregroundStyle(.tertiary)
             }
             if let clear = pane["clear"] {
-                Button { ctx.run(clear) } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.borderless).help("clear").accessibilityLabel("clear").fingerSized()
+                Button {
+                    ctx.run(clear)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.borderless).help("clear").accessibilityLabel("clear").fingerSized()
             }
         }
     }
@@ -371,7 +382,11 @@ struct InspectorPane: View {
                     Text(title).font(.headline)
                     Spacer()
                     if let clear = pane["clear"] {
-                        Button { ctx.run(clear) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).help("clear").fingerSized()
+                        Button {
+                            ctx.run(clear)
+                        } label: {
+                            Image(systemName: "xmark")
+                        }.buttonStyle(.borderless).help("clear").fingerSized()
                     }
                 }
             }
@@ -408,13 +423,19 @@ struct ColumnsPane: View {
         let last = panes[panes.count - 1]
         return VStack(alignment: .leading, spacing: 6) {
             if panes.count > 1, let back = last["close"] {
-                Button { ctx.run(back) } label: {
+                Button {
+                    ctx.run(back)
+                } label: {
                     Label(panes[panes.count - 2]["object"]?.presentationTitle ?? "back", systemImage: "chevron.backward")
                 }
                 .buttonStyle(.borderless)
                 .fingerSized()
             } else if let close = last["close"] {
-                Button { ctx.run(close) } label: { Label("close", systemImage: "xmark") }.buttonStyle(.borderless).fingerSized()
+                Button {
+                    ctx.run(close)
+                } label: {
+                    Label("close", systemImage: "xmark")
+                }.buttonStyle(.borderless).fingerSized()
             }
             InspectedObject(inspecting: last, ctx: ctx).id(last["ref"]?.string)
         }
@@ -423,22 +444,26 @@ struct ColumnsPane: View {
     }
 
     private func sideBySide(_ panes: [JSON]) -> some View {
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(Array(panes.enumerated()), id: \.offset) { _, p in
-                        VStack(alignment: .trailing, spacing: 4) {
-                            if let close = p["close"] {
-                                Button { ctx.run(close) } label: { Image(systemName: "xmark") }
-                                    .buttonStyle(.borderless).help("close").fingerSized()
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(Array(panes.enumerated()), id: \.offset) { _, p in
+                    VStack(alignment: .trailing, spacing: 4) {
+                        if let close = p["close"] {
+                            Button {
+                                ctx.run(close)
+                            } label: {
+                                Image(systemName: "xmark")
                             }
-                            InspectedObject(inspecting: p, ctx: ctx).id(p["ref"]?.string)
+                            .buttonStyle(.borderless).help("close").fingerSized()
                         }
-                        .frame(width: 300, alignment: .topLeading)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
+                        InspectedObject(inspecting: p, ctx: ctx).id(p["ref"]?.string)
                     }
+                    .frame(width: 300, alignment: .topLeading)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
                 }
             }
+        }
     }
 }
 

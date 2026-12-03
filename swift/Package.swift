@@ -24,7 +24,8 @@ let package = Package(
         .target(name: "MoldableCore", resources: [.copy("Resources/moldable-core.js")]),
         .target(name: "MoldableSwiftUI", dependencies: ["MoldableCore"]),
         .executableTarget(name: "MoldableApp", dependencies: ["MoldableCore", "MoldableSwiftUI"]),
-        .testTarget(name: "MoldableKitTests", dependencies: ["MoldableCore", "MoldableSwiftUI"],
-                    resources: [.copy("Fixtures")]),
+        .testTarget(
+            name: "MoldableKitTests", dependencies: ["MoldableCore", "MoldableSwiftUI"],
+            resources: [.copy("Fixtures")]),
     ]
 )

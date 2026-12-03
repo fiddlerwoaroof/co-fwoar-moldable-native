@@ -1,5 +1,5 @@
-import SwiftUI
 import MoldableCore
+import SwiftUI
 
 // A frame drawn natively: the application's frame document (the wiki's shell) made of
 // plain elements (`el`), with the UI shown placed in its places (PaneTree.placing). Its
@@ -46,7 +46,9 @@ struct LinksPane: View {
             return (label, address)
         }
         let links = ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-            Button { Task { _ = await ctx.session.follow(item.address) } } label: {
+            Button {
+                Task { _ = await ctx.session.follow(item.address) }
+            } label: {
                 Text(item.label).foregroundStyle(.tint).padding(.vertical, 2).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -133,7 +135,11 @@ public struct FollowingScroll<Content: View>: View {
             ScrollView { content }
                 .onChange(of: session.fragment) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .top) } } }
                 .onChange(of: session.tree) { _, _ in
-                    if let id = session.fragment { proxy.scrollTo(id, anchor: .top) } else { proxy.scrollTo(FollowingScroll.top, anchor: .top) }
+                    if let id = session.fragment {
+                        proxy.scrollTo(id, anchor: .top)
+                    } else {
+                        proxy.scrollTo(FollowingScroll.top, anchor: .top)
+                    }
                 }
         }
     }

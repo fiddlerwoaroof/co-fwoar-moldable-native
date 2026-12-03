@@ -102,6 +102,7 @@ clojure -M:dev:test -m co.fwoar.moldable-native.fixtures   # write the Swift tes
 swift/swift.sh test                                         # the Swift package's tests
 MOLDABLE_SERVER=http://127.0.0.1:8799 swift/swift.sh test   # …and against a running server
 swift/swift.sh run moldable-app [SERVER]                    # the Mac app
+swift/swift.sh bundle                                       # …as swift/.build/app/Moldable.app
 (cd swift && ./swift.sh xcodebuild -scheme MoldableKit-Package -destination 'generic/platform=iOS Simulator' build)
 (cd swift/Apps/Moldable.swiftpm && ../../swift.sh xcodebuild -scheme Moldable -destination 'generic/platform=iOS Simulator' build)
 ```
@@ -109,7 +110,15 @@ swift/swift.sh run moldable-app [SERVER]                    # the Mac app
 The iOS app's bundle identifier is a placeholder: set your own, and your team, to sign it.
 
 `swift.sh` runs Xcode's toolchain with none of the shell's environment (a nix
-development shell sets an SDK Xcode's Swift cannot use). The fixtures test
+development shell sets an SDK Xcode's Swift cannot use). `bundle` makes the Mac app a
+`.app` (the release binary, its resource bundles in `Contents/Resources`, an
+`Info.plist`, an ad hoc signature unless `$SIGN_IDENTITY` names one).
+
+Layout is swift-format's (`.swift-format`) and the rest swiftlint's (`.swiftlint.yml`),
+both configured here for `swift/` and `swift-iroh/`: `swift-format lint --strict` and
+`swiftlint lint --strict` from this directory report nothing. In a manifest, a blank line
+keeps the `// swift-tools-version` comment off the imports, or sorting them moves one above
+it. The fixtures test
 (`co.fwoar.moldable-native.fixtures`) fails while the fixtures are not what the server
 makes now. The package's copy of the core is a link to the built one, not a copy.
 

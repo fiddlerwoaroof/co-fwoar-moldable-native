@@ -1,7 +1,7 @@
 import Foundation
-import Security
 import IrohLib
 import MoldableCore
+import Security
 
 /// The ALPN the server's `co.fwoar.moldable-native.iroh` accepts.
 public let moldableALPN = Data("moldable/http/1".utf8)
@@ -64,20 +64,24 @@ public struct PairingCode: Sendable {
 public enum DeviceKey {
     /// The key kept under `service`, made the first time.
     public static func load(service: String = "co.fwoar.moldable.iroh") throws -> Data {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service,
-                                    kSecAttrAccount as String: "device-key",
-                                    kSecReturnData as String: true]
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "device-key",
+            kSecReturnData as String: true,
+        ]
         var out: CFTypeRef?
         if SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data, data.count == 32 {
             return data
         }
         let key = SecretKey.generate().toBytes()
-        let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                  kSecAttrService as String: service,
-                                  kSecAttrAccount as String: "device-key",
-                                  kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-                                  kSecValueData as String: key]
+        let add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "device-key",
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecValueData as String: key,
+        ]
         let status = SecItemAdd(add as CFDictionary, nil)
         guard status == errSecSuccess else {
             throw IrohServer.Invalid(description: "the Keychain refused the device's key (\(status))")
@@ -120,12 +124,17 @@ public actor IrohExchange: HTTPExchange {
     func connected() async throws -> Connection {
         if let connection, connection.closeReason() == nil { return connection }
         let ep: Endpoint
-        if let endpoint { ep = endpoint } else {
-            let options = switch network {
-            case .n0: EndpointOptions(preset: presetN0(), secretKey: key, alpns: [moldableALPN])
-            case .direct: EndpointOptions(preset: presetMinimal(), secretKey: key, alpns: [moldableALPN],
-                                          relayMode: RelayMode.disabled())
-            }
+        if let endpoint {
+            ep = endpoint
+        } else {
+            let options =
+                switch network {
+                case .n0: EndpointOptions(preset: presetN0(), secretKey: key, alpns: [moldableALPN])
+                case .direct:
+                    EndpointOptions(
+                        preset: presetMinimal(), secretKey: key, alpns: [moldableALPN],
+                        relayMode: RelayMode.disabled())
+                }
             ep = try await Endpoint.bind(options: options)
             endpoint = ep
         }
@@ -165,15 +174,18 @@ public enum IrohTransport {
     /// A transport to a server over Iroh. No token: the server gives a paired
     /// device's requests its own, chosen by the endpoint the connection proves.
     public static func make(server: IrohServer, key: Data, network: IrohExchange.Network = .n0) -> HTTPTransport {
-        HTTPTransport(base: URL(string: "http://iroh")!,
-                      exchange: IrohExchange(server: server, key: key, network: network))
+        HTTPTransport(
+            base: URL(string: "http://iroh")!,
+            exchange: IrohExchange(server: server, key: key, network: network))
     }
 
     /// Pair with the server a code names: present its token, once, to
     /// `POST /api/pair` -> the transport, now paired, and what the server recorded
     /// (`name`, `ops`). The device is never given a token to keep.
-    public static func pair(_ code: PairingCode, key: Data, name: String,
-                            network: IrohExchange.Network = .n0) async throws -> (HTTPTransport, JSON) {
+    public static func pair(
+        _ code: PairingCode, key: Data, name: String,
+        network: IrohExchange.Network = .n0
+    ) async throws -> (HTTPTransport, JSON) {
         let transport = make(server: code.server, key: key, network: network)
         let recorded = try await transport.post("/api/pair", ["name": .string(name)], token: code.token)
         return (transport, recorded)

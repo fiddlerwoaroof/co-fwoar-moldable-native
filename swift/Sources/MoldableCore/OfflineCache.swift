@@ -18,8 +18,10 @@ public final class OfflineCache: @unchecked Sendable {
 
     /// The directory for a server: Application Support/MoldableKit/<host_port>.
     public static func forServer(_ base: URL) -> OfflineCache {
-        let support = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                    appropriateFor: nil, create: true))
+        let support =
+            (try? FileManager.default.url(
+                for: .applicationSupportDirectory, in: .userDomainMask,
+                appropriateFor: nil, create: true))
             ?? FileManager.default.temporaryDirectory
         let name = [base.host ?? "server", base.port.map(String.init) ?? "", base.path]
             .joined(separator: "_")
@@ -52,7 +54,9 @@ public final class OfflineCache: @unchecked Sendable {
 
     /// A UI's name as a file name (never a path).
     private func documentFile(_ name: String) -> String {
-        "documents/" + name.map { $0.isLetter || $0.isNumber || "-_.:".contains($0) ? String($0) : "%" + String($0.asciiValue ?? 0, radix: 16) }.joined() + ".edn"
+        "documents/"
+            + name.map { $0.isLetter || $0.isNumber || "-_.:".contains($0) ? String($0) : "%" + String($0.asciiValue ?? 0, radix: 16) }
+            .joined() + ".edn"
     }
 
     // MARK: what is kept
@@ -69,7 +73,8 @@ public final class OfflineCache: @unchecked Sendable {
 
     public var listing: [UIEntry]? {
         guard let a = read("listing.json").flatMap({ try? JSON.parse($0) })?.array else { return nil }
-        return a.compactMap { u in u["name"]?.string.map { UIEntry(name: $0, title: u["title"]?.string ?? $0, doc: u["doc"]?.string ?? "") } }
+        return a.compactMap { u in u["name"]?.string.map { UIEntry(name: $0, title: u["title"]?.string ?? $0, doc: u["doc"]?.string ?? "") }
+        }
     }
     public func saveListing(_ uis: [UIEntry]) throws {
         let json = JSON.array(uis.map { ["name": .string($0.name), "title": .string($0.title), "doc": .string($0.doc)] })

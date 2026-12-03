@@ -5,8 +5,9 @@
 // builds it (from this directory).
 //
 // The bundle identifier and team are placeholders: set your own to sign it for a device.
-import PackageDescription
+
 import AppleProductTypes
+import PackageDescription
 
 let package = Package(
     name: "Moldable",
@@ -20,16 +21,21 @@ let package = Package(
             bundleVersion: "1",
             accentColor: .presetColor(.indigo),
             supportedDeviceFamilies: [.phone, .pad],
-            supportedInterfaceOrientations: [.portrait, .landscapeRight, .landscapeLeft, .portraitUpsideDown(.when(deviceFamilies: [.pad]))],
+            supportedInterfaceOrientations: [
+                .portrait, .landscapeRight, .landscapeLeft, .portraitUpsideDown(.when(deviceFamilies: [.pad])),
+            ],
             appCategory: .productivity,
             additionalInfoPlistContentFilePath: "Info.plist"
         )
     ],
     dependencies: [.package(name: "MoldableKit", path: "../..")],
     targets: [
-        .executableTarget(name: "AppModule",
-                          dependencies: [.product(name: "MoldableCore", package: "MoldableKit"),
-                                         .product(name: "MoldableSwiftUI", package: "MoldableKit")],
-                          path: "Sources")
+        .executableTarget(
+            name: "AppModule",
+            dependencies: [
+                .product(name: "MoldableCore", package: "MoldableKit"),
+                .product(name: "MoldableSwiftUI", package: "MoldableKit"),
+            ],
+            path: "Sources")
     ]
 )

@@ -1,5 +1,5 @@
-import SwiftUI
 import MoldableCore
+import SwiftUI
 
 /// A moldable UI drawn natively: the session's pane tree, through a frame manager.
 /// Its problems, if the document has any, are listed instead; what the session
@@ -47,28 +47,28 @@ public struct MoldableContent: View {
 
     public var body: some View {
         let ctx = PaneContext(session: session, manager: manager)
-                VStack(alignment: .leading, spacing: 14) {
-                    if let tree = session.tree {
-                        Text(tree.title).font(.largeTitle.bold())
-                        if !tree.problems.isEmpty {
-                            VStack(alignment: .leading) {
-                                Text("This UI document has problems:").bold()
-                                ForEach(Array(tree.problems.enumerated()), id: \.offset) { _, p in
-                                    Text("\(p["path"]?.array?.map(\.text).joined(separator: " ") ?? "") — \(p["message"]?.text ?? "")")
-                                        .font(.callout.monospaced())
-                                }
-                            }
-                            .foregroundStyle(.red)
+        VStack(alignment: .leading, spacing: 14) {
+            if let tree = session.tree {
+                Text(tree.title).font(.largeTitle.bold())
+                if !tree.problems.isEmpty {
+                    VStack(alignment: .leading) {
+                        Text("This UI document has problems:").bold()
+                        ForEach(Array(tree.problems.enumerated()), id: \.offset) { _, p in
+                            Text("\(p["path"]?.array?.map(\.text).joined(separator: " ") ?? "") — \(p["message"]?.text ?? "")")
+                                .font(.callout.monospaced())
                         }
-                        if let root = tree.root { ctx.draw(root) }
-                    } else if session.loading {
-                        ProgressView()
-                    } else {
-                        Text("Choose a UI").foregroundStyle(.secondary)
                     }
+                    .foregroundStyle(.red)
                 }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                if let root = tree.root { ctx.draw(root) }
+            } else if session.loading {
+                ProgressView()
+            } else {
+                Text("Choose a UI").foregroundStyle(.secondary)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

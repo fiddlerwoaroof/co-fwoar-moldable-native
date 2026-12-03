@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import MoldableCore
 
 /// The fixtures (Fixtures/, written by co.fwoar.moldable-native.fixtures): what the
@@ -72,8 +73,10 @@ func comparable(_ v: JSON) -> JSON { (try? JSON.parse(v.serialized)) ?? v }
 extension PaneTree {
     /// The tree as the JSON it was read from (what the fixtures hold).
     var json: JSON {
-        var o: [String: JSON] = ["title": .string(title), "state": state, "table": table,
-                                 "problems": .array(problems), "regions": .array(regions.map(JSON.string))]
+        var o: [String: JSON] = [
+            "title": .string(title), "state": state, "table": table,
+            "problems": .array(problems), "regions": .array(regions.map(JSON.string)),
+        ]
         if let root { o["root"] = root }
         return .object(o)
     }

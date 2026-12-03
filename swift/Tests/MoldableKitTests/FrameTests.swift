@@ -1,28 +1,53 @@
-import XCTest
 import SwiftUI
+import XCTest
+
 @testable import MoldableCore
 @testable import MoldableSwiftUI
 
 final class FrameTests: XCTestCase {
     // a frame as the wiki's shell is made: an aside, a main column with empty places
-    let frame = PaneTree(["title": "Shell", "root":
-        ["tag": "region", "kind": "container", "props": ["name": "shell"], "children": [
-            ["tag": "el", "kind": "container", "props": ["tag": "aside"], "children": [
-                ["tag": "links", "kind": "control", "props": ["items": [["Index", "/index", "route:index"]]]]]],
-            ["tag": "el", "kind": "container", "props": ["tag": "main"], "children": [
-                ["tag": "el", "kind": "container", "props": ["tag": "article", "id": "article"], "children": []],
-                ["tag": "el", "kind": "container", "props": ["tag": "nav", "id": "toc", "hidden": true], "children": []],
-                ["tag": "el", "kind": "container", "props": ["id": "behaviours", "hidden": true], "children": []],
-                ["tag": "el", "kind": "container", "props": ["tag": "script", "id": "data"], "children": []]]]]]])
+    let frame = PaneTree([
+        "title": "Shell",
+        "root":
+            [
+                "tag": "region", "kind": "container", "props": ["name": "shell"],
+                "children": [
+                    [
+                        "tag": "el", "kind": "container", "props": ["tag": "aside"],
+                        "children": [
+                            ["tag": "links", "kind": "control", "props": ["items": [["Index", "/index", "route:index"]]]]
+                        ],
+                    ],
+                    [
+                        "tag": "el", "kind": "container", "props": ["tag": "main"],
+                        "children": [
+                            ["tag": "el", "kind": "container", "props": ["tag": "article", "id": "article"], "children": []],
+                            ["tag": "el", "kind": "container", "props": ["tag": "nav", "id": "toc", "hidden": true], "children": []],
+                            ["tag": "el", "kind": "container", "props": ["id": "behaviours", "hidden": true], "children": []],
+                            ["tag": "el", "kind": "container", "props": ["tag": "script", "id": "data"], "children": []],
+                        ],
+                    ],
+                ],
+            ],
+    ])
 
     func region(_ name: String, _ text: String) -> JSON {
-        ["tag": "region", "kind": "container", "props": ["name": .string(name)],
-         "children": [["tag": "text", "kind": "text", "text": [.string(text)]]]]
+        [
+            "tag": "region", "kind": "container", "props": ["name": .string(name)],
+            "children": [["tag": "text", "kind": "text", "text": [.string(text)]]],
+        ]
     }
 
     func testARegionIsPlacedWhereItsNameIsAnElementsID() throws {
-        let page = PaneTree(["title": "Page", "root": ["tag": "stack", "kind": "container", "children": [
-            region("article", "the article"), region("toc", "contents"), region("elsewhere", "no place")]]])
+        let page = PaneTree([
+            "title": "Page",
+            "root": [
+                "tag": "stack", "kind": "container",
+                "children": [
+                    region("article", "the article"), region("toc", "contents"), region("elsewhere", "no place"),
+                ],
+            ],
+        ])
         let root = try XCTUnwrap(frame.placing(page))
         let main = root.children[1]
         XCTAssertEqual(main.children[0]["placed"]?.string, "article")
@@ -51,10 +76,14 @@ final class FrameTests: XCTestCase {
         let m = FrameManager.standard()
         let session = Session(transport: LocalTransport(core: try Core(), documents: [:]), core: try Core())
         let ctx = PaneContext(session: session, manager: m)
-        for pane: JSON in [["tag": "router", "kind": "behaviour", "html": "<span data-behaviour=\"router\"></span>"],
-                           ["tag": "contents", "kind": "view", "html": "  "]] {
+        for pane: JSON in [
+            ["tag": "router", "kind": "behaviour", "html": "<span data-behaviour=\"router\"></span>"],
+            ["tag": "contents", "kind": "view", "html": "  "],
+        ] {
             // under a bar 10 points high: what draws nothing adds nothing to it
-            let stack = VStack(spacing: 0) { Color.red.frame(height: 10); m.view(for: pane, in: ctx) }.frame(width: 200)
+            let stack = VStack(spacing: 0) {
+                Color.red.frame(height: 10); m.view(for: pane, in: ctx)
+            }.frame(width: 200)
             let size = try XCTUnwrap(ImageRenderer(content: stack).nsImage).size
             XCTAssertEqual(size.height, 10, "\(pane.tag) draws nothing")
         }

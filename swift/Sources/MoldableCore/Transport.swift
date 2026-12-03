@@ -36,8 +36,10 @@ public struct HTTPTransport: Transport {
         self.exchange = exchange
     }
 
-    private func fetch(_ path: String, _ query: [URLQueryItem] = [], method: String = "GET",
-                       body: Data? = nil, token presented: String? = nil) async throws -> Data {
+    private func fetch(
+        _ path: String, _ query: [URLQueryItem] = [], method: String = "GET",
+        body: Data? = nil, token presented: String? = nil
+    ) async throws -> Data {
         var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         parts.path = (parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path) + path
         if !query.isEmpty { parts.queryItems = query }
@@ -84,9 +86,15 @@ public struct HTTPTransport: Transport {
     }
 
     public func panes(name: String, state: JSON) async throws -> PaneTree {
-        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name
-        return PaneTree(try await get("/api/ui/\(encoded)", [URLQueryItem(name: "format", value: "panes"),
-                                                             URLQueryItem(name: "state", value: state.serialized)]))
+        let encoded =
+            name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name
+        return PaneTree(
+            try await get(
+                "/api/ui/\(encoded)",
+                [
+                    URLQueryItem(name: "format", value: "panes"),
+                    URLQueryItem(name: "state", value: state.serialized),
+                ]))
     }
 }
 
@@ -101,8 +109,10 @@ public final class LocalTransport: Transport, @unchecked Sendable {
 
     /// `documents`: name -> (title, EDN text). `snapshot` and `library` are what it
     /// gives a session that syncs from it (the core is given them by its maker).
-    public init(core: Core, documents: [String: (title: String, source: String)],
-                snapshot: String = "{}", library: [String: String] = [:]) {
+    public init(
+        core: Core, documents: [String: (title: String, source: String)],
+        snapshot: String = "{}", library: [String: String] = [:]
+    ) {
         self.core = core
         self.documents = documents
         self.graph = snapshot

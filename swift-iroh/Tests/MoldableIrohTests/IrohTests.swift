@@ -1,6 +1,7 @@
-import XCTest
 import IrohLib
 import MoldableCore
+import XCTest
+
 @testable import MoldableIroh
 
 final class IrohTests: XCTestCase {
@@ -10,8 +11,11 @@ final class IrohTests: XCTestCase {
         let key = SecretKey.generate()
         let id = key.public().description
         XCTAssertEqual(try IrohServer(id).id, id)
-        let ticket = try EndpointTicket.fromAddr(addr: EndpointAddr(id: key.public(), relayUrl: nil,
-                                                                    addresses: ["127.0.0.1:4433"])).description
+        let ticket = try EndpointTicket.fromAddr(
+            addr: EndpointAddr(
+                id: key.public(), relayUrl: nil,
+                addresses: ["127.0.0.1:4433"])
+        ).description
         let server = try IrohServer(" \(ticket)\n")
         XCTAssertEqual(server.id, id)
         XCTAssertEqual(server.text, ticket)

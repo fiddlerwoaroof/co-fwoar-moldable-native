@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import MoldableCore
 
 /// A transport that can be taken down, as a server out of reach is.
@@ -33,9 +34,11 @@ final class OfflineTests: XCTestCase {
         let inputs = try Fixtures.inputs
         var docs: [String: (title: String, source: String)] = [:]
         for d in try Fixtures.documents() where !d.name.contains("-") { docs[d.name] = (d.name, d.source) }
-        return Flaky(LocalTransport(core: try Fixtures.core(), documents: docs,
-                                    snapshot: try XCTUnwrap(inputs["snapshot"]).serialized,
-                                    library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string)))
+        return Flaky(
+            LocalTransport(
+                core: try Fixtures.core(), documents: docs,
+                snapshot: try XCTUnwrap(inputs["snapshot"]).serialized,
+                library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string)))
     }
 
     func testAUIIsReadFromTheCopyWhenTheServerIsOutOfReach() async throws {
@@ -86,8 +89,9 @@ final class OfflineTests: XCTestCase {
         let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
 
         await session.show("own")
-        XCTAssertNotEqual(session.pointerDoc("describe", on: ada), "Show whom they know",
-                          "with no copy of the graph, a tested translator does not apply")
+        XCTAssertNotEqual(
+            session.pointerDoc("describe", on: ada), "Show whom they know",
+            "with no copy of the graph, a tested translator does not apply")
 
         await session.sync()
         await session.show("own")
@@ -101,8 +105,9 @@ final class OfflineTests: XCTestCase {
         XCTAssertNil(cache.snapshot)
         try cache.saveSource("a/b", "{:ui/title \"x\"}")
         XCTAssertEqual(cache.source("a/b"), "{:ui/title \"x\"}")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("documents/a").path),
-                       "a name is a file name, never a path")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: dir.appendingPathComponent("documents/a").path),
+            "a name is a file name, never a path")
         try cache.saveListing([UIEntry(name: "n", title: "T", doc: "d")])
         XCTAssertEqual(cache.listing, [UIEntry(name: "n", title: "T", doc: "d")])
         try cache.clear()
