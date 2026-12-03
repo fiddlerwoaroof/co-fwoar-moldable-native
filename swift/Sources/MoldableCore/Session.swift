@@ -43,6 +43,9 @@ public final class Session {
     /// says what an address shows; set by the app. With none, an address inside the
     /// application is not followed.
     public var frame: String?
+    /// The frame's own pane tree, where the application draws its pages inside it
+    /// (`PaneTree.placing`): the wiki's shell, its sidebar and its places.
+    public var frameTree: PaneTree?
     /// The part of the page an address pointed at (its fragment), for the view to
     /// scroll to once it is drawn.
     public private(set) var fragment: String?

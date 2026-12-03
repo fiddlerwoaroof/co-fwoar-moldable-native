@@ -56,7 +56,9 @@ public struct HTTPTransport: Transport {
         return data
     }
 
-    private func get(_ path: String, _ query: [URLQueryItem] = []) async throws -> JSON {
+    /// GET a path -> its JSON answer (what an application asks of its server beyond the
+    /// UIs: the wiki's search).
+    public func get(_ path: String, _ query: [URLQueryItem] = []) async throws -> JSON {
         try JSON.parse(try await fetch(path, query))
     }
 

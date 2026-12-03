@@ -27,6 +27,7 @@ extension FrameManager {
         register("input") { p, c in AnyView(InputPane(pane: p, ctx: c)) }
         register("inspector") { p, c in AnyView(InspectorPane(pane: p, ctx: c)) }
         register("columns") { p, c in AnyView(ColumnsPane(pane: p, ctx: c)) }
+        registerFramePanes()
     }
 }
 
@@ -444,7 +445,7 @@ struct ColumnsPane: View {
 extension View {
     /// A target a finger can hit: at least 44 points on a touch screen (the web's
     /// `pointer: coarse` rule); as it is where there is a pointer.
-    func fingerSized() -> some View {
+    public func fingerSized() -> some View {
         #if os(iOS)
         return self.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         #else

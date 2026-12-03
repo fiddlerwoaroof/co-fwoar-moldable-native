@@ -39,7 +39,14 @@ public final class FrameManager {
     public func draws(_ tag: String) -> Bool { makers[tag] != nil }
 
     public func view(for pane: JSON, in ctx: PaneContext) -> AnyView {
-        if let html = pane.html { return AnyView(Island(html: html)) }
+        // a behaviour asks the browser's script for what it adds: a port has no script,
+        // and draws what the behaviour stands for, if anything, itself
+        if pane.kind == "behaviour" { return AnyView(EmptyView()) }
+        if let html = pane.html {
+            // nothing to read: nothing drawn (a view with no rows, a place left empty)
+            if Island.plain(html).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return AnyView(EmptyView()) }
+            return AnyView(Island(html: html))
+        }
         if let make = makers[pane.tag] { return make(pane, ctx) }
         if !pane.children.isEmpty { return AnyView(StackPane(pane: pane, ctx: ctx)) }
         return AnyView(Text("‹\(pane.tag)›").foregroundStyle(.secondary).font(.caption.monospaced()))

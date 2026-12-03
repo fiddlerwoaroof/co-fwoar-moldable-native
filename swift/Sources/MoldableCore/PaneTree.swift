@@ -46,6 +46,52 @@ public struct PaneTree: Hashable, Sendable {
     }
 }
 
+public extension PaneTree {
+    /// This tree as a frame with `content`'s regions placed, as the browser places them:
+    /// each region in the frame's empty element (an `el`) whose id is the region's name,
+    /// marked `"placed"`. A region with no such place follows the frame's content. A
+    /// content tree with no regions is placed whole in the element `otherwise` names,
+    /// if there is one. -> the frame's root, or nil where the frame has none.
+    func placing(_ content: PaneTree?, otherwise: String? = nil) -> JSON? {
+        guard let root else { return nil }
+        guard let content, let top = content.root else { return root }
+        var regions: [String: JSON] = [:], order: [String] = []
+        func collect(_ pane: JSON) {
+            if pane.tag == "region", let name = pane.props["name"]?.string {
+                if regions[name] == nil { order.append(name) }
+                regions[name] = pane
+            } else {
+                pane.children.forEach(collect)
+            }
+        }
+        collect(top)
+        if regions.isEmpty, let otherwise {
+            regions[otherwise] = top
+            order = [otherwise]
+        }
+        var placed = Set<String>()
+        func place(_ pane: JSON) -> JSON {
+            guard case .object(var o) = pane else { return pane }
+            if pane.tag == "el", let id = pane.props["id"]?.string, pane.children.isEmpty,
+               let region = regions[id], !placed.contains(id) {
+                placed.insert(id)
+                o["children"] = .array([region])
+                o["placed"] = .string(id)
+                return .object(o)
+            }
+            if let children = o["children"]?.array { o["children"] = .array(children.map(place)) }
+            return .object(o)
+        }
+        var framed = place(root)
+        let rest = order.filter { !placed.contains($0) }.compactMap { regions[$0] }
+        if !rest.isEmpty, case .object(var o) = framed {
+            o["children"] = .array(framed.children + rest)
+            framed = .object(o)
+        }
+        return framed
+    }
+}
+
 /// What a pane says of itself (see co.fwoar.moldable.ui/panes): every pane has a
 /// tag and a kind; a container its children; a component the port has no native
 /// view for, the HTML the framework draws for it.
