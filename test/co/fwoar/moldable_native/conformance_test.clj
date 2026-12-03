@@ -38,7 +38,7 @@
   an HTML island (:markdown, :choose) and the document's own commands."
   (pr-str
    '{:ui/title "People"
-     :ui/state {:who "ada" :where nil}
+     :ui/state {:who "ada" :where nil :path "ada|london" :word nil}
      :ui/sources {:people {:query [:find ?p ?b :where [?p :person/born ?b]]}
                   :count  {:query [:find (count ?p) . :where [?p :entity/isa "person"]]}
                   :known  {:query [:find ?k :in $ ?p :where [?p :object/links ?k]] :inputs [[:state :who]]}
@@ -59,13 +59,19 @@
                  [:value {:slot :who :label "who"}]
                  [:button {:command [:pick] :label "Pick"}]
                  [:choose {:source :people :slot :who}]
-                 [:markdown {:text "Some *text*."}]]}))
+                 [:markdown {:text "Some *text*."}]
+                 [:region {:name "aside"}
+                  [:input {:slot :word :label "Look for" :placeholder "a word"}]
+                  [:input {:slot :word :rows 4}]
+                  [:inspector {:slot :who :title "Who"}]
+                  [:columns {:slot :path}]]]}))
 
 (defn- documents []
   (concat (for [[n text] (merge (builtin/documents) (builtin/guide))] {"name" n "source" text "state" {}})
           [{"name" "own" "source" own-document "state" {}}
            {"name" "own-grace" "source" own-document "state" {"who" "grace"}}
-           {"name" "own-empty" "source" own-document "state" {"who" nil}}]))
+           {"name" "own-empty" "source" own-document "state" {"who" nil "path" nil}}
+           {"name" "own-missing" "source" own-document "state" {"who" "nobody" "word" "lace"}}]))
 
 (defn- library []
   (into {} (for [[n text] (builtin/components)
@@ -105,8 +111,16 @@
             (is (= here (get there name)))))))
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
-        (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown"]
+        (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region"]
                (map #(get % "tag") (get root "children"))))
+        (is (= ["aside"] (get-in there ["own" "regions"])))
+        (is (= ["input" "input" "inspector" "columns"]
+               (map #(get % "tag") (get-in root ["children" 8 "children"]))))
+        (is (not-any? #(contains? % "html") (get-in root ["children" 8 "children"])) "all drawn natively")
+        (is (= "Ada Lovelace" (get-in root ["children" 8 "children" 2 "inspecting" "object" "title"])))
+        (is (= ["ada" "london"] (map #(get % "ref") (get-in root ["children" 8 "children" 3 "panes"]))))
+        (is (= ["set-slot" "path" "ada"] (get-in root ["children" 8 "children" 3 "panes" 1 "close"])))
+        (is (= "ada" (get-in root ["children" 6 "selected"])) "the value chosen, not its text")
         (is (= ["Grace Hopper" 1906] ((juxt #(get-in % [0 "title"]) second)
                                       (first (filter #(= "grace" (get-in % [0 "object"]))
                                                      (get-in root ["children" 2 "children" 0 "rows"]))))))
