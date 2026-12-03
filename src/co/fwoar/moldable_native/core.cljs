@@ -16,6 +16,13 @@
     panesJSON(source, state) the same, as a JSON string (what a host bridging
                             strings wants)
 
+  and the command loop (co.fwoar.moldable-native.loop), every argument and
+  answer a JSON string:
+
+    gesture(table, tested, presentation, gesture)  what the gesture runs, or null
+    menu(table, tested, presentation)              the menu it raises
+    run(table, command, given, state)              what running a command does
+
   What an object is, is the framework's own application's (co.fwoar.moldable.objects):
   an entity with an :object/id. An application with objects of its own builds its
   own core, telling the framework what they are.
@@ -26,6 +33,7 @@
   missing."
   (:require [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
+            [co.fwoar.moldable-native.loop :as loop]
             [co.fwoar.moldable.ui :as ui]
             [datascript.core :as d]))
 
@@ -74,8 +82,29 @@
   [source state]
   (js/JSON.stringify (panes source state)))
 
+(defn- in [s] (js->clj (js/JSON.parse s)))
+(defn- out [x] (js/JSON.stringify (clj->js x)))
+
+(defn ^:export gesture
+  "JSON strings in, JSON out: what a gesture on a presentation runs (or null)."
+  [table tested p g]
+  (out (loop/gesture (in table) (in (or tested "{}")) (in p) g)))
+
+(defn ^:export menu
+  "JSON strings in, JSON out: the menu a presentation raises."
+  [table tested p]
+  (out (loop/menu (in table) (in (or tested "{}")) (in p))))
+
+(defn ^:export run
+  "JSON strings in, JSON out: what running a command does to the state."
+  [table command given state]
+  (out (loop/run (in table) (in command) (in (or given "{}")) (in (or state "{}")))))
+
 (set! (.-moldableCore js/globalThis)
       #js {:load       load
            :setLibrary set-library
            :panes      panes
-           :panesJSON  panes-json})
+           :panesJSON  panes-json
+           :gesture    gesture
+           :menu       menu
+           :run        run})

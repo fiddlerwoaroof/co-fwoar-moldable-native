@@ -1,0 +1,121 @@
+(ns co.fwoar.moldable-native.loop
+  "The command loop a native port drives, as pure functions of data: what a
+  gesture on a presentation runs, the menu it raises, and what running a command
+  does to the state. The port draws and asks; this decides, with the framework's
+  own interaction model (co.fwoar.moldable.interact), so a tap on a phone runs
+  what a click in the browser runs.
+
+  Everything is JSON-shaped, as a pane tree is: the command table is the one a
+  pane tree carries (\"table\"), a presentation is a cell of a view's rows
+  ({\"object\" \"type\" \"eid\" \"also\"}, or a plain value with \"value\" true), and
+  the state is {slot value}.
+
+  `run` does what the browser's command loop does with a command whose
+  arguments are all in hand: it binds them, applies the effects on the state
+  (set, clear, assign, unassign, drill) and hands every other effect back to the
+  host, in order, for it to do (navigate, inspect, show-ui, tab, describe …).
+  A command lacking an argument is not run: the host is told what it wants, to
+  ask for it (a value in a sheet, an object by pointing) and run it again."
+  (:require [co.fwoar.moldable.interact :as interact]))
+
+(defn presentation
+  "A JSON-shaped presentation -> the interaction model's ({:type :object :value?
+  :eid :also}), carrying the one it was made from (:json), which is what the host
+  is given back."
+  [p]
+  (cond-> {:type (get p "type") :object (get p "object") :json p}
+    (get p "value")       (assoc :value? true)
+    (get p "eid")         (assoc :eid (get p "eid"))
+    (seq (get p "also"))  (assoc :also (vec (get p "also")))))
+
+(defn- json-presentation [{:keys [type object value? eid also json]}]
+  (cond-> (or json {"type" type "object" object})
+    value?      (assoc "value" true)
+    eid         (assoc "eid" eid)
+    (seq also)  (assoc "also" also)))
+
+(defn- env [table tested]
+  {:table table :context "command" :tested (or tested {})})
+
+(defn- hit [{:keys [t result]}]
+  (cond-> {"command"     (get t "command")
+           "translator"  (get t "id")
+           "doc"         (interact/label t)}
+    result (assoc "result" (json-presentation result))))
+
+(defn gesture
+  "What a gesture (\"select\", \"describe\", \"menu\") on a presentation runs: the
+  best translator that applies -> {\"command\" \"translator\" \"doc\" [\"result\"]},
+  or nil when none does (the presentation is not sensitive to it). `tested` is
+  the server's answer for the translators that ask the graph ({id {object
+  answer}}); without it they do not apply."
+  [table tested p g]
+  (some-> (first (interact/applicable (env table tested) (presentation p) g)) hit))
+
+(defn menu
+  "The menu a presentation raises (a right click; a long press): one entry per
+  command some translator offers -> [{\"command\" \"translator\" \"doc\" \"label\"
+  [\"gesture\"]}], best first. \"gesture\" names how the entry is also made, where
+  that gesture runs it."
+  [table tested p]
+  (vec (for [{:keys [label gesture-label] :as item} (interact/menu-items (env table tested) (presentation p))]
+         (cond-> (assoc (hit item) "label" label)
+           gesture-label (assoc "gesture" gesture-label)))))
+
+(def ^:private state-effects #{"set" "clear" "assign" "unassign" "drill"})
+
+(defn- plain [x] (if (map? x) (:object x) x))
+(defn- stored [x] (if (map? x) (interact/object-key x) (not-empty x)))
+
+(defn- apply-effect
+  "One state effect on the state (as the browser's command loop does it)."
+  [state [effect a b] depth]
+  (case effect
+    "set"      (assoc state a (stored b))
+    "clear"    (assoc state a nil)
+    "assign"   (assoc state (plain a) (stored b))
+    "unassign" (assoc state (plain a) nil)
+    "drill"    (if-let [v (interact/drill (get state a) depth (plain b))] (assoc state a v) state)))
+
+(defn- host-effect
+  "An effect the host does, its arguments as data: a presentation as itself, a
+  literal (an argument with no type) as the text it is."
+  [effect]
+  (mapv (fn [x] (cond (and (map? x) (:type x)) (json-presentation x)
+                      (map? x)                 (:object x)
+                      :else                    x))
+        effect))
+
+(defn run
+  "Run a command `[name arg ...]` from `table` on `state`. An argument is a name
+  in `given` (a translator's \"object\" is the presentation it fired on), a
+  literal, or missing. -> {\"state\" (the new state) \"changed\" (whether it
+  changed) \"effects\" [the effects left for the host, bound]}; or, when an
+  argument is missing, {\"wanting\" {\"arg\" \"type\" \"index\" \"doc\"}} and nothing run
+  (a value — type \"any\" — is asked for in a sheet; an object is pointed at).
+  `given` may hold \"depth\": the pane of a drill-down the gesture was made in. An
+  unknown command is {\"unknown\" name}."
+  [table [name & supplied] given state]
+  (if-let [cmd (get-in table ["commands" name])]
+    (let [specs   (vec (get cmd "args"))
+          missing (first (keep-indexed (fn [i [arg type]] (when (nil? (nth supplied i nil)) {"arg" arg "type" type "index" i}))
+                                       specs))]
+      (if missing
+        {"wanting" (assoc missing "doc" (or (get cmd "doc") name))}
+        (let [args (into {} (map-indexed (fn [i [arg _]]
+                                           (let [v (nth supplied i)]
+                                             [arg (if (and (string? v) (contains? given v))
+                                                    (presentation (get given v))
+                                                    {:object v :eid nil})]))
+                                         specs))
+              depth (get given "depth")
+              [state' effects]
+              (reduce (fn [[s out] e]
+                        (let [e (interact/bind-effect e args)]
+                          (if (state-effects (first e))
+                            [(apply-effect s e depth) out]
+                            [s (conj out (host-effect e))])))
+                      [state []]
+                      (get cmd "do"))]
+          {"state" state' "changed" (not= state state') "effects" effects})))
+    {"unknown" name}))

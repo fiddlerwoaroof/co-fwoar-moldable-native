@@ -83,13 +83,26 @@
                 {:library (library) :state (into {} (for [[k v] state] [(keyword k) v]))})
       json/write-str json/read-str))
 
+(defn inputs
+  "What the core is given: the graph, the library and the documents (with their
+  states) — as the Swift tests are given it too (co.fwoar.moldable-native.fixtures)."
+  [docs]
+  {"snapshot" {"db" (d/serializable db) "schema" schema}
+   "library"  (builtin/components)
+   "documents" docs})
+
+(defn trees
+  "Each document's pane tree as the server makes it, by name."
+  [docs]
+  (into (sorted-map) (for [{:strs [name] :as doc} docs] [name (on-the-jvm doc)])))
+
+(defn all-documents [] (documents))
+
 (defn- in-the-core [docs]
   (let [inputs (java.io.File/createTempFile "conformance" ".json")
         bundle "resources/co/fwoar/moldable_native/moldable-core.js"]
     (try
-      (spit inputs (json/write-str {"snapshot" {"db" (d/serializable db) "schema" schema}
-                                    "library"  (builtin/components)
-                                    "documents" docs}))
+      (spit inputs (json/write-str (co.fwoar.moldable-native.conformance-test/inputs docs)))
       (let [p   (.start (ProcessBuilder. ["node" "test/conformance.mjs" bundle (str inputs)]))
             out (slurp (.getInputStream p))
             err (slurp (.getErrorStream p))]

@@ -1,0 +1,72 @@
+import XCTest
+import SwiftUI
+@testable import MoldableCore
+@testable import MoldableSwiftUI
+
+/// The SwiftUI port over the fixtures: a session whose trees the core makes on
+/// the device (LocalTransport), so the whole loop runs without a server.
+@MainActor
+final class PortTests: XCTestCase {
+    func session() async throws -> Session {
+        let core = try Fixtures.core()
+        var docs: [String: (title: String, source: String)] = [:]
+        for d in try Fixtures.documents() where !d.name.contains("-") { docs[d.name] = (d.name, d.source) }
+        let s = Session(transport: LocalTransport(core: core, documents: docs), core: try Fixtures.core())
+        await s.refreshListing()
+        return s
+    }
+
+    /// Every pane the framework draws natively (it carries no HTML) has a concrete view here.
+    func testTheFrameManagerDrawsEveryNativePane() throws {
+        let manager = FrameManager.standard()
+        var seen = Set<String>()
+        func walk(_ p: JSON) {
+            if p.html == nil { seen.insert(p.tag) }
+            p.children.forEach(walk)
+            (p["inspecting"]?["views"]?.array ?? []).compactMap { $0["pane"] }.forEach(walk)
+            for q in p["panes"]?.array ?? [] { (q["views"]?.array ?? []).compactMap { $0["pane"] }.forEach(walk) }
+        }
+        for (_, tree) in try Fixtures.trees.object ?? [:] { if let root = tree["root"] { walk(root) } }
+        XCTAssertTrue(seen.isSuperset(of: ["stack", "row", "table", "list", "inspector", "columns", "input", "choose"]))
+        for tag in seen { XCTAssertTrue(manager.draws(tag), "no concrete pane for \(tag)") }
+    }
+
+    /// A tap runs what the browser's click runs, and the tree is made again in the new state.
+    func testATapRunsTheTranslatorAndRedraws() async throws {
+        let s = try await session()
+        XCTAssertTrue(s.uis.contains { $0.name == "own" })
+        await s.show("own")
+        XCTAssertEqual(s.state["who"], "ada")
+        let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
+        XCTAssertEqual(s.pointerDoc("select", on: grace), "Show whom they know")
+        await s.gesture("select", on: grace)
+        XCTAssertEqual(s.state["who"], "grace")
+        XCTAssertNil(s.notice)
+        // the inspector follows the slot: the tree was made again
+        let inspector = s.tree?.root?.children.last?.children.first { $0.tag == "inspector" }
+        XCTAssertEqual(inspector?["inspecting"]?["ref"], "grace")
+        // a gadget: a ✕ empties the slot
+        await s.run(["clear-slot", "who"])
+        XCTAssertEqual(s.state["who"], .null)
+        // a command lacking a value says so, and runs nothing
+        await s.run(["set-slot", "word"])
+        XCTAssertNotNil(s.notice)
+    }
+
+    /// The test document drawn, written as a PNG where $MOLDABLE_SNAPSHOTS names a
+    /// directory (for a person to look at; nothing is compared).
+    func testDrawsTheOwnDocument() async throws {
+        let s = try await session()
+        await s.show("own")
+        // (an image renderer draws nothing inside a scroll view: the content itself)
+        let view = MoldableContent(session: s).frame(width: 900).background(.white).environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.nsImage, "the view draws")
+        XCTAssertGreaterThan(image.size.height, 300)
+        if let dir = ProcessInfo.processInfo.environment["MOLDABLE_SNAPSHOTS"],
+           let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("own.png"))
+        }
+    }
+}

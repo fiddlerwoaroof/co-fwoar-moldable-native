@@ -1,0 +1,40 @@
+// moldable-app: the generic app (the counterpart of co.fwoar.moldable.run). It opens a
+// moldable server, lists its UIs and draws the one chosen with SwiftUI.
+//
+//   ./swift.sh run moldable-app [SERVER]     (default http://127.0.0.1:8799, or $MOLDABLE_SERVER)
+//
+// A token, when the server needs one beyond what it grants anyone, is $MOLDABLE_TOKEN.
+import SwiftUI
+import AppKit
+import MoldableCore
+import MoldableSwiftUI
+
+@MainActor
+func makeSession() -> Session {
+    let env = ProcessInfo.processInfo.environment
+    let address = CommandLine.arguments.dropFirst().first ?? env["MOLDABLE_SERVER"] ?? "http://127.0.0.1:8799"
+    let transport = HTTPTransport(base: URL(string: address)!, token: env["MOLDABLE_TOKEN"])
+    do {
+        return Session(transport: transport, core: try Core())
+    } catch {
+        fatalError("the core did not start: \(error)")
+    }
+}
+
+struct MoldableApp: App {
+    @State private var session = makeSession()
+
+    init() {
+        // run from a terminal, it is still an app with a window and a Dock icon
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.activate()
+    }
+
+    var body: some Scene {
+        WindowGroup("Moldable") {
+            MoldableBrowser(session: session).frame(minWidth: 800, minHeight: 500)
+        }
+    }
+}
+
+MoldableApp.main()

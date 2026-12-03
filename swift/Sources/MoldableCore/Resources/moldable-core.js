@@ -1,0 +1,1 @@
+../../../../resources/co/fwoar/moldable_native/moldable-core.js

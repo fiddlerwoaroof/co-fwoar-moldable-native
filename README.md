@@ -29,7 +29,15 @@ moldableCore.load(snapshot)          // the graph, as the server writes it ({db,
 moldableCore.setLibrary(sources)     // composite components: {tag: EDN text}
 moldableCore.panes(source, state)    // a document (EDN text) in a state -> its pane tree
 moldableCore.panesJSON(source, state) // the same, as a JSON string
+moldableCore.gesture(table, tested, presentation, gesture) // what a gesture runs (JSON text in and out)
+moldableCore.menu(table, tested, presentation)              // the menu it raises
+moldableCore.run(table, command, given, state)              // what running a command does
 ```
+
+The last three are the command loop (`co.fwoar.moldable-native.loop`, portable): the
+framework's interaction model decides what a tap runs; a command's state effects are
+applied, every other effect is handed back to the host, and a missing argument is
+reported rather than guessed.
 
 An object is the framework's own application's (`co.fwoar.moldable.objects`): an entity
 with an `:object/id`.
@@ -38,7 +46,20 @@ with an `:object/id`.
 uses each pane drawn natively, the pane tree the core makes (evaluated by node as one
 plain script, as JavaScriptCore evaluates it) must equal the server's.
 
-To come: the SwiftUI and AppKit ports (a Swift package), and the transport to a server.
+**MoldableKit** (`swift/`), a Swift package:
+
+| Target | What it holds |
+|---|---|
+| `MoldableCore` | the JSON model and the pane tree, the core in JavaScriptCore (`Core`), `HTTPTransport` and `LocalTransport`, and `Session`: the one command loop a window's views go through |
+| `MoldableSwiftUI` | the SwiftUI port: its `FrameManager` (`register(tag) { pane, ctx in … }`), a concrete pane for each of the framework's native panes, presentations (a tap is `select`, the context menu — a right click, a long press — is the core's menu), the HTML island |
+| `moldable-app` | the generic Mac app: a server's UIs in a sidebar, the one chosen drawn |
+
+Its tests run the core in JavaScriptCore over `Tests/MoldableKitTests/Fixtures/` (the
+conformance test's documents: the trees must be the server's), drive taps through a
+session, draw a document to an image, and, where `MOLDABLE_SERVER` names a server,
+draw every UI it serves and tap one over HTTP.
+
+To come: the AppKit port, iOS layouts, the wiki's app, and the transport over Iroh.
 
 ## Building and testing
 
@@ -49,6 +70,18 @@ clojure -M:dev:test -e "(require 'co.fwoar.moldable-native.conformance-test) (cl
 
 The test needs `node`. It tests the core as built, so run `./build.sh` first after
 changing this library's ClojureScript or the framework's portable code.
+
+```
+clojure -M:dev:test -m co.fwoar.moldable-native.fixtures   # write the Swift tests' fixtures again
+swift/swift.sh test                                         # the Swift package's tests
+MOLDABLE_SERVER=http://127.0.0.1:8799 swift/swift.sh test   # …and against a running server
+swift/swift.sh run moldable-app [SERVER]                    # the Mac app
+```
+
+`swift.sh` runs Xcode's toolchain with none of the shell's environment (a nix
+development shell sets an SDK Xcode's Swift cannot use). The fixtures test
+(`co.fwoar.moldable-native.fixtures`) fails while the fixtures are not what the server
+makes now. The package's copy of the core is a link to the built one, not a copy.
 
 `deps.edn` names the framework by the commit it was published at. Beside the framework
 in one repository (`../moldable`), the `:dev` alias uses that copy, and `./build.sh`

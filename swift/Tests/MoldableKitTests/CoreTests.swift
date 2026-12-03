@@ -1,0 +1,80 @@
+import XCTest
+@testable import MoldableCore
+
+/// The fixtures (Fixtures/, written by co.fwoar.moldable-native.fixtures): what the
+/// core is given, and each document's pane tree as the server made it.
+enum Fixtures {
+    static func json(_ name: String) throws -> JSON {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
+        return try JSON.parse(Data(contentsOf: url))
+    }
+
+    static var inputs: JSON { get throws { try json("inputs") } }
+    static var trees: JSON { get throws { try json("trees") } }
+
+    /// A core over the fixtures' graph and library.
+    static func core() throws -> Core {
+        let core = try Core()
+        let inputs = try inputs
+        try core.load(snapshot: try XCTUnwrap(inputs["snapshot"]).serialized)
+        try core.setLibrary((inputs["library"]?.object ?? [:]).compactMapValues(\.string))
+        return core
+    }
+
+    static func documents() throws -> [(name: String, source: String, state: JSON)] {
+        (try inputs["documents"]?.array ?? []).compactMap { d in
+            guard let name = d["name"]?.string, let source = d["source"]?.string else { return nil }
+            return (name, source, d["state"] ?? [:])
+        }
+    }
+}
+
+final class CoreTests: XCTestCase {
+    /// The conformance test, in JavaScriptCore itself: the trees the core makes on a
+    /// device are the server's.
+    func testTheCoreInJavaScriptCoreMakesTheServersPaneTrees() throws {
+        let core = try Fixtures.core()
+        let trees = try Fixtures.trees
+        let docs = try Fixtures.documents()
+        XCTAssertGreaterThanOrEqual(docs.count, 10)
+        for doc in docs {
+            let made = try JSON.parse(try core.panes(source: doc.source, state: doc.state).json.serialized)
+            let want = try XCTUnwrap(trees[doc.name], doc.name)
+            XCTAssertEqual(made, comparable(want), "\(doc.name): the core's tree differs from the server's")
+        }
+    }
+
+    func testTheCommandLoopRunsWhatTheBrowserRuns() throws {
+        let core = try Fixtures.core()
+        let table = try XCTUnwrap(try Fixtures.trees["own"]?["table"])
+        let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
+        let hit = try XCTUnwrap(try core.gesture(table: table, on: grace, "select"))
+        XCTAssertEqual(hit["command"], ["pick", "object"])
+        let out = try core.run(table: table, command: hit["command"]!, given: ["object": grace], state: ["who": "ada"])
+        XCTAssertEqual(out["state"], ["who": "grace"])
+        XCTAssertEqual(out["changed"], true)
+        XCTAssertEqual(try core.run(table: table, command: ["set-slot", "word"], state: [:])["wanting"]?["type"], "any")
+        XCTAssertEqual(try core.menu(table: table, on: grace).first?["label"], "Show whom they know")
+    }
+
+    func testJSONReadsAndWritesItself() throws {
+        let v = try JSON.parse(#"{"a":[1,2.5,"x",true,null],"b":{"c":"d/e"}}"#)
+        XCTAssertEqual(v["a"]?[1]?.number, 2.5)
+        XCTAssertEqual(v["a"]?[0]?.text, "1")
+        XCTAssertEqual(v.serialized, #"{"a":[1,2.5,"x",true,null],"b":{"c":"d/e"}}"#)
+        XCTAssertEqual(try JSON.parse(v.serialized), v)
+    }
+}
+
+/// The same value, read as the core's JSON is read (numbers as doubles).
+func comparable(_ v: JSON) -> JSON { (try? JSON.parse(v.serialized)) ?? v }
+
+extension PaneTree {
+    /// The tree as the JSON it was read from (what the fixtures hold).
+    var json: JSON {
+        var o: [String: JSON] = ["title": .string(title), "state": state, "table": table,
+                                 "problems": .array(problems), "regions": .array(regions.map(JSON.string))]
+        if let root { o["root"] = root }
+        return .object(o)
+    }
+}

@@ -1,0 +1,52 @@
+import SwiftUI
+import MoldableCore
+
+/// What a concrete pane is given besides its abstract pane: the session (the one
+/// command loop) and the way to draw a child pane. A pane is built on these as a
+/// component is built on its capabilities: it runs commands through the session
+/// and draws children through the frame manager, and reaches nothing else.
+@MainActor
+public struct PaneContext {
+    public let session: Session
+    public let manager: FrameManager
+
+    /// Draw a child pane, as the frame manager resolves it.
+    public func draw(_ pane: JSON) -> AnyView { manager.view(for: pane, in: self) }
+
+    /// Run a gadget's command (a tab, a ✕, a menu): through the one loop.
+    public func run(_ command: JSON, given: [String: JSON] = [:]) {
+        Task { await session.run(command, given: given) }
+    }
+}
+
+/// The SwiftUI port's frame manager (CLIM's): which concrete view draws which kind of
+/// abstract pane. `register` is the counterpart of the framework's `register!`; a
+/// pane with no concrete view here is drawn as its HTML island, or — a pane the
+/// framework draws natively but this port does not know — as its children.
+@MainActor
+public final class FrameManager {
+    public typealias Maker = @MainActor (JSON, PaneContext) -> AnyView
+    private var makers: [String: Maker] = [:]
+
+    public init() {}
+
+    /// The concrete view for a kind of pane (its tag).
+    public func register(_ tag: String, _ make: @escaping Maker) { makers[tag] = make }
+
+    /// Whether this port draws a kind of pane natively.
+    public func draws(_ tag: String) -> Bool { makers[tag] != nil }
+
+    public func view(for pane: JSON, in ctx: PaneContext) -> AnyView {
+        if let html = pane.html { return AnyView(Island(html: html)) }
+        if let make = makers[pane.tag] { return make(pane, ctx) }
+        if !pane.children.isEmpty { return AnyView(StackPane(pane: pane, ctx: ctx)) }
+        return AnyView(Text("‹\(pane.tag)›").foregroundStyle(.secondary).font(.caption.monospaced()))
+    }
+
+    /// The framework's components, drawn with SwiftUI (Panes.swift).
+    public static func standard() -> FrameManager {
+        let m = FrameManager()
+        m.registerStandardPanes()
+        return m
+    }
+}

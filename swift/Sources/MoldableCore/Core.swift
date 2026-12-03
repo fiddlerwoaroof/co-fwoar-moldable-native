@@ -1,0 +1,86 @@
+import Foundation
+import JavaScriptCore
+
+/// The core, in JavaScriptCore: the framework's portable code compiled into one
+/// script (co.fwoar.moldable-native.core), so what a pane tree is and what a gesture
+/// runs are decided by the same code as on the server and in the browser — never by
+/// Swift written beside it.
+///
+/// Everything crosses the bridge as JSON text. Not thread-safe: use one from one
+/// actor (a `Session` keeps its own on the main actor).
+public final class Core {
+    public struct Failure: Error, CustomStringConvertible {
+        public var description: String
+    }
+
+    private let context: JSContext
+    private let api: JSValue
+    private var thrown: String?
+
+    /// The script `../build.sh` compiles, as this package carries it.
+    public static func bundledScript() throws -> String {
+        guard let url = Bundle.module.url(forResource: "moldable-core", withExtension: "js") else {
+            throw Failure(description: "the core's script is missing from the package (run libs/moldable-native/build.sh)")
+        }
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    public init(script: String? = nil) throws {
+        guard let context = JSContext() else { throw Failure(description: "no JavaScript context") }
+        self.context = context
+        var failure: String?
+        context.exceptionHandler = { _, exception in failure = exception?.toString() }
+        context.evaluateScript(try script ?? Core.bundledScript())
+        if let failure { throw Failure(description: "the core's script failed: \(failure)") }
+        guard let api = context.objectForKeyedSubscript("moldableCore"), api.isObject, !api.isUndefined else {
+            throw Failure(description: "the core's script left no moldableCore")
+        }
+        self.api = api
+        context.exceptionHandler = { [weak self] _, exception in self?.thrown = exception?.toString() ?? "an exception" }
+    }
+
+    private func call(_ name: String, _ args: [Any]) throws -> JSValue {
+        thrown = nil
+        let result = api.invokeMethod(name, withArguments: args)
+        if let thrown { throw Failure(description: "\(name): \(thrown)") }
+        guard let result else { throw Failure(description: "\(name): no answer") }
+        return result
+    }
+
+    private func json(_ name: String, _ args: [Any]) throws -> JSON {
+        let value = try call(name, args)
+        if value.isNull || value.isUndefined { return .null }
+        return try JSON.parse(value.toString())
+    }
+
+    /// The graph to draw over: a snapshot as the server writes one ({db, schema}).
+    public func load(snapshot: String) throws { _ = try call("load", [snapshot]) }
+
+    /// The composite components to draw with: tag -> EDN text.
+    public func setLibrary(_ sources: [String: String]) throws {
+        _ = try call("setLibrary", [JSON.object(sources.mapValues(JSON.string)).serialized])
+    }
+
+    /// A UI document (its EDN text) in a state -> its pane tree.
+    public func panes(source: String, state: JSON = [:]) throws -> PaneTree {
+        PaneTree(try json("panesJSON", [source, state.serialized]))
+    }
+
+    /// What a gesture ("select", "describe", "menu") on a presentation runs:
+    /// {"command" "translator" "doc" ["result"]}, or nil when nothing applies.
+    public func gesture(table: JSON, tested: JSON = [:], on presentation: JSON, _ gesture: String) throws -> JSON? {
+        let hit = try json("gesture", [table.serialized, tested.serialized, presentation.serialized, gesture])
+        return hit.isNull ? nil : hit
+    }
+
+    /// The menu a presentation raises: [{"command" "label" ["gesture"] …}], best first.
+    public func menu(table: JSON, tested: JSON = [:], on presentation: JSON) throws -> [JSON] {
+        try json("menu", [table.serialized, tested.serialized, presentation.serialized]).array ?? []
+    }
+
+    /// Run a command: {"state" "changed" "effects"} (the effects left for the host),
+    /// or {"wanting" {"arg" "type" "index" "doc"}}, or {"unknown" name}.
+    public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON) throws -> JSON {
+        try json("run", [table.serialized, command.serialized, given.serialized, state.serialized])
+    }
+}
