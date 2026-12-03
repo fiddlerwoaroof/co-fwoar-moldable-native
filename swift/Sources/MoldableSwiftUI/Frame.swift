@@ -82,6 +82,41 @@ public struct SidebarItem: Sendable {
     }
 }
 
+/// A pane's sections in a sidebar: the platform's own collapsible sections, a row
+/// for each item, tagged with its address for the list's selection. Sections and rows
+/// are identified by what they are (a title, an address), never by position: the
+/// list's outline keeps its rows by those ids, and offsets repeated at every level
+/// (a section 0, a row 0 in each) left it toggling no section, or the wrong one.
+struct SidebarSections: View {
+    let sections: [SidebarSection]
+    /// The sections closed, by title (all are open until one is closed). Each section's
+    /// binding is derived from this one, so a click on the system's own toggle redraws
+    /// the list: a Binding(get:set:) made by hand reads the state only in its closure,
+    /// outside any body, and SwiftUI never sees that the list depends on it.
+    @Binding var closed: Set<String>
+
+    var body: some View {
+        ForEach(sections, id: \.title) { section in
+            Section(isExpanded: $closed[open: section.title]) {
+                ForEach(section.items, id: \.address) { item in
+                    Text(item.title).lineLimit(2).tag(item.address)
+                }
+            } header: {
+                Text(section.title)
+            }
+        }
+    }
+}
+
+extension Set where Element == String {
+    /// Whether a section is open: not among those closed (a settable key path, so a
+    /// binding to it is derived from the set's).
+    fileprivate subscript(open title: String) -> Bool {
+        get { !contains(title) }
+        set { if newValue { remove(title) } else { insert(title) } }
+    }
+}
+
 /// A pane drawn in a scroll view that goes to what an address points at (the
 /// session's fragment) once it is drawn.
 public struct FollowingScroll<Content: View>: View {
@@ -115,6 +150,7 @@ public struct FramedView: View {
     let manager: FrameManager
     let otherwise: String?
     @State private var chosen: String?
+    /// The sidebar's sections closed, by title.
     @State private var closed: Set<String> = []
 
     @MainActor public init(session: Session, manager: FrameManager, otherwise: String? = nil) {
@@ -142,11 +178,6 @@ public struct FramedView: View {
             }
         }
         return nil
-    }
-
-    func open(_ title: String) -> Binding<Bool> {
-        Binding(get: { !closed.contains(title) },
-                set: { isOpen in if isOpen { closed.remove(title) } else { closed.insert(title) } })
     }
 
     /// The frame's root with the UI placed, split into its aside (if any) and the rest.
@@ -195,15 +226,7 @@ public struct FramedView: View {
                     ForEach(Array(FramedView.flattened(aside).enumerated()), id: \.offset) { _, part in
                         if let sections = manager.sidebar(for: part) {
                             // a pane that is sections of links: the sidebar's own sections
-                            ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
-                                Section(isExpanded: open(section.title)) {
-                                    ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
-                                        Text(item.title).lineLimit(2).tag(item.address)
-                                    }
-                                } header: {
-                                    Text(section.title)
-                                }
-                            }
+                            SidebarSections(sections: sections, closed: $closed)
                         } else {
                             ctx.draw(part).listRowSeparator(.hidden).selectionDisabled()
                         }
