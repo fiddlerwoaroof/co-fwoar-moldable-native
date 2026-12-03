@@ -138,9 +138,15 @@ public struct FramedView: View {
         }
         if let aside {
             NavigationSplitView {
-                ScrollView {
-                    ctx.draw(aside).padding(14)
+                // the platform's own sidebar, a row for each part of the aside: it keeps
+                // what is drawn and what is clicked together under the window's toolbar,
+                // where a scroll view of our own drew its rows lower than it hit them
+                List {
+                    ForEach(Array(aside.children.enumerated()), id: \.offset) { _, part in
+                        ctx.draw(part).listRowSeparator(.hidden)
+                    }
                 }
+                .listStyle(.sidebar)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 400)
             } detail: {
                 main
