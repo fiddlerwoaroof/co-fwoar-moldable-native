@@ -85,6 +85,13 @@ public final class Core {
         try json("applicable", [source, JSON.array(objects.map(JSON.string)).serialized])
     }
 
+    /// What an address (a decoded path, no fragment) runs, by the route table of the
+    /// application's frame (a UI document's EDN text) -> [name arg ...], or nil.
+    public func address(table: JSON, frame: String, path: String) throws -> JSON? {
+        let command = try json("address", [table.serialized, frame, path])
+        return command.isNull ? nil : command
+    }
+
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host),
     /// or {"wanting" {"arg" "type" "index" "doc"}}, or {"unknown" name}.
     public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON) throws -> JSON {

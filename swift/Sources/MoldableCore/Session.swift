@@ -39,6 +39,48 @@ public final class Session {
     /// {object answer}}): by the core over the copy of the graph. With no copy they
     /// do not apply.
     public private(set) var tested: JSON = [:]
+    /// The application's frame (its shell document's EDN text), whose route table
+    /// says what an address shows; set by the app. With none, an address inside the
+    /// application is not followed.
+    public var frame: String?
+    /// The part of the page an address pointed at (its fragment), for the view to
+    /// scroll to once it is drawn.
+    public private(set) var fragment: String?
+    /// Effects of the application's own, done by the app: name -> (argument) ->
+    /// whether it drew a tree. Consulted before the session's own.
+    public typealias Effect = @MainActor (Session, JSON?) async -> Bool
+    private var effects: [String: Effect] = [:]
+
+    /// Point at a part of what is drawn (a heading's id, a note): the view scrolls to it.
+    public func point(at fragment: String) { self.fragment = fragment }
+
+    /// Do an effect of the application's own (`show-page`, say) when a command leaves it.
+    public func handle(_ effect: String, _ perform: @escaping Effect) { effects[effect] = perform }
+
+    /// Follow a link in what is drawn: an address inside the application goes through
+    /// its route table to the command it runs, through the one loop (as the browser's
+    /// router does) -> false for an address outside it (the host opens it).
+    @discardableResult
+    public func follow(_ href: String) async -> Bool {
+        guard let url = URL(string: href, relativeTo: URL(string: "app:/")) else { return false }
+        if let scheme = URL(string: href)?.scheme, scheme != "app" { return false }
+        let path = url.path.isEmpty ? "/" : url.path
+        guard let frame, let table = tree?.table else {
+            notice = "no route table to follow \(href) by"
+            return true
+        }
+        do {
+            guard let command = try core.address(table: table, frame: frame, path: path) else {
+                notice = "nothing is at \(path)"
+                return true
+            }
+            await run(command)
+            fragment = url.fragment
+        } catch {
+            notice = "\(error)"
+        }
+        return true
+    }
 
     public init(transport: Transport, core: Core, cache: OfflineCache? = nil) {
         self.transport = transport
@@ -114,6 +156,7 @@ public final class Session {
         self.name = name
         self.state = state
         notice = nil
+        fragment = nil
         await redraw()
     }
 
@@ -213,6 +256,7 @@ public final class Session {
         let parts = effect.array ?? []
         let what = parts.first?.string ?? ""
         let arg: JSON? = parts.count > 1 ? parts[1] : nil
+        if let perform = effects[what] { return await perform(self, arg) }
         switch what {
         case "show-ui":
             if let name = arg?.text, !name.isEmpty {

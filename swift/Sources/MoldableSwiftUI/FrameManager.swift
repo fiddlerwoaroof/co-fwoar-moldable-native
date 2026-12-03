@@ -27,6 +27,8 @@ public struct PaneContext {
 public final class FrameManager {
     public typealias Maker = @MainActor (JSON, PaneContext) -> AnyView
     private var makers: [String: Maker] = [:]
+    /// What the application adds to drawing Markdown (its dialect's own nodes).
+    public let markdown = MarkdownExtensions()
 
     public init() {}
 

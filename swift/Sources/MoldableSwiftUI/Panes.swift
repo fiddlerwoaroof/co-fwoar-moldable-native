@@ -10,6 +10,7 @@ extension FrameManager {
         register("stack") { p, c in AnyView(StackPane(pane: p, ctx: c)) }
         register("region") { p, c in AnyView(StackPane(pane: p, ctx: c)) }
         register("row") { p, c in AnyView(RowPane(pane: p, ctx: c)) }
+        register("markdown") { p, c in AnyView(MarkdownPane(pane: p, ctx: c)) }
         register("section") { p, c in AnyView(SectionPane(pane: p, ctx: c)) }
         // text
         register("heading") { p, _ in AnyView(HeadingPane(pane: p)) }

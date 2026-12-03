@@ -1,0 +1,93 @@
+import XCTest
+import SwiftUI
+@testable import MoldableCore
+@testable import MoldableSwiftUI
+
+/// The :markdown pane drawn natively, and addresses followed through a route table.
+@MainActor
+final class MarkdownTests: XCTestCase {
+    func session() async throws -> Session {
+        var docs: [String: (title: String, source: String)] = [:]
+        for d in try Fixtures.documents() where !d.name.contains("-") { docs[d.name] = (d.name, d.source) }
+        let s = Session(transport: LocalTransport(core: try Fixtures.core(), documents: docs), core: try Fixtures.core())
+        await s.refreshListing()
+        return s
+    }
+
+    /// A document as co.fwoar.moldable.markdown-data makes one (the framework's test
+    /// checks the Clojure side makes this shape).
+    static let doc: JSON = [
+        "doc", ["finish": ["footnotes"], "footnotes": ["1": [["p", [:], "in 1843"]]], "order": ["1"]],
+        ["h", ["level": 1, "id": "ada"], "Ada Lovelace"],
+        ["p", [:], "She ", ["em", [:], "wrote"], " the ", ["strong", [:], "notes"], " on the ",
+         ["a", ["href": "https://example.org"], "engine"], ", with ", ["code", [:], "Note G"], ".", ["fnref", ["id": "1"]],
+         ["softbreak", [:]], "A link: ", ["wikilink", ["ref": "babbage", "label": "Babbage", "href": "/babbage", "missing": false]], "."],
+        ["h", ["level": 2, "id": "works"], "Works"],
+        ["ul", ["tight": true], ["li", [:], ["p", [:], ["task", ["checked": true]], " the notes"]], ["li", [:], ["p", [:], "the letters"]]],
+        ["table", ["align": ["left", "right"]],
+         ["thead", [:], ["tr", [:], ["th", ["align": "left"], "work"], ["th", ["align": "right"], "year"]]],
+         ["tbody", [:], ["tr", [:], ["td", ["align": "left"], "Notes"], ["td", ["align": "right"], "1843"]]]],
+        ["blockquote", [:], ["p", [:], "That brain of mine is something more than merely mortal."]],
+        ["pre", ["info": "clojure"], "(+ 1 2)\n"],
+        ["island", ["html": "<p>a query's result</p>"]],
+    ]
+
+    func testADocumentIsDrawnNatively() async throws {
+        let s = try await session()
+        let manager = FrameManager.standard()
+        XCTAssertTrue(manager.draws("markdown"))
+        let ctx = PaneContext(session: s, manager: manager)
+        let pane: JSON = ["tag": "markdown", "kind": "control", "object": "ada", "doc": MarkdownTests.doc]
+        XCTAssertNil(pane.html, "a document is not an island")
+
+        let mctx = MarkdownContext(pane: ctx, extensions: manager.markdown, notes: ["1": 1])
+        let para = MarkdownTests.doc.markdownChildren[1].markdownChildren
+        let text = String(mctx.inline(para).characters)
+        XCTAssertEqual(text, "She wrote the notes on the engine, with Note G.1 A link: Babbage.",
+                       "an application's node it does not know is drawn by its label")
+        XCTAssertTrue(mctx.isBlock(["island", ["html": "x"]]), "a node carrying html is a block: an island")
+
+        // an application draws its own nodes
+        manager.markdown.inline("wikilink") { node, _ in
+            var a = AttributedString("→" + (node.markdownAttrs["label"]?.string ?? ""))
+            a.link = URL(string: node.markdownAttrs["href"]?.string ?? "")
+            return a
+        }
+        let link: JSON = ["wikilink", ["label": "Babbage", "href": "/babbage"]]
+        let drawn = mctx.inline(link)
+        XCTAssertEqual(String(drawn.characters), "→Babbage")
+        XCTAssertEqual(drawn.runs.first?.link?.relativeString, "/babbage")
+
+        for (width, name) in [(720.0, "markdown"), (390.0, "markdown-phone")] {
+            let view = manager.view(for: pane, in: ctx).padding().frame(width: width).background(.white).environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.nsImage)
+            XCTAssertGreaterThan(image.size.height, 300)
+            if let dir = ProcessInfo.processInfo.environment["MOLDABLE_SNAPSHOTS"],
+               let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+            }
+        }
+    }
+
+    func testAnAddressGoesThroughTheRouteTable() async throws {
+        let s = try await session()
+        await s.show("own")
+        s.frame = """
+        {:ui/title "Frame" :ui/layout [:router {:routes [["/" "show-home"] ["/ui/{name*}" "show-ui"] ["/{page*}" "show-page"]]}]}
+        """
+        var shown: [String] = []
+        s.handle("show-page") { _, arg in shown.append(arg?.string ?? "?"); return true }
+
+        await s.follow("/ui/browse")
+        XCTAssertEqual(s.name, "browse", "show-ui is the session's own effect")
+        await s.follow("/babbage#works")
+        XCTAssertEqual(shown, ["babbage"], "show-page is the application's")
+        XCTAssertEqual(s.fragment, "works", "the fragment is pointed at")
+        await s.follow("/wp:Ada_Lovelace")
+        XCTAssertEqual(shown.last, "wp:Ada_Lovelace")
+        let outside = await s.follow("https://example.org/x")
+        XCTAssertFalse(outside, "an address outside the application is the host's to open")
+    }
+}

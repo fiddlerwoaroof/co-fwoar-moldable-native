@@ -16,7 +16,9 @@
   host, in order, for it to do (navigate, inspect, show-ui, tab, describe …).
   A command lacking an argument is not run: the host is told what it wants, to
   ask for it (a value in a sheet, an object by pointing) and run it again."
-  (:require [co.fwoar.moldable.interact :as interact]))
+  (:require [clojure.string :as str]
+            [co.fwoar.moldable.interact :as interact]
+            [co.fwoar.moldable.routes :as routes]))
 
 (defn presentation
   "A JSON-shaped presentation -> the interaction model's ({:type :object :value?
@@ -119,3 +121,14 @@
                       (get cmd "do"))]
           {"state" state' "changed" (not= state state') "effects" effects})))
     {"unknown" name}))
+
+(defn address
+  "What an address shows, by the application's route table (the :routes of its
+  frame's :router: rows [pattern command extra]) -> the command to run, [name arg
+  ...], its arguments the route's params in the order the command takes them (as
+  the browser's co.fwoar.moldable.route runs it); nil where no route fits. The
+  path is decoded, without its fragment; a slash ending it is not read."
+  [table route-rows path]
+  (let [path (if (and (> (count path) 1) (str/ends-with? path "/")) (subs path 0 (dec (count path))) path)]
+    (when-let [{:keys [command params]} (routes/match (routes/compile-routes route-rows) path)]
+      (into [command] (map (fn [[arg]] (get params arg))) (get-in table ["commands" command "args"])))))

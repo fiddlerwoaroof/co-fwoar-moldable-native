@@ -33,6 +33,7 @@ moldableCore.gesture(table, tested, presentation, gesture) // what a gesture run
 moldableCore.menu(table, tested, presentation)              // the menu it raises
 moldableCore.run(table, command, given, state)              // what running a command does
 moldableCore.applicable(source, objects)                    // tested translators, answered here
+moldableCore.address(table, frame, path)                    // what an address runs, by the frame's routes
 ```
 
 The last three are the command loop (`co.fwoar.moldable-native.loop`, portable): the
@@ -51,8 +52,8 @@ plain script, as JavaScriptCore evaluates it) must equal the server's.
 
 | Target | What it holds |
 |---|---|
-| `MoldableCore` | the JSON model and the pane tree, the core in JavaScriptCore (`Core`), `HTTPTransport` and `LocalTransport`, `OfflineCache` (a server's graph, components and UIs kept on the device), and `Session`: the one command loop a window's views go through, which reads from the copy when the server is out of reach |
-| `MoldableSwiftUI` | the SwiftUI port: its `FrameManager` (`register(tag) { pane, ctx in … }`), a concrete pane for each of the framework's native panes, presentations (a tap is `select`, the context menu — a right click, a long press — is the core's menu), the HTML island |
+| `MoldableCore` | the JSON model and the pane tree, the core in JavaScriptCore (`Core`), `HTTPTransport` and `LocalTransport`, `OfflineCache` (a server's graph, components and UIs kept on the device), `Session.follow` (a link, through the application's route table) and `Session.handle` (the application's own effects), and `Session`: the one command loop a window's views go through, which reads from the copy when the server is out of reach |
+| `MoldableSwiftUI` | the SwiftUI port: its `FrameManager` (`register(tag) { pane, ctx in … }`), a concrete pane for each of the framework's native panes, presentations (a tap is `select`, the context menu — a right click, a long press — is the core's menu), the HTML island The `:markdown` pane is drawn natively from the page's document (`Markdown.swift`); an application adds its dialect's nodes through `FrameManager.markdown`. |
 | `moldable-app` | the generic Mac app: a server's UIs in a sidebar, the one chosen drawn |
 | `Apps/Moldable.swiftpm` | the generic iOS app (an app package, which Xcode builds): a server's address, then its UIs; phone layouts are the port's own, chosen by each pane's box |
 

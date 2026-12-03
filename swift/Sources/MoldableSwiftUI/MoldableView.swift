@@ -15,8 +15,15 @@ public struct MoldableView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                MoldableContent(session: session, manager: manager)
+            // what an address or a note points at is scrolled to once it is drawn
+            ScrollViewReader { proxy in
+                ScrollView {
+                    MoldableContent(session: session, manager: manager)
+                }
+                .onChange(of: session.fragment) { _, id in if let id { withAnimation { proxy.scrollTo(id, anchor: .top) } } }
+                .onChange(of: session.tree) { _, _ in
+                    if let id = session.fragment { proxy.scrollTo(id, anchor: .top) }
+                }
             }
             if let notice = session.notice {
                 Divider()

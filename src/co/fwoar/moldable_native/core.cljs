@@ -25,6 +25,9 @@
     applicable(source, objects)                    the document's tested translators
                                                    answered for objects (refs), as
                                                    the server's /api/ui-applicable
+    address(table, frame, path)                    the command an address runs, by
+                                                   the route table of the frame
+                                                   (a UI document's EDN text)
 
   What an object is, is the framework's own application's (co.fwoar.moldable.objects):
   an entity with an :object/id. An application with objects of its own builds its
@@ -37,6 +40,7 @@
   (:require [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
             [co.fwoar.moldable-native.loop :as loop]
+            [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.ui :as ui]
             [datascript.core :as d]))
 
@@ -110,6 +114,13 @@
   [source objects]
   (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)))))
 
+(defn ^:export address
+  "The command table (JSON), the application's frame (a UI document's EDN text: the
+  one whose :router holds the route table) and a decoded path -> the command that
+  address runs, as JSON, or null where no route fits."
+  [table frame path]
+  (out (loop/address (in table) (routes/of-document (ui/parse frame)) path)))
+
 (set! (.-moldableCore js/globalThis)
       #js {:load       load
            :setLibrary set-library
@@ -118,4 +129,5 @@
            :gesture    gesture
            :menu       menu
            :run        run
-           :applicable applicable})
+           :applicable applicable
+           :address    address})

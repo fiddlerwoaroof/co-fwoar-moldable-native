@@ -52,3 +52,15 @@
              (get (loop/run t ["pick"] {} {}) "wanting"))))
     (testing "an unknown command"
       (is (= {"unknown" "nope"} (loop/run t ["nope"] {} {}))))))
+
+(deftest an-address-runs-what-its-route-says
+  (let [table  {"commands" {"show-page" {"args" [["page" "any"]]}
+                            "show-ui"   {"args" [["name" "any"]]}
+                            "show-home" {"args" []}}}
+        rows   [["/" "show-home"] ["/ui" "show-ui" {:name ""}] ["/ui/{name*}" "show-ui"] ["/{page*}" "show-page"]]]
+    (is (= ["show-home"] (loop/address table rows "/")))
+    (is (= ["show-ui" "browse"] (loop/address table rows "/ui/browse/")) "a slash ending it is not read")
+    (is (= ["show-ui" ""] (loop/address table rows "/ui")) "what a row fixes is given")
+    (is (= ["show-page" "wp:Alan_Turing"] (loop/address table rows "/wp:Alan_Turing")))
+    (is (= ["show-page" "source:a/b.txt"] (loop/address table rows "/source:a/b.txt")))
+    (is (nil? (loop/address table [["/ui/{name}" "show-ui"]] "/elsewhere")))))

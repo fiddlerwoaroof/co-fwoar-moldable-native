@@ -1,0 +1,326 @@
+import SwiftUI
+import MoldableCore
+
+// The :markdown pane, drawn natively: the document as data
+// (co.fwoar.moldable.markdown-data) — `["tag" {attrs} child ...]`, text as strings —
+// drawn block by block with SwiftUI. CommonMark's nodes and GitHub's are drawn here;
+// a node of an application's own dialect (a wiki's link, a note's mark) is drawn by
+// what the application registers (`MarkdownExtensions`), and a node it does not know
+// is drawn as its children. A node that carries "html" (a block whose content the
+// server computed) is that HTML, an island.
+
+/// A node of a document as data.
+public extension JSON {
+    /// The node's tag, when this is a node (a tag and its attributes).
+    var markdownTag: String? {
+        guard let a = array, a.count > 1, a[1].object != nil else { return nil }
+        return a[0].string
+    }
+    var markdownAttrs: JSON { array.flatMap { $0.count > 1 ? $0[1] : nil } ?? [:] }
+    var markdownChildren: [JSON] { Array((array ?? []).dropFirst(2)) }
+    /// Its text without markup.
+    var markdownText: String {
+        if let s = string { return s }
+        switch markdownTag {
+        case "softbreak": return " "
+        case "br": return "\n"
+        default: return markdownChildren.map(\.markdownText).joined()
+        }
+    }
+}
+
+/// What an application adds to the drawing of Markdown: a drawing for a node of its
+/// own dialect, inline (a run of text) or as a block. Registered once, with the
+/// frame manager.
+@MainActor
+public final class MarkdownExtensions {
+    public typealias Inline = @MainActor (JSON, MarkdownContext) -> AttributedString?
+    public typealias Block = @MainActor (JSON, MarkdownContext) -> AnyView?
+    fileprivate var inlines: [String: Inline] = [:]
+    fileprivate var blocks: [String: Block] = [:]
+
+    public init() {}
+    public func inline(_ tag: String, _ draw: @escaping Inline) { inlines[tag] = draw }
+    public func block(_ tag: String, _ draw: @escaping Block) { blocks[tag] = draw }
+}
+
+/// What drawing one document needs: the pane's context, the extensions, and the
+/// numbers of its notes.
+@MainActor
+public struct MarkdownContext {
+    public let pane: PaneContext
+    let extensions: MarkdownExtensions
+    let notes: [String: Int]
+
+    /// Inline nodes as one run of text: what a paragraph, a heading or a cell says.
+    public func inline(_ nodes: [JSON]) -> AttributedString {
+        nodes.reduce(into: AttributedString()) { $0.append(inline($1)) }
+    }
+
+    public func inline(_ node: JSON) -> AttributedString {
+        if let s = node.string { return AttributedString(s) }
+        guard let tag = node.markdownTag else { return AttributedString() }
+        if let draw = extensions.inlines[tag], let drawn = draw(node, self) { return drawn }
+        let attrs = node.markdownAttrs
+        let inner = { inline(node.markdownChildren) }
+        switch tag {
+        case "softbreak": return AttributedString(" ")
+        case "br": return AttributedString("\n")
+        case "em": return intent(inner(), .emphasized)
+        case "strong": return intent(inner(), .stronglyEmphasized)
+        case "del": return intent(inner(), .strikethrough)
+        case "code": return intent(inner(), .code)
+        case "math":
+            // the TeX as written, legibly, until there is a native drawing of math
+            return intent(intent(inner(), .code), .emphasized)
+        case "a":
+            var a = inner()
+            if let href = attrs["href"]?.string, let url = URL(string: href) { a.link = url }
+            return a
+        case "img":
+            var a = AttributedString(attrs["alt"]?.string ?? node.markdownText)
+            a.foregroundColor = .secondary
+            return a
+        case "task":
+            return AttributedString(attrs["checked"]?.bool == true ? "☑ " : "☐ ")
+        case "fnref":
+            let id = attrs["id"]?.string ?? ""
+            var a = AttributedString(notes[id].map(String.init) ?? id)
+            a.baselineOffset = 6
+            a.font = .caption2
+            a.link = URL(string: "moldable-note:" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id))
+            return a
+        case "html":
+            var a = AttributedString(node.markdownText)
+            a.foregroundColor = .secondary
+            return a
+        default:
+            if node.markdownChildren.isEmpty, let label = attrs["label"]?.string ?? attrs["text"]?.string {
+                return AttributedString(label)
+            }
+            return inner()
+        }
+    }
+
+    private func intent(_ a: AttributedString, _ i: InlinePresentationIntent) -> AttributedString {
+        var a = a
+        for run in a.runs { a[run.range].inlinePresentationIntent = (run.inlinePresentationIntent ?? []).union(i) }
+        return a
+    }
+
+    /// Draw nodes as blocks; a run of inline nodes among them (in a tight list's
+    /// item) as one paragraph.
+    public func blocks(_ nodes: [JSON]) -> AnyView {
+        AnyView(MarkdownBlocks(nodes: nodes, ctx: self))
+    }
+
+    static let blockTags: Set<String> = ["p", "h", "ul", "ol", "li", "blockquote", "pre", "hr", "table",
+                                        "html", "math-block", "div", "footnotes"]
+    func isBlock(_ node: JSON) -> Bool {
+        guard let tag = node.markdownTag else { return false }
+        return MarkdownContext.blockTags.contains(tag) || extensions.blocks[tag] != nil
+            || node.markdownAttrs["html"]?.string != nil
+    }
+}
+
+struct MarkdownBlocks: View {
+    let nodes: [JSON]
+    let ctx: MarkdownContext
+
+    var body: some View {
+        // consecutive inline nodes make one paragraph
+        let groups: [JSON] = nodes.reduce(into: []) { out, node in
+            if ctx.isBlock(node) { out.append(node); return }
+            if let last = out.last, last.markdownTag == "p", last.markdownAttrs["grouped"]?.bool == true {
+                out[out.count - 1] = .array((last.array ?? []) + [node])
+            } else {
+                out.append(["p", ["grouped": true], node])
+            }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(groups.enumerated()), id: \.offset) { _, node in
+                MarkdownBlock(node: node, ctx: ctx)
+            }
+        }
+    }
+}
+
+struct MarkdownBlock: View {
+    let node: JSON
+    let ctx: MarkdownContext
+
+    var body: some View {
+        let attrs = node.markdownAttrs
+        let children = node.markdownChildren
+        if let tag = node.markdownTag, let draw = ctx.extensions.blocks[tag], let drawn = draw(node, ctx) {
+            drawn
+        } else if let html = attrs["html"]?.string {
+            Island(html: html)
+        } else {
+            switch node.markdownTag {
+            case "h":
+                let level = Int(attrs["level"]?.number ?? 1)
+                Text(ctx.inline(children))
+                    .font(MarkdownBlock.headingFont(level))
+                    .padding(.top, level <= 2 ? 8 : 4)
+                    .accessibilityAddTraits(.isHeader)
+                    .id(attrs["id"]?.string ?? "")
+            case "p":
+                if children.count == 1, children[0].markdownTag == "img",
+                   let src = children[0].markdownAttrs["src"]?.string, let url = URL(string: src), url.scheme != nil {
+                    AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Text(ctx.inline(children)) }
+                        .frame(maxWidth: 560, alignment: .leading)
+                } else {
+                    Text(ctx.inline(children)).textSelection(.enabled)
+                }
+            case "ul", "ol":
+                let start = Int(attrs["start"]?.number ?? 1)
+                VStack(alignment: .leading, spacing: attrs["tight"]?.bool == true ? 4 : 8) {
+                    ForEach(Array(children.enumerated()), id: \.offset) { i, item in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(node.markdownTag == "ol" ? "\(start + i)." : "•")
+                                .foregroundStyle(.secondary).monospacedDigit()
+                            ctx.blocks(item.markdownChildren)
+                        }
+                    }
+                }
+            case "li":
+                ctx.blocks(children)
+            case "blockquote":
+                HStack(alignment: .top, spacing: 10) {
+                    RoundedRectangle(cornerRadius: 1.5).fill(.secondary.opacity(0.35)).frame(width: 3)
+                    ctx.blocks(children).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            case "pre":
+                let code = Text(node.markdownText.hasSuffix("\n") ? String(node.markdownText.dropLast()) : node.markdownText)
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+                    .padding(10)
+                SidewaysIfWide { code.fixedSize() }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(.secondary.opacity(0.08)))
+            case "hr":
+                Divider()
+            case "math-block":
+                Text(node.markdownText).font(.body.monospaced()).italic()
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity)
+            case "html":
+                Island(html: node.markdownText)
+            case "table":
+                MarkdownTable(table: node, ctx: ctx)
+            default:
+                ctx.blocks(children)
+            }
+        }
+    }
+
+    static func headingFont(_ level: Int) -> Font {
+        switch level {
+        case 1: return .largeTitle.bold()
+        case 2: return .title2.bold()
+        case 3: return .title3.bold()
+        default: return .headline
+        }
+    }
+}
+
+struct MarkdownTable: View {
+    let table: JSON
+    let ctx: MarkdownContext
+
+    var body: some View {
+        let rows: [(head: Bool, cells: [JSON])] = table.markdownChildren.flatMap { part in
+            part.markdownChildren.filter { $0.markdownTag == "tr" }.map { (part.markdownTag == "thead", $0.markdownChildren) }
+        }
+        SidewaysIfWide {
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                    GridRow {
+                        ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
+                            Text(ctx.inline(cell.markdownChildren))
+                                .fontWeight(row.head ? .semibold : .regular)
+                                .multilineTextAlignment(MarkdownTable.alignment(cell))
+                                .frame(maxWidth: 360, alignment: MarkdownTable.frameAlignment(cell))
+                                .gridColumnAlignment(MarkdownTable.horizontal(cell))
+                        }
+                    }
+                    if row.head { Divider().gridCellUnsizedAxes(.horizontal) }
+                }
+            }
+            .padding(.vertical, 2)
+            .fixedSize()
+        }
+    }
+
+    static func alignment(_ cell: JSON) -> TextAlignment {
+        switch cell.markdownAttrs["align"]?.string { case "right": .trailing; case "center": .center; default: .leading }
+    }
+    static func frameAlignment(_ cell: JSON) -> Alignment {
+        switch cell.markdownAttrs["align"]?.string { case "right": .trailing; case "center": .center; default: .leading }
+    }
+    static func horizontal(_ cell: JSON) -> HorizontalAlignment {
+        switch cell.markdownAttrs["align"]?.string { case "right": .trailing; case "center": .center; default: .leading }
+    }
+}
+
+/// Content at its own width where the box has room for it; scrolled sideways where
+/// it has not (a wide table, a long line of code on a phone).
+struct SidewaysIfWide<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            content()
+            ScrollView(.horizontal) { content() }
+        }
+    }
+}
+
+/// The :markdown pane: a document drawn natively; a piece of text, or a file that is
+/// not Markdown, as its drawing (the pane's "html", an island, drawn before this is
+/// asked); a page whose text is not at hand, waiting.
+struct MarkdownPane: View {
+    let pane: JSON
+    let ctx: PaneContext
+
+    var body: some View {
+        if let doc = pane["doc"] {
+            let attrs = doc.markdownAttrs
+            let order = (attrs["order"]?.array ?? []).compactMap(\.string)
+            let notes = Dictionary(order.enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { a, _ in a })
+            let mctx = MarkdownContext(pane: ctx, extensions: ctx.manager.markdown, notes: notes)
+            VStack(alignment: .leading, spacing: 10) {
+                mctx.blocks(doc.markdownChildren)
+                if !order.isEmpty {
+                    Divider().padding(.top, 8)
+                    ForEach(order, id: \.self) { id in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("\(notes[id] ?? 0).").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                            mctx.blocks(attrs["footnotes"]?[id]?.array ?? []).font(.footnote)
+                        }
+                        .id("fn-" + id)
+                    }
+                }
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.openURL, OpenURLAction { url in
+                switch url.scheme {
+                case "moldable-note":
+                    ctx.session.point(at: "fn-" + (url.absoluteString.dropFirst("moldable-note:".count).removingPercentEncoding ?? ""))
+                    return .handled
+                case "http", "https", "mailto":
+                    return .systemAction
+                default:
+                    Task { await ctx.session.follow(url.relativeString) }
+                    return .handled
+                }
+            })
+        } else if pane["waiting"] != nil {
+            ProgressView().frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Text(pane["empty"]?.string ?? "").foregroundStyle(.secondary)
+        }
+    }
+}
