@@ -64,6 +64,16 @@ public final class Session {
     /// its route table to the command it runs, through the one loop (as the browser's
     /// router does) -> false for an address outside it (the host opens it).
     @discardableResult
+    /// Say something under the UI (what the application could not do here).
+    public func say(_ text: String) { notice = text }
+
+    /// Show a tree the application made itself (what it draws with no document:
+    /// the wiki's gallery of its UIs), in place of the UI shown.
+    public func present(_ made: PaneTree) {
+        tree = made
+        fragment = nil
+    }
+
     public func follow(_ href: String) async -> Bool {
         guard let url = URL(string: href, relativeTo: URL(string: "app:/")) else { return false }
         if let scheme = URL(string: href)?.scheme, scheme != "app" { return false }

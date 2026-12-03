@@ -444,12 +444,13 @@ struct ColumnsPane: View {
 
 extension View {
     /// A target a finger can hit: at least 44 points on a touch screen (the web's
-    /// `pointer: coarse` rule); as it is where there is a pointer.
+    /// `pointer: coarse` rule); where there is a pointer, its whole box, not only the
+    /// strokes of its text.
     public func fingerSized() -> some View {
         #if os(iOS)
         return self.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         #else
-        return self
+        return self.contentShape(Rectangle())
         #endif
     }
 }

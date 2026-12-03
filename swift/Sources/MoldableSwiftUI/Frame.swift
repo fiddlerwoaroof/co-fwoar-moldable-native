@@ -46,9 +46,11 @@ struct LinksPane: View {
             return (label, address)
         }
         let links = ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-            Button(item.label) { Task { _ = await ctx.session.follow(item.address) } }
-                .buttonStyle(.link)
-                .fingerSized()
+            Button { Task { _ = await ctx.session.follow(item.address) } } label: {
+                Text(item.label).foregroundStyle(.tint).padding(.vertical, 2).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fingerSized()
         }
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) { links }
