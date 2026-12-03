@@ -35,6 +35,17 @@ public final class FrameManager {
     /// The concrete view for a kind of pane (its tag).
     public func register(_ tag: String, _ make: @escaping Maker) { makers[tag] = make }
 
+    private var sidebars: [String: @MainActor (JSON) -> [SidebarSection]] = [:]
+
+    /// What a kind of pane is in a sidebar: sections of links, drawn as the platform's
+    /// own (collapsible sections, rows chosen) where the pane is in a frame's aside.
+    public func registerSidebar(_ tag: String, _ make: @escaping @MainActor (JSON) -> [SidebarSection]) {
+        sidebars[tag] = make
+    }
+
+    /// The sections a pane is in a sidebar, if its kind says.
+    public func sidebar(for pane: JSON) -> [SidebarSection]? { sidebars[pane.tag].map { $0(pane) } }
+
     /// Whether this port draws a kind of pane natively.
     public func draws(_ tag: String) -> Bool { makers[tag] != nil }
 

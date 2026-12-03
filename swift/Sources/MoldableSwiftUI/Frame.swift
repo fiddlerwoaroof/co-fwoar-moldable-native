@@ -60,6 +60,28 @@ struct LinksPane: View {
     }
 }
 
+/// A section of a sidebar: a heading and its links, each followed by its address.
+public struct SidebarSection: Sendable {
+    public var title: String
+    public var items: [SidebarItem]
+    public init(title: String, items: [SidebarItem]) {
+        self.title = title
+        self.items = items
+    }
+}
+
+public struct SidebarItem: Sendable {
+    public var title: AttributedString
+    public var address: String
+    /// What the UI shown calls it (a page's ref): the item is chosen while it is shown.
+    public var key: String?
+    public init(title: AttributedString, address: String, key: String? = nil) {
+        self.title = title
+        self.address = address
+        self.key = key
+    }
+}
+
 /// A pane drawn in a scroll view that goes to what an address points at (the
 /// session's fragment) once it is drawn.
 public struct FollowingScroll<Content: View>: View {
@@ -92,11 +114,39 @@ public struct FramedView: View {
     let session: Session
     let manager: FrameManager
     let otherwise: String?
+    @State private var chosen: String?
+    @State private var closed: Set<String> = []
 
     @MainActor public init(session: Session, manager: FrameManager, otherwise: String? = nil) {
         self.session = session
         self.manager = manager
         self.otherwise = otherwise
+    }
+
+    /// An aside's parts, its plain elements opened: what is a row (or sections) of a
+    /// sidebar. A hidden element and a script are left out.
+    static func flattened(_ pane: JSON) -> [JSON] {
+        guard pane.tag == "el" else { return [pane] }
+        let props = pane.props
+        if props["tag"]?.string == "script" || (props["hidden"]?.bool == true && pane["placed"] == nil) { return [] }
+        return pane.children.flatMap(flattened)
+    }
+
+    /// The address of the sidebar's item for what is shown: its key is the UI's object
+    /// (the state's first value that names one, as a page's ref).
+    func shownAddress(_ aside: JSON) -> String? {
+        let shown = Set((session.tree?.state.object ?? [:]).values.compactMap(\.string))
+        for part in FramedView.flattened(aside) {
+            for section in manager.sidebar(for: part) ?? [] {
+                if let item = section.items.first(where: { $0.key.map(shown.contains) ?? false }) { return item.address }
+            }
+        }
+        return nil
+    }
+
+    func open(_ title: String) -> Binding<Bool> {
+        Binding(get: { !closed.contains(title) },
+                set: { isOpen in if isOpen { closed.remove(title) } else { closed.insert(title) } })
     }
 
     /// The frame's root with the UI placed, split into its aside (if any) and the rest.
@@ -141,12 +191,32 @@ public struct FramedView: View {
                 // the platform's own sidebar, a row for each part of the aside: it keeps
                 // what is drawn and what is clicked together under the window's toolbar,
                 // where a scroll view of our own drew its rows lower than it hit them
-                List {
-                    ForEach(Array(aside.children.enumerated()), id: \.offset) { _, part in
-                        ctx.draw(part).listRowSeparator(.hidden)
+                List(selection: $chosen) {
+                    ForEach(Array(FramedView.flattened(aside).enumerated()), id: \.offset) { _, part in
+                        if let sections = manager.sidebar(for: part) {
+                            // a pane that is sections of links: the sidebar's own sections
+                            ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                                Section(isExpanded: open(section.title)) {
+                                    ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
+                                        Text(item.title).lineLimit(2).tag(item.address)
+                                    }
+                                } header: {
+                                    Text(section.title)
+                                }
+                            }
+                        } else {
+                            ctx.draw(part).listRowSeparator(.hidden).selectionDisabled()
+                        }
                     }
                 }
                 .listStyle(.sidebar)
+                // the row chosen is the UI shown (however it was reached); choosing
+                // another follows its address
+                .onChange(of: session.tree) { _, _ in chosen = shownAddress(aside) }
+                .onAppear { chosen = shownAddress(aside) }
+                .onChange(of: chosen) { _, address in
+                    if let address, address != shownAddress(aside) { Task { _ = await session.follow(address) } }
+                }
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 400)
             } detail: {
                 main
