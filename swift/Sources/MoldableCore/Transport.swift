@@ -22,6 +22,9 @@ public protocol Transport: Sendable {
     func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON
     /// Send the server a file's bytes as they are (an upload) -> its answer.
     func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON
+    /// Post a JSON body to a route that answers with Server-Sent Events -> each event's
+    /// data as it arrives (a question's answer, streamed).
+    func stream(_ path: String, _ body: JSON) async throws -> AsyncThrowingStream<JSON, Error>
 }
 
 /// What a transport with nowhere to write answers a write.
@@ -35,6 +38,25 @@ extension Transport {
     public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
     public func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON { throw NotWritable() }
     public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON { throw NotWritable() }
+    public func stream(_ path: String, _ body: JSON) async throws -> AsyncThrowingStream<JSON, Error> { throw NotWritable() }
+}
+
+/// Server-Sent Events, read: each `data:` line's JSON, as the lines arrive.
+public func serverSentEvents(_ lines: AsyncThrowingStream<String, Error>) -> AsyncThrowingStream<JSON, Error> {
+    AsyncThrowingStream { c in
+        let task = Task {
+            do {
+                for try await line in lines where line.hasPrefix("data:") {
+                    let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    if let event = try? JSON.parse(Data(data.utf8)) { c.yield(event) }
+                }
+                c.finish()
+            } catch {
+                c.finish(throwing: error)
+            }
+        }
+        c.onTermination = { _ in task.cancel() }
+    }
 }
 
 /// A moldable server over HTTP: the framework's own application
@@ -64,22 +86,30 @@ public struct HTTPTransport: Transport {
         _ path: String, _ query: [URLQueryItem] = [], method: String = "GET",
         body: Data? = nil, token presented: String? = nil, type: String = "application/json"
     ) async throws -> Data {
-        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        parts.path = (parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path) + path
-        if !query.isEmpty { parts.queryItems = query }
-        var request = URLRequest(url: parts.url!)
-        request.httpMethod = method
-        if let body {
-            request.httpBody = body
-            request.setValue(type, forHTTPHeaderField: "Content-Type")
-        }
-        if let token = presented ?? token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let request = try request(path, query, method: method, body: body.map { ($0, type) }, token: presented)
         let (status, data) = try await exchange.send(request)
         guard status == 200 else {
             let json = (try? JSON.parse(data)) ?? .null
             throw Refused(status: status, message: json["error"]?.string ?? String(decoding: data.prefix(200), as: UTF8.self))
         }
         return data
+    }
+
+    /// The request for a path of the server, with the token presented.
+    private func request(
+        _ path: String, _ query: [URLQueryItem], method: String, body: (Data, String)?, token presented: String?
+    ) throws -> URLRequest {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        parts.path = (parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path) + path
+        if !query.isEmpty { parts.queryItems = query }
+        var request = URLRequest(url: parts.url!)
+        request.httpMethod = method
+        if let (bytes, type) = body {
+            request.httpBody = bytes
+            request.setValue(type, forHTTPHeaderField: "Content-Type")
+        }
+        if let token = presented ?? token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        return request
     }
 
     /// GET a path -> its JSON answer (what an application asks of its server beyond the
@@ -96,6 +126,19 @@ public struct HTTPTransport: Transport {
 
     public func write(_ path: String, _ body: JSON) async throws -> JSON { try await post(path, body) }
     public func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON { try await get(path, query) }
+
+    public func stream(_ path: String, _ body: JSON) async throws -> AsyncThrowingStream<JSON, Error> {
+        var request = try request(path, [], method: "POST", body: (Data(body.serialized.utf8), "application/json"), token: nil)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let (status, lines) = try await exchange.lines(request)
+        guard status == 200 else {
+            var said = ""
+            for try await line in lines { said += line }
+            let json = (try? JSON.parse(Data(said.utf8))) ?? .null
+            throw Refused(status: status, message: json["error"]?.string ?? String(said.prefix(200)))
+        }
+        return serverSentEvents(lines)
+    }
     public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON {
         try JSON.parse(try await fetch(path, query, method: "POST", body: bytes, type: "application/octet-stream"))
     }

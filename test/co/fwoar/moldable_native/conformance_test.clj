@@ -193,4 +193,4 @@
         (is (= ["Grace Hopper" 1906] ((juxt #(get-in % [0 "title"]) second)
                                       (first (filter #(= "grace" (get-in % [0 "object"]))
                                                      (get-in root ["children" 2 "children" 0 "rows"]))))))
-        (is (string? (get-in root ["children" 7 "html"])) "an island carries its HTML")))))
+        (is (= "doc" (first (get-in root ["children" 7 "doc"]))) "a piece of Markdown text is a document, drawn natively")))))

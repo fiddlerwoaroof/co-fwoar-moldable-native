@@ -6,6 +6,24 @@ import Foundation
 public protocol HTTPExchange: Sendable {
     /// Send one request -> (status, body).
     func send(_ request: URLRequest) async throws -> (status: Int, body: Data)
+    /// Send one request -> (status, its body's lines as they arrive): a stream of events.
+    func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>)
+}
+
+extension HTTPExchange {
+    /// A carrier that cannot hand over a body as it arrives hands it over whole: its
+    /// lines all at once, at the end.
+    public func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>) {
+        let (status, body) = try await send(request)
+        let lines = String(decoding: body, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+        return (
+            status,
+            AsyncThrowingStream { c in
+                for line in lines { c.yield(String(line)) }
+                c.finish()
+            }
+        )
+    }
 }
 
 /// The network, by URLSession.
@@ -14,6 +32,25 @@ public struct URLSessionExchange: HTTPExchange {
     public func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
         let (data, response) = try await URLSession.shared.data(for: request)
         return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
+
+    public func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>) {
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return (
+            status,
+            AsyncThrowingStream { c in
+                let task = Task {
+                    do {
+                        for try await line in bytes.lines { c.yield(line) }
+                        c.finish()
+                    } catch {
+                        c.finish(throwing: error)
+                    }
+                }
+                c.onTermination = { _ in task.cancel() }
+            }
+        )
     }
 }
 
