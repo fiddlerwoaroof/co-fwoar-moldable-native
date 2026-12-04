@@ -16,7 +16,9 @@ public struct Island: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-            .accessibilityLabel("web content")
+        // no accessibility label of its own: the text is read as itself. (On the Mac
+        // selectable text is an AppKit text view, and a label put on it was asked of
+        // that view again without end — a crash as soon as a client read the pane.)
     }
 
     @MainActor static var cache: [String: AttributedString] = [:]
