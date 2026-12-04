@@ -126,11 +126,11 @@ extension Session {
 
     /// A menu entry chosen: its command, on the presentation the menu was raised on (an
     /// entry in the input context answers the argument instead).
-    public func choose(_ item: JSON, on presentation: JSON) async {
+    public func choose(_ item: JSON, on presentation: JSON, given extra: [String: JSON] = [:]) async {
         if accepting != nil {
             await answer(item["result"] ?? presentation)
         } else if let command = item["command"] {
-            await run(command, given: ["object": presentation])
+            await run(command, given: extra.merging(["object": presentation]) { _, object in object })
         }
     }
 

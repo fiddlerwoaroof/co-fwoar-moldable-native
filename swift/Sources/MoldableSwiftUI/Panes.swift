@@ -359,6 +359,13 @@ struct ColumnsPane: View {
         }
     }
 
+    /// The context the card at `depth` is drawn in: what is opened from it goes to its right.
+    private func card(_ depth: Int) -> PaneContext {
+        var c = ctx
+        c.depth = depth
+        return c
+    }
+
     private func stacked(_ panes: [JSON]) -> some View {
         let last = panes[panes.count - 1]
         return VStack(alignment: .leading, spacing: 6) {
@@ -377,7 +384,7 @@ struct ColumnsPane: View {
                     Label(Gadget(close).label ?? "close", systemImage: "xmark")
                 }.buttonStyle(.borderless).fingerSized()
             }
-            InspectedObject(inspecting: last, ctx: ctx).id(last["ref"]?.string)
+            InspectedObject(inspecting: last, ctx: card(panes.count - 1)).id(last["ref"]?.string)
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
@@ -386,10 +393,10 @@ struct ColumnsPane: View {
     private func sideBySide(_ panes: [JSON]) -> some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 10) {
-                ForEach(Array(panes.enumerated()), id: \.offset) { _, p in
+                ForEach(Array(panes.enumerated()), id: \.offset) { i, p in
                     VStack(alignment: .trailing, spacing: 4) {
                         if let close = p["close"] { DismissGadget(gadget: Gadget(close), ctx: ctx) }
-                        InspectedObject(inspecting: p, ctx: ctx).id(p["ref"]?.string)
+                        InspectedObject(inspecting: p, ctx: card(i)).id(p["ref"]?.string)
                     }
                     .frame(width: 300, alignment: .topLeading)
                     .padding(10)

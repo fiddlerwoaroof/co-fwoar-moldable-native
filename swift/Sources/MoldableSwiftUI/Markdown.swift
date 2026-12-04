@@ -178,7 +178,7 @@ struct MarkdownBlock: View {
         if let tag = node.markdownTag, let draw = ctx.extensions.blocks[tag], let drawn = draw(node, ctx) {
             drawn
         } else if let html = attrs["html"]?.string {
-            Island(html: html)
+            Island(html: html, ctx: ctx.pane)
         } else {
             switch node.markdownTag {
             case "h":
@@ -247,7 +247,7 @@ struct MarkdownBlock: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity)
             case "html":
-                Island(html: node.markdownText)
+                Island(html: node.markdownText, ctx: ctx.pane)
             case "table":
                 MarkdownTable(table: node, ctx: ctx).presenting(attrs["presentation"], ctx: ctx.pane)
             default:
@@ -357,25 +357,8 @@ struct MarkdownPane: View {
             }
             .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .environment(
-                \.openURL,
-                OpenURLAction { url in
-                    switch url.scheme {
-                    case "moldable-note":
-                        ctx.session.point(at: "fn-" + (url.absoluteString.dropFirst("moldable-note:".count).removingPercentEncoding ?? ""))
-                        return .handled
-                    case PresentationLink.scheme:
-                        if let p = PresentationLink.presentation(in: url) {
-                            Task { await ctx.session.gesture("select", on: p) }
-                        }
-                        return .handled
-                    case "http", "https", "mailto":
-                        return .systemAction
-                    default:
-                        Task { await ctx.session.follow(url.relativeString) }
-                        return .handled
-                    }
-                })
+            // a link: through the context (a presentation's is the select gesture on it)
+            .environment(\.openURL, OpenURLAction { url in ctx.open(url) })
         } else if pane["waiting"] != nil {
             ProgressView().frame(maxWidth: .infinity, alignment: .leading)
         } else {

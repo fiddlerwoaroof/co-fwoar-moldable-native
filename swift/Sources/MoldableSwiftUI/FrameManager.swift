@@ -9,6 +9,13 @@ import SwiftUI
 public struct PaneContext {
     public let session: Session
     public let manager: FrameManager
+    /// Which of a `columns` pane's cards this is drawn in (0 the first), where it is
+    /// drawn in one: a gesture made in it says so, and an object it opens in the next
+    /// card replaces what was to its right (as the browser's `data-depth`).
+    public var depth: Int?
+
+    /// What a gesture made here says beyond its object: the card it was made in.
+    public var given: [String: JSON] { depth.map { ["depth": .number(Double($0))] } ?? [:] }
 
     /// Draw a child pane, as the frame manager resolves it.
     public func draw(_ pane: JSON) -> AnyView { manager.view(for: pane, in: self) }
@@ -16,6 +23,28 @@ public struct PaneContext {
     /// Run a gadget's command (a tab, a ✕, a menu): through the one loop.
     public func run(_ command: JSON, given: [String: JSON] = [:]) {
         Task { await session.run(command, given: given) }
+    }
+
+    /// Follow a link drawn here: a presentation's is the select gesture on it, a note's
+    /// brings the note up, an address outside the application opens beside it, and any
+    /// other is an address inside it, through the route table.
+    public func open(_ url: URL) -> OpenURLAction.Result {
+        switch url.scheme {
+        case "moldable-note":
+            session.point(at: "fn-" + (url.absoluteString.dropFirst("moldable-note:".count).removingPercentEncoding ?? ""))
+            return .handled
+        case PresentationLink.scheme:
+            if let p = PresentationLink.presentation(in: url) {
+                let given = self.given
+                Task { await session.gesture("select", on: p, given: given) }
+            }
+            return .handled
+        case "http", "https", "mailto":
+            return .systemAction
+        default:
+            Task { await session.follow(url.relativeString) }
+            return .handled
+        }
     }
 }
 
@@ -76,7 +105,7 @@ public final class FrameManager {
         if let html = pane.html {
             // nothing to read: nothing drawn (a view with no rows, a place left empty)
             if Island.plain(html).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return AnyView(EmptyView()) }
-            return AnyView(Island(html: html))
+            return AnyView(Island(html: html, ctx: ctx))
         }
         if let make = makers[pane.tag] { return make(pane, ctx) }
         if !pane.children.isEmpty { return AnyView(StackPane(pane: pane, ctx: ctx)) }

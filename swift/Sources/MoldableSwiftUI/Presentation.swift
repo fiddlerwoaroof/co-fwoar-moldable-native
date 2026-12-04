@@ -45,7 +45,8 @@ public struct PresentationView: View {
         Button {
             let gesture = Self.clickGesture
             if session.hit(gesture, on: presentation) != nil {
-                Task { await session.gesture(gesture, on: presentation) }
+                let given = ctx.given
+                Task { await session.gesture(gesture, on: presentation, given: given) }
             } else if !menu.isEmpty {
                 menuShown = true
             }
@@ -58,10 +59,10 @@ public struct PresentationView: View {
         .foregroundStyle(selects ? Color.accentColor : Color.primary)
         .disabled(!sensitive)
         .help(session.pointerLine(on: presentation) ?? presentation["type"]?.string ?? "")
-        .contextMenu { MenuItems(items: menu, presentation: presentation, session: session) }
+        .contextMenu { MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given) }
         .popover(isPresented: $menuShown) {
             VStack(alignment: .leading, spacing: 4) {
-                MenuItems(items: menu, presentation: presentation, session: session) { menuShown = false }
+                MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given) { menuShown = false }
                     .buttonStyle(.borderless)
                     .fingerSized()
             }
@@ -71,7 +72,7 @@ public struct PresentationView: View {
         }
         .accessibilityHint(session.pointerLine(on: presentation) ?? "")
         .accessibilityActions {
-            MenuItems(items: menu, presentation: presentation, session: session)
+            MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given)
         }
     }
 }
@@ -82,7 +83,7 @@ public struct PresentationView: View {
 struct SelectableToAccessibility: ViewModifier {
     let selects: Bool
     let presentation: JSON
-    let session: Session
+    let ctx: PaneContext
 
     func body(content: Content) -> some View {
         // (on iOS: a touch screen's VoiceOver taps; the Mac's reads the menu's actions)
@@ -90,7 +91,10 @@ struct SelectableToAccessibility: ViewModifier {
         if selects {
             content
                 .accessibilityAddTraits(.isButton)
-                .accessibilityAction { Task { await session.gesture("select", on: presentation) } }
+                .accessibilityAction {
+                    let given = ctx.given
+                    Task { await ctx.session.gesture("select", on: presentation, given: given) }
+                }
         } else {
             content
         }
@@ -122,12 +126,15 @@ struct Presenting: ViewModifier {
             .contentShape(Rectangle())
             // what is inside keeps its own gestures (selecting text) where select does nothing
             .simultaneousGesture(
-                TapGesture().onEnded { Task { await session.gesture("select", on: presentation) } },
+                TapGesture().onEnded {
+                    let given = ctx.given
+                    Task { await session.gesture("select", on: presentation, given: given) }
+                },
                 including: selects ? .all : .subviews
             )
             .help(line)
             .accessibilityHint(line)
-            .modifier(SelectableToAccessibility(selects: selects, presentation: presentation, session: session))
+            .modifier(SelectableToAccessibility(selects: selects, presentation: presentation, ctx: ctx))
         if menu.isEmpty {
             tapped
         } else if presentation["prose"]?.bool == true {
@@ -137,9 +144,9 @@ struct Presenting: ViewModifier {
             // the Mac, an accessibility client asking for it recursed without end)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 tapped.frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session) }
+                    .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given) }
                 Menu {
-                    MenuItems(items: menu, presentation: presentation, session: session)
+                    MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -152,8 +159,8 @@ struct Presenting: ViewModifier {
             }
         } else {
             tapped
-                .contextMenu { MenuItems(items: menu, presentation: presentation, session: session) }
-                .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session) }
+                .contextMenu { MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given) }
+                .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given) }
         }
     }
 }
@@ -196,13 +203,15 @@ struct MenuItems: View {
     let items: [JSON]
     let presentation: JSON
     let session: Session
+    /// What the gesture's context says (the card it was raised in).
+    var given: [String: JSON] = [:]
     var chosen: () -> Void = {}
 
     var body: some View {
         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             Button {
                 chosen()
-                Task { await session.choose(item, on: presentation) }
+                Task { await session.choose(item, on: presentation, given: given) }
             } label: {
                 // the pointer's gesture said beside it on a Mac; a touch screen has no such
                 // gestures to name (a tap is a tap)
