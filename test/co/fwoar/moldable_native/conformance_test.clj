@@ -44,7 +44,12 @@
                   :known  {:query [:find ?k :in $ ?p :where [?p :object/links ?k]] :inputs [[:state :who]]}
                   :there  {:query [:find ?p :in $ ?w :where [?p :object/links ?w]] :inputs [[:state :where]]}
                   :years  {:query [:find ?b :where [_ :person/born ?b]]}}
-     :ui/commands {:pick {:doc "Show whom they know" :args [[:who :person]] :do [[:set :who :who]]}}
+     :ui/commands {:pick   {:doc "Show whom they know" :args [[:who :person]] :do [[:set :who :who]]}
+                   ;; asked for in the sheet of the view that accepts it (note-values)
+                   :note   {:doc "Note a word and a year" :args [[:word :any] [:year :any]]
+                            :do [[:set :word :word] [:set :where :year]]}
+                   ;; asked before it runs
+                   :forget {:doc "Forget who" :args [] :confirm "Forget whom they know?" :do [[:clear :who]]}}
      :ui/translators [{:from :person :gesture :select :command [:pick :object]}
                       ;; tested: only someone who knows someone
                       {:from :person :gesture :describe :command [:pick :object]
@@ -76,8 +81,30 @@
            {"name" "own-empty" "source" own-document "state" {"who" nil "path" nil}}
            {"name" "own-missing" "source" own-document "state" {"who" "nobody" "word" "lace"}}]))
 
+(def ^:private own-components
+  "Composites of the tests' own, beside the framework's: a view that :accepts a
+  command (the own document's :note), asking with a field and a menu."
+  {"note-values"
+   (pr-str
+    '{:doc     "what noting needs: a word, and a year"
+      :accepts :note
+      :title   "Note"
+      :props   {:word {:type :string :doc "the word to begin with"}}
+      :args    {:word :typed :year :chosen}
+      :sources {:typed  {:from :word-field :relation :value}
+                :chosen {:from :year-menu :relation :value}
+                :years  {:query [:find ?b :where [_ :person/born ?b]]}}
+      :layout  [:stack
+                [:field {:as :word-field :label "word" :value [:prop :word]}]
+                [:menu {:as :year-menu :source :years :label "year"}]]})})
+
+(defn components
+  "The composites the tests draw with: the framework's and the tests' own."
+  []
+  (merge (builtin/components) own-components))
+
 (defn- library []
-  (into {} (for [[n text] (builtin/components)
+  (into {} (for [[n text] (components)
                  :let [c (ui/parse text)] :when (empty? (ui/check-composite [:ui/components (keyword n)] (keyword n) c))]
              [(keyword n) c])))
 
@@ -91,7 +118,7 @@
   states) — as the Swift tests are given it too (co.fwoar.moldable-native.fixtures)."
   [docs]
   {"snapshot" {"db" (d/serializable db) "schema" schema}
-   "library"  (builtin/components)
+   "library"  (components)
    "documents" docs})
 
 (defn trees

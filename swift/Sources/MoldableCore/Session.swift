@@ -25,7 +25,7 @@ import UIKit
 @Observable
 public final class Session {
     public let transport: Transport
-    private let core: Core
+    let core: Core
     public let cache: OfflineCache?
     /// Whether the tree shown was drawn from the copy, the server not answering.
     public private(set) var offline = false
@@ -38,7 +38,7 @@ public final class Session {
     public private(set) var state: JSON = [:]
     /// What the session could not do, said to the person (an effect this port does
     /// not do yet, an argument it cannot ask for yet, a server's refusal).
-    public private(set) var notice: String?
+    public internal(set) var notice: String?
     /// Whether a tree is being fetched.
     public private(set) var loading = false
     /// The translators that ask the graph, answered for the objects shown ({id
@@ -71,10 +71,18 @@ public final class Session {
     private var frameName: String?
     /// Which redraw is the latest: an answer to an earlier one is dropped.
     private var generation = 0
-    /// An argument the command loop wants and was not given: an object is pointed at
-    /// (`accepting` names its type, and a gesture answers it), a value asked for in a
-    /// sheet (`asking`). Nil at the top level, where gestures run commands.
-    public private(set) var wanted: Wanted?
+    /// An object the command loop wants and was not given: it is pointed at
+    /// (`accepting` names its type, and a gesture answers it). Nil at the top level,
+    /// where gestures run commands.
+    public internal(set) var wanted: Wanted?
+    /// The sheet asking for a command's arguments, all at once: the view that :accepts
+    /// the command, or a field for each. Nil when nothing is asked.
+    public internal(set) var asking: Asking?
+    /// What the gadgets of the sheet hold, by the name each provides it under (a live
+    /// source's name): read when the sheet is accepted.
+    public internal(set) var live: [String: String] = [:]
+    /// The question a command asks before it runs (its :confirm), or nil.
+    public internal(set) var confirming: Confirming?
     /// The port's words for its gestures, for the menu and the pointer's line ({gesture
     /// words}): a gesture it has no way of making is left out, its commands reached by
     /// the menu.
@@ -82,7 +90,7 @@ public final class Session {
     /// The core's answers for the presentations shown (what a gesture runs, the menu, the
     /// pointer's line), kept until the tree, the input context or the words change:
     /// drawing asks them of every presentation, every time.
-    @ObservationIgnored private var answers: [String: JSON] = [:]
+    @ObservationIgnored var answers: [String: JSON] = [:]
     /// Effects of the application's own, done by the app: name -> (argument) ->
     /// whether it drew a tree. Consulted before the session's own.
     public typealias Effect = @MainActor (Session, JSON?) async -> Bool
@@ -243,11 +251,23 @@ public final class Session {
         await run(command, given: given, table: table, fromAddress: false)
     }
 
-    private func run(_ command: JSON, given: [String: JSON] = [:], table: JSON, fromAddress: Bool) async {
+    func run(_ command: JSON, given: [String: JSON] = [:], table: JSON, fromAddress: Bool) async {
         do {
             let out = try core.run(table: table, command: command, given: .object(given), state: state)
+            if let asking = out["asking"] {
+                await ask(asking, command: command, given: given, fromAddress: fromAddress)
+                return
+            }
             if let wanting = out["wanting"] {
                 want(wanting, command: command, given: given, fromAddress: fromAddress)
+                return
+            }
+            if let question = out["confirming"] {
+                confirming = Confirming(
+                    question: question["question"]?.string ?? "", doc: question["doc"]?.string ?? "",
+                    values: (question["values"]?.array ?? []).map(\.text).filter { !$0.isEmpty },
+                    command: command, given: given, fromAddress: fromAddress)
+                notice = nil
                 return
             }
             if let unknown = out["unknown"]?.string {
@@ -349,152 +369,6 @@ extension Session {
         #elseif canImport(UIKit)
         UIApplication.shared.open(url)
         #endif
-    }
-}
-
-// MARK: - Gestures and the input context
-
-/// An argument a command wants (the command loop's "wanting"): what it is for and of
-/// what type, and the command to run again once it is given.
-public struct Wanted: Equatable, Sendable {
-    public let command: JSON
-    public let given: [String: JSON]
-    public let arg: String
-    public let type: String
-    /// Its place among the command's arguments (from 0).
-    public let index: Int
-    /// What the command does, and what to say while the argument is wanted.
-    public let doc: String
-    public let prompt: String
-    let fromAddress: Bool
-
-    /// Whether it is a plain value (asked for in a sheet) rather than an object
-    /// (pointed at).
-    public var isValue: Bool { type == "any" }
-}
-
-extension Session {
-    /// The gestures' words on this platform: a click and a right click, with ⌥ for
-    /// describe, on the Mac; a tap and a long press on a touch screen, where describe
-    /// has no gesture of its own and is in the menu.
-    public nonisolated static var platformWords: JSON {
-        #if os(macOS)
-        ["select": "click", "describe": "⌥-click", "menu": "right-click"]
-        #else
-        ["select": "tap", "menu": "long press"]
-        #endif
-    }
-
-    /// The type of the object being pointed at for a wanted argument, or nil.
-    public var accepting: String? { wanted.flatMap { $0.isValue ? nil : $0.type } }
-
-    /// The value asked for in a sheet, or nil.
-    public var asking: Wanted? { wanted.flatMap { $0.isValue ? $0 : nil } }
-
-    private func remembered(_ key: String, _ ask: () throws -> JSON?) -> JSON? {
-        let full = "\(key)|\(accepting ?? "")|\(gestureWords.serialized)"
-        if let kept = answers[full] { return kept.isNull ? nil : kept }
-        let answer = (try? ask()) ?? nil
-        answers[full] = answer ?? .null
-        return answer
-    }
-
-    /// What a gesture on a presentation would run: {"command" "doc" ["result"]}, or nil
-    /// when it is not sensitive to it — in the input context: what answers the
-    /// argument wanted.
-    public func hit(_ gesture: String, on presentation: JSON) -> JSON? {
-        guard let table = tree?.table else { return nil }
-        return remembered("\(gesture)|\(presentation.serialized)") {
-            try core.gesture(table: table, tested: tested, on: presentation, gesture, accepting: accepting)
-        }
-    }
-
-    /// What a gesture on a presentation would run, in words.
-    public func pointerDoc(_ gesture: String, on presentation: JSON) -> String? {
-        hit(gesture, on: presentation)?["doc"]?.string
-    }
-
-    /// The line said while a presentation is pointed at (hovered, or held): its type and
-    /// what each gesture would do, in this platform's words.
-    public func pointerLine(on presentation: JSON) -> String? {
-        guard let table = tree?.table else { return nil }
-        return remembered("line|\(presentation.serialized)") {
-            try core.pointerDoc(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords)
-                .map(JSON.string)
-        }?.string
-    }
-
-    /// The menu a presentation raises (a right click, a long press, or a click where
-    /// select does nothing): one entry per command a translator offers.
-    public func menu(for presentation: JSON) -> [JSON] {
-        guard let table = tree?.table else { return [] }
-        return remembered("menu|\(presentation.serialized)") {
-            .array(try core.menu(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords))
-        }?.array ?? []
-    }
-
-    /// A gesture on a presentation: at the top level, run what the best translator for
-    /// it offers; while an object is wanted, answer it with what the translator gives.
-    public func gesture(_ gesture: String, on presentation: JSON, given extra: [String: JSON] = [:]) async {
-        guard let hit = hit(gesture, on: presentation) else { return }
-        if accepting != nil {
-            await answer(hit["result"] ?? presentation)
-        } else if let command = hit["command"] {
-            await run(command, given: extra.merging(["object": presentation]) { a, _ in a })
-        }
-    }
-
-    /// A menu entry chosen: its command, on the presentation the menu was raised on (an
-    /// entry in the input context answers the argument instead).
-    public func choose(_ item: JSON, on presentation: JSON) async {
-        if accepting != nil {
-            await answer(item["result"] ?? presentation)
-        } else if let command = item["command"] {
-            await run(command, given: ["object": presentation])
-        }
-    }
-
-    /// The command loop wants an argument: point at it, or ask for it.
-    func want(_ wanting: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) {
-        let arg = wanting["arg"]?.string ?? "argument"
-        let type = wanting["type"]?.string ?? "any"
-        let doc = wanting["doc"]?.string ?? command[0]?.string ?? ""
-        let prompt = type == "any" ? "\(doc): \(arg)" : ((try? core.acceptPrompt("\(doc): \(arg)", type: type)) ?? doc)
-        wanted = Wanted(
-            command: command, given: given, arg: arg, type: type, index: Int(wanting["index"]?.number ?? 0),
-            doc: doc, prompt: prompt, fromAddress: fromAddress)
-        answers = [:]
-        notice = nil
-    }
-
-    /// The object pointed at answers the argument wanted: the command runs again with it.
-    public func answer(_ object: JSON) async {
-        guard let wanted, !wanted.isValue else { return }
-        let key = "accepted:\(wanted.arg)"
-        await give(.string(key), given: wanted.given.merging([key: object]) { _, new in new })
-    }
-
-    /// The value typed in the sheet answers the argument wanted (a plain value, marked
-    /// as one).
-    public func answer(value: String) async {
-        guard let wanted, wanted.isValue else { return }
-        await give(.string(value.hasPrefix("=") ? value : "=" + value), given: wanted.given)
-    }
-
-    /// The argument wanted is not given: the command is not run.
-    public func cancelWanted() {
-        wanted = nil
-        answers = [:]
-    }
-
-    private func give(_ value: JSON, given: [String: JSON]) async {
-        guard let wanted, let table = tree?.table ?? frameTree?.table else { return }
-        var parts = wanted.command.array ?? []
-        while parts.count <= wanted.index + 1 { parts.append(.null) }
-        parts[wanted.index + 1] = value
-        self.wanted = nil
-        answers = [:]
-        await run(.array(parts), given: given, table: table, fromAddress: wanted.fromAddress)
     }
 }
 

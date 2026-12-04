@@ -49,18 +49,65 @@ final class PortTests: XCTestCase {
         // a gadget: a ✕ empties the slot
         await s.run(["clear-slot", "who"])
         XCTAssertEqual(s.state["who"], .null)
-        // a command lacking a value asks for it in a sheet, and runs once it is given
+        // a command lacking a value asks for all its arguments in a sheet (a field each:
+        // no view accepts it), holding what it has, and runs once it is accepted
         await s.run(["set-slot", "word"])
-        XCTAssertEqual(s.asking?.arg, "value")
+        XCTAssertEqual(s.asking?.fields.map(\.arg), ["slot", "value"])
+        XCTAssertNil(s.asking?.tree)
+        XCTAssertEqual(s.live["slot"], "word")
         XCTAssertNil(s.accepting)
-        await s.answer(value: "engine")
+        s.setLive("value", "engine")
+        await s.acceptSheet()
+        XCTAssertNil(s.asking)
         XCTAssertNil(s.wanted)
         XCTAssertEqual(s.state["word"], "=engine")
         // given up, it runs nothing
         await s.run(["set-slot", "word"])
-        s.cancelWanted()
-        XCTAssertNil(s.wanted)
+        s.cancelSheet()
+        XCTAssertNil(s.asking)
         XCTAssertEqual(s.state["word"], "=engine")
+    }
+
+    /// The view that :accepts a command is its sheet: its gadgets hold what they are
+    /// given and what is typed or chosen, and accepting reads them as the arguments.
+    func testTheViewThatAcceptsACommandIsItsSheet() async throws {
+        let s = try await session()
+        await s.show("own")
+        await s.run(["note", "=lace"])
+        let asking = try XCTUnwrap(s.asking)
+        XCTAssertEqual(asking.title, "Note")
+        XCTAssertEqual(asking.doc, "Note a word and a year")
+        XCTAssertEqual(asking.reads, ["word": "word-field/value", "year": "year-menu/value"])
+        XCTAssertNotNil(asking.tree?.root)
+        // the field begins with the word the command had, bare; the menu with its first row
+        XCTAssertEqual(s.live["word-field/value"], "lace")
+        let year = try XCTUnwrap(s.live["year-menu/value"])
+        XCTAssertFalse(year.isEmpty)
+        // a gadget that holds its value keeps what is typed in the session, runs nothing
+        let field = Gadget(["class": "text-field", "live": "word-field/value"])
+        XCTAssertNil(field.changed(to: "x"))
+        s.setLive("word-field/value", "engine")
+        await s.acceptSheet()
+        XCTAssertNil(s.asking)
+        XCTAssertEqual(s.state["word"], "=engine")
+        XCTAssertEqual(s.state["where"], .string("=" + year))
+    }
+
+    /// A command that says what to confirm asks it before anything is done.
+    func testACommandAsksWhatItConfirms() async throws {
+        let s = try await session()
+        await s.show("own")
+        XCTAssertEqual(s.state["who"], "ada")
+        await s.run(["forget"])
+        XCTAssertEqual(s.confirming?.question, "Forget whom they know?")
+        XCTAssertEqual(s.state["who"], "ada")
+        s.cancelConfirming()
+        XCTAssertNil(s.confirming)
+        XCTAssertEqual(s.state["who"], "ada")
+        await s.run(["forget"])
+        await s.confirm()
+        XCTAssertNil(s.confirming)
+        XCTAssertEqual(s.state["who"], .null)
     }
 
     /// A command lacking an object: it is pointed at. While it is wanted, a gesture on

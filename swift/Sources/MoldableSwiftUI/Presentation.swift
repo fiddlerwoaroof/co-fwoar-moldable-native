@@ -183,15 +183,17 @@ struct MenuItems: View {
     }
 }
 
-/// While an argument is wanted: a line saying what to point at, with Cancel (Escape),
-/// over the UI; or the sheet that asks for a value. Put on whatever draws a session.
+/// While a command lacks something: a line saying what to point at, with Cancel
+/// (Escape), over the UI; the sheet asking for its arguments; or its question. Put on
+/// whatever draws a session.
 struct InputContext: ViewModifier {
     let session: Session
+    let manager: FrameManager
 
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .top) {
-                if let wanted = session.wanted, !wanted.isValue {
+                if let wanted = session.wanted {
                     HStack {
                         Image(systemName: "hand.point.up.left")
                         Text(wanted.prompt).font(.callout)
@@ -207,42 +209,73 @@ struct InputContext: ViewModifier {
             .sheet(
                 isPresented: Binding(
                     get: { session.asking != nil },
-                    set: { if !$0 { session.cancelWanted() } })
+                    set: { if !$0 { session.cancelSheet() } })
             ) {
                 if let asking = session.asking {
-                    ValueSheet(asking: asking, session: session)
+                    ArgumentsSheet(asking: asking, ctx: PaneContext(session: session, manager: manager))
                 }
+            }
+            .confirmationDialog(
+                session.confirming?.question ?? "",
+                isPresented: Binding(
+                    get: { session.confirming != nil },
+                    set: { if !$0 { session.cancelConfirming() } }),
+                titleVisibility: .visible,
+                presenting: session.confirming
+            ) { confirming in
+                Button(confirming.doc) { Task { await session.confirm() } }
+                Button("Cancel", role: .cancel) { session.cancelConfirming() }
+            } message: { confirming in
+                Text(confirming.values.joined(separator: "\n"))
             }
     }
 }
 
-/// The sheet that asks for a value a command wants: a field for it, accepted with
-/// Return or the command's own name.
-private struct ValueSheet: View {
-    let asking: Wanted
-    let session: Session
-    @State private var text = ""
+/// The sheet that asks for a command's arguments, all at once: the view that :accepts
+/// the command, drawn as any pane tree is, or a field for each argument. Accepted with
+/// Return or the command's own name; what it holds is read from the session.
+private struct ArgumentsSheet: View {
+    let asking: Asking
+    let ctx: PaneContext
 
     var body: some View {
-        let accept = { Task { await session.answer(value: text) } }
-        Form {
-            Section(asking.doc) {
-                TextField(asking.arg, text: $text).onSubmit { accept() }
+        let session = ctx.session
+        let accept = { Task { await session.acceptSheet() } }
+        NavigationStack {
+            Form {
+                if let root = asking.tree?.root {
+                    ctx.draw(root)
+                } else {
+                    Section(asking.doc) {
+                        ForEach(asking.fields, id: \.arg) { field in
+                            TextField(
+                                field.arg,
+                                text: Binding(
+                                    get: { session.live[field.arg] ?? "" },
+                                    set: { session.setLive(field.arg, $0) })
+                            )
+                            .onSubmit { accept() }
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(asking.title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { session.cancelSheet() } }
+                ToolbarItem(placement: .confirmationAction) { Button(asking.doc) { accept() } }
             }
         }
-        .formStyle(.grouped)
-        .frame(minWidth: 320)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { session.cancelWanted() } }
-            ToolbarItem(placement: .confirmationAction) { Button(asking.doc) { accept() } }
-        }
+        .frame(minWidth: 360)
     }
 }
 
 extension View {
-    /// The input context drawn over a session's UI: what to point at, or the sheet that
-    /// asks for a value.
-    public func inputContext(_ session: Session) -> some View { modifier(InputContext(session: session)) }
+    /// The input context drawn over a session's UI: what to point at, the sheet asking
+    /// for a command's arguments, or its question. `manager` draws the accepting view.
+    public func inputContext(_ session: Session, manager: FrameManager? = nil) -> some View {
+        modifier(InputContext(session: session, manager: manager ?? .standard()))
+    }
 }
 
 /// One cell of a view's rows: an object presented, or a plain value as text.

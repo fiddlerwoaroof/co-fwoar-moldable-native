@@ -110,22 +110,66 @@
                       :else                    x))
         effect))
 
+(def accepted-key
+  "The key of `given` saying a command's sheet was answered: it is not asked again."
+  "moldable/accepted")
+
+(def confirmed-key
+  "The key of `given` saying a command's question was answered yes."
+  "moldable/confirmed")
+
+(defn- shown-value
+  "An argument as the command has it, as a sheet shows it: a name in `given`
+  (a presentation) as its object, a literal as it is."
+  [given v]
+  (cond (and (string? v) (contains? given v)) (:object (presentation (get given v)))
+        (string? v) v))
+
 (defn run
-  "Run a command `[name arg ...]` from `table` on `state`. An argument is a name
-  in `given` (a translator's \"object\" is the presentation it fired on), a
-  literal, or missing. -> {\"state\" (the new state) \"changed\" (whether it
-  changed) \"effects\" [the effects left for the host, bound]}; or, when an
-  argument is missing, {\"wanting\" {\"arg\" \"type\" \"index\" \"doc\"}} and nothing run
-  (a value — type \"any\" — is asked for in a sheet; an object is pointed at).
-  `given` may hold \"depth\": the pane of a drill-down the gesture was made in. An
-  unknown command is {\"unknown\" name}."
+  "Run a command `[name arg ...]` from `table` on `state`, as the browser's command
+  loop runs it. An argument is a name in `given` (a translator's \"object\" is the
+  presentation it fired on), a literal, or missing. -> one of
+
+    {\"state\" (the new state) \"changed\" (whether it changed)
+     \"effects\" [the effects left for the host, bound]}     it ran
+    {\"asking\" {\"command\" \"doc\" \"args\" [{\"arg\" \"type\" [\"value\"]}]}}
+        it lacks a value (type \"any\"), or always asks (:sheet): every argument is
+        asked for in one sheet — the view that :accepts the command, else a field
+        for each — holding what it already has (\"value\"); the host runs
+        (`accepted`) what the sheet gave, once
+    {\"wanting\" {\"arg\" \"type\" \"index\" \"doc\"}}
+        it lacks an object: it is pointed at
+    {\"confirming\" {\"question\" \"doc\" \"values\" [text ...]}}
+        it says what to confirm (:confirm): asked of what it was given, before
+        anything is done; yes runs it again with `confirmed-key` in `given`
+    {\"unknown\" name}
+
+  and nothing run but in the first. `given` may hold \"depth\": the pane of a
+  drill-down the gesture was made in."
   [table [name & supplied] given state]
   (if-let [cmd (get-in table ["commands" name])]
     (let [specs   (vec (get cmd "args"))
+          doc     (or (get cmd "doc") name)
+          lacks-value? (some (fn [[i [_ type]]] (and (= "any" type) (nil? (nth supplied i nil))))
+                             (map-indexed vector specs))
           missing (first (keep-indexed (fn [i [arg type]] (when (nil? (nth supplied i nil)) {"arg" arg "type" type "index" i}))
                                        specs))]
-      (if missing
-        {"wanting" (assoc missing "doc" (or (get cmd "doc") name))}
+      (cond
+        (and (not (get given accepted-key)) (or lacks-value? (get cmd "sheet")))
+        {"asking" {"command" name "doc" doc
+                   "args" (vec (for [[i [arg type]] (map-indexed vector specs)
+                                     :let [v (shown-value given (nth supplied i nil))]]
+                                 (cond-> {"arg" arg "type" type} (some? v) (assoc "value" v))))}}
+
+        missing
+        {"wanting" (assoc missing "doc" doc)}
+
+        (and (get cmd "confirm") (not (get given confirmed-key)))
+        {"confirming" {"question" (get cmd "confirm") "doc" doc
+                       "values" (vec (for [i (range (count specs))]
+                                       (str (shown-value given (nth supplied i nil)))))}}
+
+        :else
         (let [args (into {} (map-indexed (fn [i [arg _]]
                                            (let [v (nth supplied i)]
                                              [arg (if (and (string? v) (contains? given v))
@@ -143,6 +187,25 @@
                       (get cmd "do"))]
           {"state" state' "changed" (not= state state') "effects" effects})))
     {"unknown" name}))
+
+(defn accepted
+  "What a command's sheet gave (`values`: {argument text}, what each of its fields
+  holds) -> the command to run again, with `accepted-key` in what it is given, as
+  the browser's command loop runs it: a value (type \"any\") is what was typed,
+  marked as one; an object is the ref typed, and one left empty keeps what the
+  command had, else is pointed at."
+  [table [name & supplied] values]
+  (let [specs (vec (get-in table ["commands" name "args"]))]
+    (into [name]
+          (map-indexed (fn [i [arg type]]
+                         (let [had (nth supplied i nil)]
+                           (if (contains? values arg)
+                             (let [v (str (get values arg))]
+                               (if (= "any" type)
+                                 (str "=" v)
+                                 (or (not-empty (str/trim v)) had)))
+                             (or had (when (= "any" type) "=")))))
+                       specs))))
 
 (defn address
   "What an address shows, by the application's route table (the :routes of its

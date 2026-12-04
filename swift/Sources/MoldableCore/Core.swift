@@ -137,9 +137,24 @@ public final class Core {
         return at.isNull ? nil : at
     }
 
-    /// Run a command: {"state" "changed" "effects"} (the effects left for the host),
-    /// or {"wanting" {"arg" "type" "index" "doc"}}, or {"unknown" name}.
+    /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
+    /// or what it lacks — {"asking" {"command" "doc" "args"}} (a sheet of all its
+    /// arguments), {"wanting" {"arg" "type" "index" "doc"}} (an object to point at),
+    /// {"confirming" {"question" "doc" "values"}} — or {"unknown" name}.
     public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON) throws -> JSON {
         try json("run", [table.serialized, command.serialized, given.serialized, state.serialized])
+    }
+
+    /// What a command's sheet gave ({argument text}) -> the command to run again, as the
+    /// browser's command loop makes it.
+    public func accepted(table: JSON, command: JSON, values: [String: String]) throws -> JSON {
+        try json("accepted", [table.serialized, command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
+    }
+
+    /// The view that :accepts a command, drawn over the graph loaded here: its pane tree
+    /// with "title" and "args" ({argument live-name}), or nil where no view accepts it.
+    public func acceptPanes(command: String, supplied: JSON) throws -> JSON? {
+        let tree = try json("acceptPanes", [command, supplied.serialized])
+        return tree.isNull ? nil : tree
     }
 }

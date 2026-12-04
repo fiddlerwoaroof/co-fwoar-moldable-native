@@ -1,0 +1,261 @@
+import Foundation
+
+// MARK: - Gestures and the input context
+
+/// A command's arguments asked for in a sheet (the command loop's "asking"): the view
+/// that accepts the command (`tree`, its gadgets holding what they provide under the
+/// names in `reads`), or — where none does — a field for each argument. Accepted, what
+/// it holds is the command's arguments; an object left empty is then pointed at.
+public struct Asking: Sendable {
+    /// One argument: its name, its type, and what the command already has for it.
+    public struct Field: Hashable, Sendable {
+        public let arg: String
+        public let type: String
+        public let value: String?
+    }
+    public let command: JSON
+    public let given: [String: JSON]
+    /// What the command does: the sheet's accepting button says it.
+    public let doc: String
+    public let title: String
+    public let fields: [Field]
+    /// The accepting view's pane tree, or nil: a field for each argument.
+    public let tree: PaneTree?
+    /// argument -> the live name its value is read from (each field's own name, its
+    /// argument's, where there is no view).
+    public let reads: [String: String]
+    let fromAddress: Bool
+}
+
+/// A command's question, asked before it runs (its :confirm): of what it was given.
+public struct Confirming: Sendable {
+    public let question: String
+    public let doc: String
+    public let values: [String]
+    let command: JSON
+    let given: [String: JSON]
+    let fromAddress: Bool
+}
+
+/// An argument a command wants (the command loop's "wanting"): what it is for and of
+/// what type, and the command to run again once it is given.
+public struct Wanted: Equatable, Sendable {
+    public let command: JSON
+    public let given: [String: JSON]
+    public let arg: String
+    public let type: String
+    /// Its place among the command's arguments (from 0).
+    public let index: Int
+    /// What the command does, and what to say while the argument is wanted.
+    public let doc: String
+    public let prompt: String
+    let fromAddress: Bool
+
+    /// Whether it is a plain value (asked for in a sheet) rather than an object
+    /// (pointed at).
+    public var isValue: Bool { type == "any" }
+}
+
+extension Session {
+    /// The gestures' words on this platform: a click and a right click, with ⌥ for
+    /// describe, on the Mac; a tap and a long press on a touch screen, where describe
+    /// has no gesture of its own and is in the menu.
+    public nonisolated static var platformWords: JSON {
+        #if os(macOS)
+        ["select": "click", "describe": "⌥-click", "menu": "right-click"]
+        #else
+        ["select": "tap", "menu": "long press"]
+        #endif
+    }
+
+    /// The type of the object being pointed at for a wanted argument, or nil.
+    public var accepting: String? { wanted.flatMap { $0.isValue ? nil : $0.type } }
+
+    private func remembered(_ key: String, _ ask: () throws -> JSON?) -> JSON? {
+        let full = "\(key)|\(accepting ?? "")|\(gestureWords.serialized)"
+        if let kept = answers[full] { return kept.isNull ? nil : kept }
+        let answer = (try? ask()) ?? nil
+        answers[full] = answer ?? .null
+        return answer
+    }
+
+    /// What a gesture on a presentation would run: {"command" "doc" ["result"]}, or nil
+    /// when it is not sensitive to it — in the input context: what answers the
+    /// argument wanted.
+    public func hit(_ gesture: String, on presentation: JSON) -> JSON? {
+        guard let table = tree?.table else { return nil }
+        return remembered("\(gesture)|\(presentation.serialized)") {
+            try core.gesture(table: table, tested: tested, on: presentation, gesture, accepting: accepting)
+        }
+    }
+
+    /// What a gesture on a presentation would run, in words.
+    public func pointerDoc(_ gesture: String, on presentation: JSON) -> String? {
+        hit(gesture, on: presentation)?["doc"]?.string
+    }
+
+    /// The line said while a presentation is pointed at (hovered, or held): its type and
+    /// what each gesture would do, in this platform's words.
+    public func pointerLine(on presentation: JSON) -> String? {
+        guard let table = tree?.table else { return nil }
+        return remembered("line|\(presentation.serialized)") {
+            try core.pointerDoc(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords)
+                .map(JSON.string)
+        }?.string
+    }
+
+    /// The menu a presentation raises (a right click, a long press, or a click where
+    /// select does nothing): one entry per command a translator offers.
+    public func menu(for presentation: JSON) -> [JSON] {
+        guard let table = tree?.table else { return [] }
+        return remembered("menu|\(presentation.serialized)") {
+            .array(try core.menu(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords))
+        }?.array ?? []
+    }
+
+    /// A gesture on a presentation: at the top level, run what the best translator for
+    /// it offers; while an object is wanted, answer it with what the translator gives.
+    public func gesture(_ gesture: String, on presentation: JSON, given extra: [String: JSON] = [:]) async {
+        guard let hit = hit(gesture, on: presentation) else { return }
+        if accepting != nil {
+            await answer(hit["result"] ?? presentation)
+        } else if let command = hit["command"] {
+            await run(command, given: extra.merging(["object": presentation]) { a, _ in a })
+        }
+    }
+
+    /// A menu entry chosen: its command, on the presentation the menu was raised on (an
+    /// entry in the input context answers the argument instead).
+    public func choose(_ item: JSON, on presentation: JSON) async {
+        if accepting != nil {
+            await answer(item["result"] ?? presentation)
+        } else if let command = item["command"] {
+            await run(command, given: ["object": presentation])
+        }
+    }
+
+    /// The command loop wants an argument: point at it, or ask for it.
+    func want(_ wanting: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) {
+        let arg = wanting["arg"]?.string ?? "argument"
+        let type = wanting["type"]?.string ?? "any"
+        let doc = wanting["doc"]?.string ?? command[0]?.string ?? ""
+        let prompt = type == "any" ? "\(doc): \(arg)" : ((try? core.acceptPrompt("\(doc): \(arg)", type: type)) ?? doc)
+        wanted = Wanted(
+            command: command, given: given, arg: arg, type: type, index: Int(wanting["index"]?.number ?? 0),
+            doc: doc, prompt: prompt, fromAddress: fromAddress)
+        answers = [:]
+        notice = nil
+    }
+
+    /// The object pointed at answers the argument wanted: the command runs again with it.
+    public func answer(_ object: JSON) async {
+        guard let wanted, !wanted.isValue else { return }
+        let key = "accepted:\(wanted.arg)"
+        await give(.string(key), given: wanted.given.merging([key: object]) { _, new in new })
+    }
+
+    /// The command loop asks for a command's arguments in one sheet: the view that
+    /// :accepts it (from the server; else drawn here over the copy of the graph), or a
+    /// field for each argument, each holding what the command has for it.
+    func ask(_ asking: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) async {
+        let name = asking["command"]?.string ?? command[0]?.string ?? ""
+        let doc = asking["doc"]?.string ?? name
+        let fields = (asking["args"]?.array ?? []).map {
+            Asking.Field(arg: $0["arg"]?.string ?? "", type: $0["type"]?.string ?? "any", value: $0["value"]?.string)
+        }
+        let supplied = JSON.object(
+            Dictionary(fields.compactMap { f in f.value.map { (f.arg, JSON.string($0)) } }, uniquingKeysWith: { a, _ in a }))
+        var view: JSON?
+        do {
+            view = try await transport.acceptPanes(command: name, supplied: supplied)
+        } catch {
+            if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied) }
+        }
+        var held: [String: String] = [:]
+        let reads: [String: String]
+        if let view {
+            reads = (view["args"]?.object ?? [:]).compactMapValues(\.string)
+            // each gadget that provides what it holds begins with what it shows
+            func walk(_ x: JSON) {
+                switch x {
+                case .object(let o):
+                    if let gadget = o["gadget"], let live = gadget["live"]?.string {
+                        held[live] = gadget["value"]?.text ?? ""
+                    }
+                    o.values.forEach(walk)
+                case .array(let a): a.forEach(walk)
+                default: break
+                }
+            }
+            if let root = view["root"] { walk(root) }
+        } else {
+            reads = Dictionary(fields.map { ($0.arg, $0.arg) }, uniquingKeysWith: { a, _ in a })
+            for f in fields {
+                let v = f.value ?? ""
+                held[f.arg] = v.hasPrefix("=") ? String(v.dropFirst()) : v
+            }
+        }
+        live = held
+        self.asking = Asking(
+            command: command, given: given, doc: doc, title: view?["title"]?.string ?? doc, fields: fields,
+            tree: view.map(PaneTree.init), reads: reads, fromAddress: fromAddress)
+        notice = nil
+    }
+
+    /// What a gadget of the sheet holds now (typed, chosen).
+    public func setLive(_ name: String, _ value: String) { live[name] = value }
+
+    /// The sheet is accepted: what it holds is the command's arguments, and it runs
+    /// (an object left empty is then pointed at).
+    public func acceptSheet() async {
+        guard let asking, let table = tree?.table ?? frameTree?.table else { return }
+        var values: [String: String] = [:]
+        for f in asking.fields {
+            if let v = live[asking.reads[f.arg] ?? f.arg] { values[f.arg] = v }
+        }
+        self.asking = nil
+        live = [:]
+        do {
+            let again = try core.accepted(table: table, command: asking.command, values: values)
+            await run(
+                again, given: asking.given.merging(["moldable/accepted": true]) { _, new in new }, table: table,
+                fromAddress: asking.fromAddress)
+        } catch {
+            notice = "\(error)"
+        }
+    }
+
+    /// The sheet is cancelled: the command is not run.
+    public func cancelSheet() {
+        asking = nil
+        live = [:]
+    }
+
+    /// The command's question is answered yes: it runs.
+    public func confirm() async {
+        guard let confirming, let table = tree?.table ?? frameTree?.table else { return }
+        self.confirming = nil
+        await run(
+            confirming.command, given: confirming.given.merging(["moldable/confirmed": true]) { _, new in new },
+            table: table, fromAddress: confirming.fromAddress)
+    }
+
+    /// The command's question is answered no: nothing is done.
+    public func cancelConfirming() { confirming = nil }
+
+    /// The argument wanted is not given: the command is not run.
+    public func cancelWanted() {
+        wanted = nil
+        answers = [:]
+    }
+
+    private func give(_ value: JSON, given: [String: JSON]) async {
+        guard let wanted, let table = tree?.table ?? frameTree?.table else { return }
+        var parts = wanted.command.array ?? []
+        while parts.count <= wanted.index + 1 { parts.append(.null) }
+        parts[wanted.index + 1] = value
+        self.wanted = nil
+        answers = [:]
+        await run(.array(parts), given: given, table: table, fromAddress: wanted.fromAddress)
+    }
+}

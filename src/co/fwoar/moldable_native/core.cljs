@@ -121,6 +121,20 @@
   [table command given state]
   (out (loop/run (in table) (in command) (in (or given "{}")) (in (or state "{}")))))
 
+(defn ^:export accepted
+  "JSON strings in, JSON out: what a command's sheet gave ({argument text}) -> the
+  command to run again (`run` it with \"moldable/accepted\" in what it is given)."
+  [table command values]
+  (out (loop/accepted (in table) (in command) (in values))))
+
+(defn ^:export accept-panes
+  "The view that :accepts a command, drawn over the graph loaded here as a pane
+  tree for a sheet -> JSON ({...the tree \"title\" \"args\"}), or null where no view
+  accepts it. `supplied` is {argument value} (JSON)."
+  [command supplied]
+  (let [{:keys [snapshot library]} @loaded]
+    (out (ui/accept-panes snapshot library command (in (or supplied "{}")) {}))))
+
 (defn ^:export applicable
   "A UI document (its EDN text) and the objects shown (refs, JSON) -> which of its
   tested translators apply to which ({id {ref answer}}), as JSON: what the server
@@ -152,6 +166,8 @@
            :pointerDoc pointer-doc
            :acceptPrompt accept-prompt
            :run        run
+           :accepted   accepted
+           :acceptPanes accept-panes
            :applicable applicable
            :address    address
            :executed   executed})

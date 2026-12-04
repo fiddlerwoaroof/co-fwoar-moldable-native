@@ -11,6 +11,14 @@ public protocol Transport: Sendable {
     func snapshot() async throws -> String
     /// The composite components: tag -> EDN text.
     func library() async throws -> [String: String]
+    /// The view that :accepts a command, as a pane tree for a sheet (with "title" and
+    /// "args"), given the arguments it already has: nil where no view accepts it.
+    func acceptPanes(command: String, supplied: JSON) async throws -> JSON?
+}
+
+extension Transport {
+    /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
+    public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? { nil }
 }
 
 /// A moldable server over HTTP: the framework's own application
@@ -85,6 +93,21 @@ public struct HTTPTransport: Transport {
         }
     }
 
+    /// `GET /api/ui-accept?format=panes`: 404 where no view accepts the command.
+    public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? {
+        do {
+            return try await get(
+                "/api/ui-accept",
+                [
+                    URLQueryItem(name: "format", value: "panes"),
+                    URLQueryItem(name: "command", value: command),
+                    URLQueryItem(name: "args", value: supplied.serialized),
+                ])
+        } catch let refused as Refused where refused.status == 404 {
+            return nil
+        }
+    }
+
     public func panes(name: String, state: JSON) async throws -> PaneTree {
         let encoded =
             name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name
@@ -124,6 +147,11 @@ public final class LocalTransport: Transport, @unchecked Sendable {
 
     public func listing() async throws -> [UIEntry] {
         documents.map { UIEntry(name: $0.key, title: $0.value.title) }.sorted { $0.name < $1.name }
+    }
+
+    /// The accepting view, drawn by the core over the graph it was given.
+    public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? {
+        try lock.withLock { try core.acceptPanes(command: command, supplied: supplied) }
     }
 
     public func panes(name: String, state: JSON) async throws -> PaneTree {

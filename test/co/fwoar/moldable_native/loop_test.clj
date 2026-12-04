@@ -7,7 +7,9 @@
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
             [co.fwoar.moldable-native.conformance-test :as conformance]
-            [co.fwoar.moldable-native.loop :as loop]))
+            [co.fwoar.moldable-native.loop :as loop]
+            [co.fwoar.moldable.ui :as ui]
+            [clojure.data.json :as json]))
 
 (defn- table []
   (get (#'conformance/on-the-jvm {"source" @#'conformance/own-document "state" {}}) "table"))
@@ -58,13 +60,47 @@
       (is (= {"state" {} "changed" false "effects" [["navigate" london]]}
              (loop/run t ["open" "object"] {"object" london} {})))
       (is (= [["show-ui" "browse"]] (get (loop/run t ["show-ui" "browse"] {} {}) "effects"))))
-    (testing "a missing argument is asked for, not guessed"
-      (is (= {"wanting" {"arg" "value" "type" "any" "index" 1 "doc" "Put a value in a slot"}}
+    (testing "a missing argument is asked for, not guessed: a value in a sheet of all of
+              them, holding what the command has; an object pointed at"
+      (is (= {"asking" {"command" "set-slot" "doc" "Put a value in a slot"
+                        "args" [{"arg" "slot" "type" "slot" "value" "word"} {"arg" "value" "type" "any"}]}}
              (loop/run t ["set-slot" "word"] {} {})))
       (is (= {"arg" "who" "type" "person" "index" 0 "doc" "Show whom they know"}
              (get (loop/run t ["pick"] {} {}) "wanting"))))
+    (testing "what the sheet gave is the command again: a value marked, asked once"
+      (let [again (loop/accepted t ["set-slot" "word"] {"slot" "word" "value" "lace"})]
+        (is (= ["set-slot" "word" "=lace"] again) "a slot named is not a value: it is kept as typed")
+        (is (= {"word" "=lace"} (get (loop/run t again {loop/accepted-key true} {"word" nil}) "state"))))
+      (is (= ["note" "=" "="] (loop/accepted t ["note"] {})) "what the sheet left empty is the empty value"))
+    (testing "an object the sheet left empty keeps what the command had, else is pointed at"
+      (let [t (assoc-in t ["commands" "meet"] {"args" [["who" "person"] ["word" "any"]] "do" [["set" "who" "who"]]})]
+        (is (= ["meet" "grace" "=hi"] (loop/accepted t ["meet" "grace"] {"who" " " "word" "hi"})))
+        (is (= ["meet" "london" "=hi"] (loop/accepted t ["meet" "grace"] {"who" " london " "word" "hi"})))
+        (is (= "who" (get-in (loop/run t ["meet" nil "=hi"] {loop/accepted-key true} {}) ["wanting" "arg"])))))
+    (testing "a command that says what to confirm asks it, of what it was given, before anything"
+      (is (= {"confirming" {"question" "Forget whom they know?" "doc" "Forget who" "values" []}}
+             (loop/run t ["forget"] {} {"who" "ada"})))
+      (is (= {"who" nil} (get (loop/run t ["forget"] {loop/confirmed-key true} {"who" "ada"}) "state"))))
     (testing "an unknown command"
       (is (= {"unknown" "nope"} (loop/run t ["nope"] {} {}))))))
+
+(deftest a-view-that-accepts-a-command-is-a-pane-tree-for-a-sheet
+  (g/adapt! objects/adapter)
+  (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}
+        lib   (#'conformance/library)
+        tree  (-> (ui/accept-panes snap lib "note" {"word" "=lace"} {}) json/write-str json/read-str)
+        gadgets (->> (tree-seq coll? seq (get tree "root")) (filter map?) (keep #(get % "gadget")))]
+    (is (= "Note" (get tree "title")))
+    (is (= {"word" "word-field/value" "year" "year-menu/value"} (get tree "args"))
+        "each argument read from the live source of a gadget")
+    (is (= [["text-field" "lace" "word-field/value"] ["option-pane" "year-menu/value"]]
+           (map (fn [g] (if (= "text-field" (get g "class"))
+                          [(get g "class") (get g "value") (get g "live")]
+                          [(get g "class") (get g "live")]))
+                gadgets))
+        "the field holds the value the command had, bare; no callback, a live name")
+    (is (seq (get (second gadgets) "options")) "the menu's options: its source's rows")
+    (is (nil? (ui/accept-panes snap lib "pick" {} {})) "no view accepts that command")))
 
 (deftest an-address-runs-what-its-route-says
   (let [table  {"commands" {"show-page" {"args" [["page" "any"]]}

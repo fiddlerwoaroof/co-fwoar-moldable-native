@@ -14,6 +14,10 @@ import SwiftUI
 ///
 /// A text is marked a plain value ("=…") where the gadget says `plain`; an option's
 /// value carries its own mark. No pane names a command but through its gadget.
+///
+/// A gadget that says `live` has no callback: what it holds is kept by the session
+/// under that name (`Session.live`) and read when the sheet it is in is accepted —
+/// the fields and menus of a view that :accepts a command.
 public struct Gadget {
     public let spec: JSON
     public init(_ spec: JSON) { self.spec = spec }
@@ -23,6 +27,9 @@ public struct Gadget {
 
     /// The command its activation runs (a push-button's).
     public var activation: JSON? { spec["activate"] }
+
+    /// The name it provides what it holds under, where it holds its value itself.
+    public var live: String? { spec["live"]?.string }
 
     /// The command a new value runs: `value-changed` with the value last, marked as
     /// the browser's command loop marks it.
@@ -39,9 +46,19 @@ extension PaneContext {
         if let command = gadget.activation { run(command) }
     }
 
-    /// A gadget's new value, through the command loop.
+    /// A gadget's new value, through the command loop; one that holds its value itself
+    /// keeps it in the session.
     public func change(_ gadget: Gadget, to value: String) {
-        if let command = gadget.changed(to: value) { run(command) }
+        if let live = gadget.live {
+            session.setLive(live, value)
+        } else if let command = gadget.changed(to: value) {
+            run(command)
+        }
+    }
+
+    /// What a gadget holds: its live value, else what it was drawn with.
+    func held(_ gadget: Gadget) -> String? {
+        gadget.live.flatMap { session.live[$0] } ?? gadget.spec["value"]?.string
     }
 }
 
@@ -102,8 +119,18 @@ private struct TextGadget: View {
 
     var body: some View {
         let given = gadget.spec["value"]?.string ?? ""
-        let shown = Binding<String>(get: { text ?? given }, set: { text = $0 })
-        let submit = { ctx.change(gadget, to: text ?? given) }
+        // a gadget holding its value itself keeps every keystroke; Return accepts its sheet
+        let shown =
+            gadget.live == nil
+            ? Binding<String>(get: { text ?? given }, set: { text = $0 })
+            : Binding<String>(get: { ctx.held(gadget) ?? "" }, set: { ctx.change(gadget, to: $0) })
+        let submit = {
+            if gadget.live != nil {
+                Task { await ctx.session.acceptSheet() }
+            } else {
+                ctx.change(gadget, to: text ?? given)
+            }
+        }
         HStack {
             if let label { Text(label).foregroundStyle(.secondary) }
             if gadget.kind == "text-area" {
@@ -132,7 +159,7 @@ private struct OptionGadget: View {
         let options = gadget.spec["options"]?.array ?? []
         let none = gadget.spec["none"]?.string
         let selection = Binding<String>(
-            get: { gadget.spec["value"]?.string ?? none ?? "" },
+            get: { ctx.held(gadget) ?? none ?? "" },
             set: { ctx.change(gadget, to: $0) })
         Picker(label ?? "", selection: selection) {
             if let none { Text("—").tag(none) }

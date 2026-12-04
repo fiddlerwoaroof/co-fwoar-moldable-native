@@ -54,7 +54,14 @@ final class CoreTests: XCTestCase {
         let out = try core.run(table: table, command: hit["command"]!, given: ["object": grace], state: ["who": "ada"])
         XCTAssertEqual(out["state"], ["who": "grace"])
         XCTAssertEqual(out["changed"], true)
-        XCTAssertEqual(try core.run(table: table, command: ["set-slot", "word"], state: [:])["wanting"]?["type"], "any")
+        // a value lacking: every argument asked for in a sheet; what it gave, the command again
+        let asking = try core.run(table: table, command: ["set-slot", "word"], state: [:])["asking"]
+        XCTAssertEqual(asking?["args"]?[1]?["arg"], "value")
+        XCTAssertEqual(
+            try core.accepted(table: table, command: ["set-slot", "word"], values: ["value": "lace"]),
+            ["set-slot", "word", "=lace"])
+        XCTAssertNotNil(try core.acceptPanes(command: "note", supplied: [:])?["root"])
+        XCTAssertNil(try core.acceptPanes(command: "pick", supplied: [:]))
         XCTAssertEqual(try core.menu(table: table, on: grace).first?["label"], "Show whom they know")
     }
 

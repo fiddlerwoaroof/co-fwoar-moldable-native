@@ -30,6 +30,9 @@ extension FrameManager {
         register("value") { p, c in AnyView(ValuePane(pane: p, ctx: c)) }
         register("button") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, ctx: c)) }
         register("input") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, label: p["label"]?.string, ctx: c)) }
+        // what a view that :accepts a command asks with: gadgets holding their values
+        register("field") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, label: p["label"]?.string, ctx: c)) }
+        register("menu") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, label: p["label"]?.string, ctx: c)) }
         register("inspector") { p, c in AnyView(InspectorPane(pane: p, ctx: c)) }
         register("columns") { p, c in AnyView(ColumnsPane(pane: p, ctx: c)) }
         registerFramePanes()
