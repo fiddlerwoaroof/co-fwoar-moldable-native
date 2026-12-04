@@ -76,8 +76,12 @@ public struct PresentationView: View {
 
 /// A view that presents an object without being drawn as one (a document's heading,
 /// its code, a table): the same gestures as `PresentationView` — select by a click or
-/// tap where a translator offers one, the menu by a right click or a long press — on
-/// whatever the view draws.
+/// tap where a translator offers one — on whatever the view draws.
+///
+/// Prose (a presentation that says "prose": text a reader reads and selects) leaves the
+/// right click and the long press to the system, which selects and copies text with
+/// them: its menu is a small button of its own, a visible control a finger reaches.
+/// Anything else raises its menu by a right click or a long press.
 struct Presenting: ViewModifier {
     let presentation: JSON
     let ctx: PaneContext
@@ -99,6 +103,22 @@ struct Presenting: ViewModifier {
             .accessibilityHint(line)
         if menu.isEmpty {
             tapped
+        } else if presentation["prose"]?.bool == true {
+            tapped
+                .overlay(alignment: .topTrailing) {
+                    Menu {
+                        MenuItems(items: menu, presentation: presentation, session: session)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("\(presentation.presentationTitle): what can be done")
+                    .padding(4)
+                }
+                .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session) }
         } else {
             tapped
                 .contextMenu { MenuItems(items: menu, presentation: presentation, session: session) }

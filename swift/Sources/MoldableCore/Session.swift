@@ -310,6 +310,14 @@ public final class Session {
                 notice = "copied"
                 return false
             }
+        case "copy-link":
+            // the address shown, at that place on the page
+            if let id = arg?["object"]?.string ?? arg?.string {
+                let page = (address ?? "").split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
+                Self.copy(page + "#" + id)
+                notice = "link copied"
+                return false
+            }
         case "open-url":
             if let address = arg?["object"]?.string ?? arg?.string, let url = URL(string: address), url.scheme != nil {
                 Self.open(url)
