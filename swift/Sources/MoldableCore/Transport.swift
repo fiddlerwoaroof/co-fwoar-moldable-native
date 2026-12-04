@@ -75,6 +75,9 @@ public struct HTTPTransport: Transport {
     public var token: String?
     /// How a request travels: the network by default; MoldableIroh's over Iroh.
     public var exchange: any HTTPExchange
+    /// What the application asks to come with every pane tree, beyond the tree (the
+    /// wiki's `texts=1`); it arrives in the tree's `extras`.
+    public var panesQuery: [URLQueryItem] = []
 
     public init(base: URL, token: String? = nil, exchange: any HTTPExchange = URLSessionExchange()) {
         self.base = base
@@ -182,7 +185,7 @@ public struct HTTPTransport: Transport {
                 [
                     URLQueryItem(name: "format", value: "panes"),
                     URLQueryItem(name: "state", value: state.serialized),
-                ]))
+                ] + panesQuery))
     }
 }
 

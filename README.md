@@ -18,9 +18,13 @@ every document can be shown from the start.
 
 ## What is here so far
 
-**The core** (`src/co/fwoar/moldable_native/core.cljs`): the framework's portable code
-compiled into one script for a JavaScript engine with no page: JavaScriptCore on iOS
-and macOS. A port draws; the core makes what it draws, with the same code the server
+**The core** (`src/co/fwoar/moldable_native/core.cljs`, over the API in `api.cljs`): the
+framework's portable code compiled into one script for a JavaScript engine with no page:
+JavaScriptCore on iOS and macOS. An application with objects and components of its own
+builds its own core the same way: it tells the framework what its objects are, may
+`configure!` what its drawings are given (answered, where the port must answer, through
+the host object the port sets, `moldableHost`; Swift's `Core.provide`), and calls
+`install!`. A port draws; the core makes what it draws, with the same code the server
 uses, so a pane tree made on a device cannot differ from one the server would make. It
 leaves one object on the global:
 

@@ -31,6 +31,9 @@ public final class Session {
     public private(set) var offline = false
     /// Whether the core holds a copy of the graph (synced, or kept from before).
     public private(set) var hasGraph = false
+    /// Told each tree the server sends (a UI's name, its tree): where an application
+    /// keeps what came with it (`PaneTree.extras`), to draw it again offline.
+    @ObservationIgnored public var received: ((String, PaneTree) -> Void)?
 
     public private(set) var uis: [UIEntry] = []
     public private(set) var name: String?
@@ -159,11 +162,6 @@ public final class Session {
         }
     }
 
-    private var offlineNotice: String {
-        let when = cache?.syncedAt.map { " of \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
-        return "offline: drawn from the copy\(when)"
-    }
-
     /// Copy what it takes to read without the server: the graph, the components,
     /// the listing, and every UI's source. -> how many UIs were kept.
     @discardableResult
@@ -216,6 +214,7 @@ public final class Session {
             let tree = try await transport.panes(name: name, state: state)
             guard mine == generation else { return }
             if let source = tree.source { try? cache?.saveSource(name, source) }
+            received?(name, tree)
             offline = false
             shown(tree)
         } catch {
@@ -423,6 +422,7 @@ extension Session {
         do {
             let made = try await transport.panes(name: name, state: [:])
             if let source = made.source { try? cache?.saveSource(name, source) }
+            received?(name, made)
             frame = made.source
             frameTree = made
             return true
@@ -522,6 +522,32 @@ extension Session {
             // never the view's table alone: an empty one would hide the frame's router
             notice = "\(error)"
             commandTable = frameTree?.table ?? tree?.table
+        }
+    }
+}
+
+// MARK: - A tree not shown
+
+extension Session {
+    /// What is said while the tree shown was drawn from the copy.
+    var offlineNotice: String {
+        let when = cache?.syncedAt.map { " of \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
+        return "offline: drawn from the copy\(when)"
+    }
+
+    /// A UI's pane tree in a state, not shown (a card, a sheet's view): the server's,
+    /// else — the server out of reach — the core's from the copy, where it has one.
+    public func panes(_ name: String, state: JSON) async throws -> PaneTree {
+        do {
+            let tree = try await transport.panes(name: name, state: state)
+            if let source = tree.source { try? cache?.saveSource(name, source) }
+            received?(name, tree)
+            return tree
+        } catch {
+            guard hasGraph, let source = cache?.source(name) else { throw error }
+            var tree = try core.panes(source: source, state: state)
+            tree.source = source
+            return tree
         }
     }
 }

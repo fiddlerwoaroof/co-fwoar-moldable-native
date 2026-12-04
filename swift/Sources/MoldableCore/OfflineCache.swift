@@ -53,10 +53,16 @@ public final class OfflineCache: @unchecked Sendable {
     }
 
     /// A UI's name as a file name (never a path).
-    private func documentFile(_ name: String) -> String {
-        "documents/"
-            + name.map { $0.isLetter || $0.isNumber || "-_.:".contains($0) ? String($0) : "%" + String($0.asciiValue ?? 0, radix: 16) }
-            .joined() + ".edn"
+    private func documentFile(_ name: String) -> String { "documents/" + safe(name) + ".edn" }
+
+    /// A name as a file name: letters, digits and "-_.:" as they are, anything else (a
+    /// slash) as %hex of its UTF-8 bytes.
+    private func safe(_ name: String) -> String {
+        name.map { c in
+            c.isLetter || c.isNumber || "-_.:".contains(c)
+                ? String(c) : c.utf8.map { "%" + String($0, radix: 16) }.joined()
+        }
+        .joined()
     }
 
     // MARK: what is kept
@@ -85,6 +91,19 @@ public final class OfflineCache: @unchecked Sendable {
         read(documentFile(name)).map { String(decoding: $0, as: UTF8.self) }
     }
     public func saveSource(_ name: String, _ text: String) throws { try write(documentFile(name), Data(text.utf8)) }
+
+    /// What an application keeps beside the UIs, by kind and key (the wiki's pages'
+    /// texts: kind "texts", key a ref); a key is a file name, never a path.
+    public func kept(_ kind: String, _ key: String) -> String? {
+        read(keptFile(kind, key)).map { String(decoding: $0, as: UTF8.self) }
+    }
+    public func keep(_ kind: String, _ key: String, _ text: String) throws {
+        try write(keptFile(kind, key), Data(text.utf8))
+    }
+
+    private func keptFile(_ kind: String, _ key: String) -> String {
+        "kept/" + safe(kind) + "/" + safe(key)
+    }
 
     /// When the graph was last copied.
     public var syncedAt: Date? {

@@ -14,6 +14,11 @@ public struct PaneTree: Hashable, Sendable {
     /// The document's EDN text, as the server sends it with the tree: what is kept
     /// to draw it again offline, and what its tested translators are asked of.
     public var source: String?
+    /// What else came with the tree, by key: what an application asked to come with
+    /// each tree (`HTTPTransport.panesQuery`), such as the wiki's pages' texts.
+    public var extras: [String: JSON]
+
+    static let ownKeys: Set<String> = ["name", "title", "root", "state", "table", "problems", "regions", "source"]
 
     public init(_ json: JSON) {
         title = json["title"]?.string ?? "Untitled UI"
@@ -23,6 +28,7 @@ public struct PaneTree: Hashable, Sendable {
         problems = json["problems"]?.array ?? []
         regions = (json["regions"]?.array ?? []).compactMap(\.string)
         source = json["source"]?.string
+        extras = (json.object ?? [:]).filter { !PaneTree.ownKeys.contains($0.key) }
     }
 
     /// Every object a presentation in the tree stands for, as the server is asked

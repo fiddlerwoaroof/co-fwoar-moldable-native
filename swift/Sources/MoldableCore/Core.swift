@@ -58,6 +58,24 @@ public final class Core {
         return value.isNull || value.isUndefined ? nil : value.toString()
     }
 
+    /// Answer the core's host object (`moldableHost`): its function `name`, given a
+    /// string (or nothing) -> a string, or nil for null. What an application's core asks
+    /// of its port (the wiki's: a page's text, from the offline copy) is answered here;
+    /// the core calls it while it draws, on the caller's thread.
+    public func provide(_ name: String, _ answer: @escaping (String?) -> String?) {
+        let host: JSValue
+        if let kept = context.objectForKeyedSubscript("moldableHost"), kept.isObject {
+            host = kept
+        } else {
+            host = JSValue(newObjectIn: context)
+            context.setObject(host, forKeyedSubscript: "moldableHost" as NSString)
+        }
+        let block: @convention(block) (JSValue?) -> Any = { arg in
+            answer(arg.flatMap { $0.isString ? $0.toString() : nil }) ?? NSNull()
+        }
+        host.setObject(block, forKeyedSubscript: name as NSString)
+    }
+
     /// The graph to draw over: a snapshot as the server writes one ({db, schema}).
     public func load(snapshot: String) throws { _ = try call("load", [snapshot]) }
 
