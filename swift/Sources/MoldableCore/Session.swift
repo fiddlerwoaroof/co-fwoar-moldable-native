@@ -114,6 +114,11 @@ public final class Session {
     public func present(_ made: PaneTree) {
         generation += 1
         answers = [:]
+        // a tree the application made has no commands of its own: it keeps those of what
+        // it replaces (else the frame's) — among them the router's, by which every
+        // address is followed; without them nothing could be gone to from it
+        var made = made
+        if made.table.object?.isEmpty ?? true, let table = tree?.table ?? frameTree?.table { made.table = table }
         tree = made
         fragment = nil
         forgetReading()
