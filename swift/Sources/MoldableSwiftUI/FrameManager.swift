@@ -19,6 +19,19 @@ public struct PaneContext {
     }
 }
 
+/// Something done with a passage of text selected: its title and symbol in the
+/// selection's menu, and what it runs, given the passage.
+public struct SelectionAction: Sendable {
+    public var title: String
+    public var systemImage: String
+    public var run: @MainActor @Sendable (String, PaneContext) -> Void
+    public init(_ title: String, systemImage: String, run: @escaping @MainActor @Sendable (String, PaneContext) -> Void) {
+        self.title = title
+        self.systemImage = systemImage
+        self.run = run
+    }
+}
+
 /// The SwiftUI port's frame manager (CLIM's): which concrete view draws which kind of
 /// abstract pane. `register` is the counterpart of the framework's `register!`; a
 /// pane with no concrete view here is drawn as its HTML island, or — a pane the
@@ -32,6 +45,10 @@ public final class FrameManager {
     /// What a presentation in a run of text shows before it is followed, where the
     /// pointer rests on it (the application's: nil for one it does not preview).
     public var preview: (@MainActor (JSON, PaneContext) -> AnyView?)?
+    /// What can be done with text selected in what is shown (the application's: the
+    /// wiki annotates and highlights a passage), offered in the selection's own menu,
+    /// beside Copy.
+    public var selectionActions: [SelectionAction] = []
 
     public init() {}
 

@@ -171,7 +171,13 @@ public final class Session {
                 }
             }
             hasGraph = loadCopy(cache)
-            notice = "copied \(kept) UIs to read offline"
+            let said = "Copied \(kept) UIs to read offline."
+            notice = said
+            // said, then gone: a success is not left standing under the page
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                if self?.notice == said { self?.notice = nil }
+            }
             return kept
         } catch {
             notice = "Couldn't copy for offline reading. \(plainly(error))"

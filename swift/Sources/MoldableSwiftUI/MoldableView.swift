@@ -58,7 +58,7 @@ public struct MoldableContent: View {
                     }
                     .foregroundStyle(.red)
                 }
-                if let root = tree.root { ctx.draw(root) }
+                if let root = tree.root { ctx.draw(root).environment(\.proseIsShown, true) }
             } else if session.loading {
                 ProgressView()
             } else {

@@ -325,7 +325,7 @@ public struct FramedView<Bar: ToolbarContent>: View {
                     if let tree = session.tree, !tree.problems.isEmpty {
                         ProblemsList(problems: tree.problems)
                     }
-                    if framed != nil { ctx.draw(rest) } else if session.loading { ProgressView() }
+                    if framed != nil { ctx.draw(rest).environment(\.proseIsShown, true) } else if session.loading { ProgressView() }
                 }
                 .padding(20)
                 .frame(maxWidth: 900, alignment: .leading)
@@ -379,7 +379,13 @@ public struct FramedView<Bar: ToolbarContent>: View {
                 .listStyle(.sidebar)
                 // the row chosen is the UI shown (however it was reached); choosing
                 // another follows its address
-                .onChange(of: session.address) { _, _ in chosen = shownAddress(aside) }
+                .onChange(of: session.address) { _, _ in
+                    chosen = shownAddress(aside)
+                    // on a phone, wherever the session went (a top link, a search hit, a row)
+                    // is shown: the sidebar steps back
+                    column = .detail
+                }
+                .onChange(of: session.loading) { _, loading in if loading { column = .detail } }
                 .onAppear { chosen = shownAddress(aside) }
                 .onChange(of: chosen) { _, address in
                     if let address, address != shownAddress(aside) { Task { _ = await session.follow(address) } }

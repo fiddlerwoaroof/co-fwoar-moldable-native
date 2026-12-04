@@ -206,7 +206,7 @@ struct MarkdownBlock: View {
                     }
                     .frame(maxWidth: 560, alignment: .leading)
                 } else {
-                    PreviewingText(text: ctx.inline(children), pane: ctx.pane).textSelection(.enabled)
+                    Prose(text: ctx.inline(children), ctx: ctx.pane)
                         // the places in it, where a scroll can go
                         .background(alignment: .topLeading) {
                             ForEach(ctx.anchors(children), id: \.self) { Color.clear.frame(width: 1, height: 1).id($0) }
@@ -228,7 +228,7 @@ struct MarkdownBlock: View {
             case "blockquote":
                 HStack(alignment: .top, spacing: 10) {
                     RoundedRectangle(cornerRadius: 1.5).fill(.secondary.opacity(0.35)).frame(width: 3)
-                    ctx.blocks(children).foregroundStyle(.secondary)
+                    ctx.blocks(children).foregroundStyle(.secondary).environment(\.proseIsSetBack, true)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             case "pre":
@@ -381,5 +381,26 @@ struct MarkdownPane: View {
         } else {
             Text(pane["empty"]?.string ?? "").foregroundStyle(.secondary)
         }
+    }
+}
+
+/// A paragraph: on iOS, in what is shown and where the application acts on a passage,
+/// one that can be selected and acted on (`SelectableProse`); else text to read and
+/// select, its links previewed where the pointer rests.
+struct Prose: View {
+    let text: AttributedString
+    let ctx: PaneContext
+    @Environment(\.proseIsShown) private var shown
+
+    var body: some View {
+        #if os(iOS)
+        if shown, !ctx.manager.selectionActions.isEmpty {
+            SelectableProse(text: text, ctx: ctx)
+        } else {
+            PreviewingText(text: text, pane: ctx).textSelection(.enabled)
+        }
+        #else
+        PreviewingText(text: text, pane: ctx).textSelection(.enabled)
+        #endif
     }
 }
