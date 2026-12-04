@@ -206,7 +206,7 @@ struct MarkdownBlock: View {
                     }
                     .frame(maxWidth: 560, alignment: .leading)
                 } else {
-                    Text(ctx.inline(children)).textSelection(.enabled)
+                    PreviewingText(text: ctx.inline(children), pane: ctx.pane).textSelection(.enabled)
                         // the places in it, where a scroll can go
                         .background(alignment: .topLeading) {
                             ForEach(ctx.anchors(children), id: \.self) { Color.clear.frame(width: 1, height: 1).id($0) }

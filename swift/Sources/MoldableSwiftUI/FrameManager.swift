@@ -29,6 +29,9 @@ public final class FrameManager {
     private var makers: [String: Maker] = [:]
     /// What the application adds to drawing Markdown (its dialect's own nodes).
     public let markdown = MarkdownExtensions()
+    /// What a presentation in a run of text shows before it is followed, where the
+    /// pointer rests on it (the application's: nil for one it does not preview).
+    public var preview: (@MainActor (JSON, PaneContext) -> AnyView?)?
 
     public init() {}
 
