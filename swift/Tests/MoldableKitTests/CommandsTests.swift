@@ -37,3 +37,26 @@ final class CommandsTests: XCTestCase {
         XCTAssertNil(command("cmd+tab").shortcut, "nor a key named by a word")
     }
 }
+
+final class FormTests: XCTestCase {
+    func testAFormsButtonSendsWhatItsFieldsHold() throws {
+        let send = Gadget([
+            "class": "push-button", "label": "Add", "activate": ["schema-set"],
+            "form": [
+                ["field": "ident", "live": "form:s/ident", "value": ""],
+                ["field": "kind", "live": "form:s/kind", "value": "value"],
+                ["field": "many", "live": "form:s/many", "value": false, "toggle": true],
+            ],
+        ])
+        let held = ["form:s/ident": ":person/born", "form:s/many": "true"]
+        let command = try XCTUnwrap(send.sending { held[$0] }?.array)
+        XCTAssertEqual(command.first, "schema-set")
+        let last = try XCTUnwrap(command.last?.string)
+        XCTAssertTrue(last.hasPrefix("="), "a plain value, as the browser marks it")
+        let fields = try JSON.parse(String(last.dropFirst()))
+        XCTAssertEqual(fields["ident"], ":person/born", "what the field holds")
+        XCTAssertEqual(fields["kind"], "value", "else what it was drawn with")
+        XCTAssertEqual(fields["many"], .bool(true), "a switch is true or false")
+        XCTAssertNil(Gadget(["class": "push-button", "activate": ["x"]]).sending { _ in nil }, "a button with no form sends none")
+    }
+}

@@ -1,0 +1,122 @@
+import MoldableCore
+import SwiftUI
+
+// The framework's screens that edit the graph — its attributes (`schema`), what it says
+// of one object (`facts-of`) — and the box a query is written in (`query`), drawn with
+// the platform's controls. What each does is a command its gadgets name; a form's
+// button sends what its fields hold (`Gadget.sending`).
+
+/// Rows of text, each with the button that takes it away where there is one, under
+/// the columns' names; then the forms that add to them.
+struct EditTablePane: View {
+    let pane: JSON
+    let ctx: PaneContext
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let empty = pane["empty"]?.string {
+                Text(empty).foregroundStyle(.secondary)
+            }
+            if let ref = pane["ref"]?.string {
+                HStack(spacing: 6) {
+                    Text(ref).font(.callout.monospaced()).textSelection(.enabled)
+                    if pane["exists"]?.bool == false {
+                        Text("nothing is said of it yet").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let rows = pane["rows"]?.array, !rows.isEmpty {
+                rowsView(rows)
+            }
+            ForEach(Array((pane["forms"]?.array ?? []).enumerated()), id: \.offset) { _, f in
+                FormView(form: f, ctx: ctx)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func rowsView(_ rows: [JSON]) -> some View {
+        let columns = (pane["columns"]?.array ?? []).map(\.text)
+        return Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 6) {
+            GridRow {
+                ForEach(Array(columns.enumerated()), id: \.offset) { _, c in
+                    Text(c).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                Color.clear.frame(width: 1, height: 1)
+            }
+            .padding(.bottom, 4)
+            .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 1) }
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                GridRow {
+                    ForEach(Array((row["cells"]?.array ?? []).enumerated()), id: \.offset) { i, cell in
+                        Text(cell.text)
+                            .font(i == 0 ? .callout.monospaced() : .callout)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: i == columns.count - 1 ? .infinity : nil, alignment: .leading)
+                    }
+                    if let remove = row["remove"] {
+                        DismissGadget(gadget: Gadget(remove), ctx: ctx, symbol: "minus.circle")
+                    } else {
+                        Color.clear.frame(width: 1, height: 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A form: its fields, each a gadget holding what is put in it, and the button that
+/// sends them.
+struct FormView: View {
+    let form: JSON
+    let ctx: PaneContext
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title = form["title"]?.string { Text(title).font(.headline) }
+            ForEach(Array((form["fields"]?.array ?? []).enumerated()), id: \.offset) { _, field in
+                let g = Gadget(field)
+                if g.kind == "toggle-button" {
+                    GadgetView(field, ctx: ctx)
+                } else if g.kind == "text-area" {
+                    GadgetView(field, label: g.label, ctx: ctx)
+                } else {
+                    LabeledContent(g.label ?? "") { GadgetView(field, ctx: ctx) }
+                }
+            }
+            if let send = form["send"] {
+                Button(Gadget(send).label ?? "") { ctx.activate(Gadget(send)) }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
+    }
+}
+
+/// A query written and run: its box (run by its button: the slot is set, and the UI
+/// drawn again), and what the graph answers in the view the component names.
+struct QueryPane: View {
+    let pane: JSON
+    let ctx: PaneContext
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            GadgetView(pane["gadget"] ?? .null, ctx: ctx)
+            if let answer = pane["answer"] {
+                if let error = answer["error"]?.string {
+                    Text(error).foregroundStyle(.red).font(.callout.monospaced()).textSelection(.enabled)
+                } else {
+                    switch answer.tag {
+                    case "graph": GraphPane(pane: answer, ctx: ctx)
+                    case "timeline": TimelinePane(pane: answer, ctx: ctx)
+                    case "tree": TreePane(pane: answer, ctx: ctx)
+                    default: TablePane(pane: answer, ctx: ctx)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

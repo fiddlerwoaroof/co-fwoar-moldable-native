@@ -11,13 +11,17 @@ import SwiftUI
 /// | `push-button` | a button | `activate`, as it is |
 /// | `text-field`, `text-area` | a field (Return), an editor (Set) | `value-changed`, the text last |
 /// | `option-pane` | a menu | `value-changed`, the option's value last |
+/// | `toggle-button` | a switch (a check box on the Mac) | — (a form's field) |
 ///
 /// A text is marked a plain value ("=…") where the gadget says `plain`; an option's
 /// value carries its own mark. No pane names a command but through its gadget.
 ///
 /// A gadget that says `live` has no callback: what it holds is kept by the session
 /// under that name (`Session.live`) and read when the sheet it is in is accepted —
-/// the fields and menus of a view that :accepts a command.
+/// the fields and menus of a view that :accepts a command, and a form's fields. A
+/// push-button that says `form` sends a form (as the browser's data-form-command): its
+/// command with `{field value}` last, as JSON, a plain value — each field's value what
+/// the session holds under its live name, else what it was drawn with.
 public struct Gadget {
     public let spec: JSON
     public init(_ spec: JSON) { self.spec = spec }
@@ -27,6 +31,24 @@ public struct Gadget {
 
     /// The command its activation runs (a push-button's).
     public var activation: JSON? { spec["activate"] }
+
+    /// The command a push-button that sends a form runs: its activation with the
+    /// fields' values last, read through `held` (a field's live name -> what the
+    /// session holds); nil where it sends no form.
+    public func sending(_ held: (String) -> String?) -> JSON? {
+        guard let base = activation?.array, let fields = spec["form"]?.array else { return nil }
+        var values: [String: JSON] = [:]
+        for f in fields {
+            guard let name = f["field"]?.string else { continue }
+            let given = f["live"]?.string.flatMap(held)
+            if f["toggle"]?.bool == true {
+                values[name] = .bool(given.map { $0 == "true" } ?? (f["value"]?.bool ?? false))
+            } else {
+                values[name] = .string(given ?? f["value"]?.text ?? "")
+            }
+        }
+        return .array(base + [.string("=" + JSON.object(values).serialized)])
+    }
 
     /// The name it provides what it holds under, where it holds its value itself.
     public var live: String? { spec["live"]?.string }
@@ -41,9 +63,14 @@ public struct Gadget {
 }
 
 extension PaneContext {
-    /// A gadget's activation, through the command loop.
+    /// A gadget's activation, through the command loop: a form's button sends what its
+    /// fields hold.
     public func activate(_ gadget: Gadget) {
-        if let command = gadget.activation { run(command) }
+        if let form = gadget.sending({ session.live[$0] }) {
+            run(form)
+        } else if let command = gadget.activation {
+            run(command)
+        }
     }
 
     /// A gadget's new value, through the command loop; one that holds its value itself
@@ -82,6 +109,8 @@ public struct GadgetView: View {
             TextGadget(gadget: gadget, label: label, ctx: ctx).id(gadget.spec["value"]?.string)
         case "option-pane":
             OptionGadget(gadget: gadget, label: label, ctx: ctx)
+        case "toggle-button":
+            ToggleGadget(gadget: gadget, label: label ?? gadget.label, ctx: ctx)
         default:
             Text("a gadget this port does not draw: \(gadget.kind)").foregroundStyle(.secondary)
         }
@@ -153,7 +182,7 @@ private struct TextGadget: View {
                         }
                         .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
                     // held for a sheet: its accepting button takes it (Return is a new line)
-                    if gadget.live == nil { Button("Set", action: submit) }
+                    if gadget.live == nil { Button(gadget.label ?? "Set", action: submit) }
                 }
             }
         } else {
@@ -165,6 +194,24 @@ private struct TextGadget: View {
                     .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
             }
         }
+    }
+}
+
+/// A switch (a check box on the Mac): what it holds is "true" or "false", kept under
+/// its live name (a form's field).
+private struct ToggleGadget: View {
+    let gadget: Gadget
+    let label: String?
+    let ctx: PaneContext
+
+    var body: some View {
+        let on = Binding<Bool>(
+            get: { ctx.held(gadget).map { $0 == "true" } ?? (gadget.spec["value"]?.bool ?? false) },
+            set: { ctx.change(gadget, to: $0 ? "true" : "false") })
+        Toggle(label ?? "", isOn: on)
+            #if os(macOS)
+        .toggleStyle(.checkbox)
+            #endif
     }
 }
 
