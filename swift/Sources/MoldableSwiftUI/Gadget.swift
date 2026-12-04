@@ -137,7 +137,8 @@ private struct TextGadget: View {
                 TextEditor(text: shown).font(.body.monospaced())
                     .frame(minHeight: CGFloat(gadget.spec["lines"]?.number ?? 3) * 18)
                     .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
-                Button("Set", action: submit)
+                // held for a sheet: its accepting button takes it (Return is a new line)
+                if gadget.live == nil { Button("Set", action: submit) }
             } else {
                 TextField(gadget.spec["placeholder"]?.string ?? "", text: shown)
                     .textFieldStyle(.roundedBorder)

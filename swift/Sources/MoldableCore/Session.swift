@@ -100,10 +100,11 @@ public final class Session {
     /// Effects of the application's own, done by the app: name -> (argument) ->
     /// whether it drew a tree. Consulted before the session's own.
     public typealias Effect = @MainActor (Session, JSON?) async -> Bool
-    private var effects: [String: Effect] = [:]
+    public typealias Effects = @MainActor (Session, [JSON]) async -> Bool
+    var effects: [String: Effects] = [:]
 
     /// Do an effect of the application's own (`show-page`, say) when a command leaves it.
-    public func handle(_ effect: String, _ perform: @escaping Effect) { effects[effect] = perform }
+    public func handle(_ effect: String, _ perform: @escaping Effect) { effects[effect] = { await perform($0, $1.first) } }
 
     /// Say something under the UI (what the application could not do here).
     public func say(_ text: String) { notice = text }
@@ -303,7 +304,7 @@ public final class Session {
         let parts = effect.array ?? []
         let what = parts.first?.string ?? ""
         let arg: JSON? = parts.count > 1 ? parts[1] : nil
-        if let perform = effects[what] { return await perform(self, arg) }
+        if let perform = effects[what] { return await perform(self, Array(parts.dropFirst())) }
         switch what {
         case "show-ui":
             if let name = arg?.text, !name.isEmpty {
@@ -377,6 +378,10 @@ extension Session {
 // MARK: - The heading being read, and pointing
 
 extension Session {
+    /// Do an effect of the application's own that takes all its arguments (a reply: the
+    /// object and what is said), each as the core bound it.
+    public func handle(arguments effect: String, _ perform: @escaping Effects) { effects[effect] = perform }
+
     /// Point at a part of what is drawn (a heading's id, a note): the view scrolls to it.
     public func point(at fragment: String) {
         self.fragment = fragment

@@ -36,12 +36,17 @@ public extension JSON {
 public final class MarkdownExtensions {
     public typealias Inline = @MainActor (JSON, MarkdownContext) -> AttributedString?
     public typealias Block = @MainActor (JSON, MarkdownContext) -> AnyView?
+    public typealias Anchor = @MainActor (JSON) -> String?
     fileprivate var inlines: [String: Inline] = [:]
     fileprivate var blocks: [String: Block] = [:]
+    fileprivate var anchors: [String: Anchor] = [:]
 
     public init() {}
     public func inline(_ tag: String, _ draw: @escaping Inline) { inlines[tag] = draw }
     public func block(_ tag: String, _ draw: @escaping Block) { blocks[tag] = draw }
+    /// An inline node that is a place (a note's mark): the id a scroll goes to, carried
+    /// by the block it is in — a run of text has no places of its own to scroll to.
+    public func anchor(_ tag: String, _ id: @escaping Anchor) { anchors[tag] = id }
 }
 
 /// What drawing one document needs: the pane's context, the extensions, and the
@@ -51,6 +56,15 @@ public struct MarkdownContext {
     public let pane: PaneContext
     let extensions: MarkdownExtensions
     let notes: [String: Int]
+
+    /// The places among inline nodes (`MarkdownExtensions.anchor`), in order.
+    public func anchors(_ nodes: [JSON]) -> [String] {
+        nodes.flatMap { node -> [String] in
+            guard node.string == nil else { return [] }
+            let own = node.markdownTag.flatMap { extensions.anchors[$0] }.flatMap { $0(node) }
+            return (own.map { [$0] } ?? []) + anchors(node.markdownChildren)
+        }
+    }
 
     /// Inline nodes as one run of text: what a paragraph, a heading or a cell says.
     public func inline(_ nodes: [JSON]) -> AttributedString {
@@ -193,6 +207,10 @@ struct MarkdownBlock: View {
                     .frame(maxWidth: 560, alignment: .leading)
                 } else {
                     Text(ctx.inline(children)).textSelection(.enabled)
+                        // the places in it, where a scroll can go
+                        .background(alignment: .topLeading) {
+                            ForEach(ctx.anchors(children), id: \.self) { Color.clear.frame(width: 1, height: 1).id($0) }
+                        }
                 }
             case "ul", "ol":
                 let start = Int(attrs["start"]?.number ?? 1)

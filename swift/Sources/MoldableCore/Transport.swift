@@ -14,11 +14,20 @@ public protocol Transport: Sendable {
     /// The view that :accepts a command, as a pane tree for a sheet (with "title" and
     /// "args"), given the arguments it already has: nil where no view accepts it.
     func acceptPanes(command: String, supplied: JSON) async throws -> JSON?
+    /// Ask the server to write something (an application's own route: a note filed) ->
+    /// its answer. A transport with no server to write to refuses.
+    func write(_ path: String, _ body: JSON) async throws -> JSON
+}
+
+/// What a transport with nowhere to write answers a write.
+public struct NotWritable: Error, CustomStringConvertible {
+    public var description: String { "nothing here to write to: writing needs the server" }
 }
 
 extension Transport {
     /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
     public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? { nil }
+    public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
 }
 
 /// A moldable server over HTTP: the framework's own application
@@ -77,6 +86,8 @@ public struct HTTPTransport: Transport {
     public func post(_ path: String, _ body: JSON, token: String? = nil) async throws -> JSON {
         try JSON.parse(try await fetch(path, method: "POST", body: Data(body.serialized.utf8), token: token))
     }
+
+    public func write(_ path: String, _ body: JSON) async throws -> JSON { try await post(path, body) }
 
     /// `GET /graph.json`: served to a token that may read the whole graph.
     public func snapshot() async throws -> String {
