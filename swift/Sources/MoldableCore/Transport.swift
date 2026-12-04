@@ -17,17 +17,24 @@ public protocol Transport: Sendable {
     /// Ask the server to write something (an application's own route: a note filed) ->
     /// its answer. A transport with no server to write to refuses.
     func write(_ path: String, _ body: JSON) async throws -> JSON
+    /// Ask the server for something an application reads beyond its UIs (a page's
+    /// source, to edit) -> its answer.
+    func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON
+    /// Send the server a file's bytes as they are (an upload) -> its answer.
+    func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON
 }
 
 /// What a transport with nowhere to write answers a write.
 public struct NotWritable: Error, CustomStringConvertible {
-    public var description: String { "nothing here to write to: writing needs the server" }
+    public var description: String { "no server here: this needs the server" }
 }
 
 extension Transport {
     /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
     public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? { nil }
     public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
+    public func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON { throw NotWritable() }
+    public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON { throw NotWritable() }
 }
 
 /// A moldable server over HTTP: the framework's own application
@@ -55,7 +62,7 @@ public struct HTTPTransport: Transport {
 
     private func fetch(
         _ path: String, _ query: [URLQueryItem] = [], method: String = "GET",
-        body: Data? = nil, token presented: String? = nil
+        body: Data? = nil, token presented: String? = nil, type: String = "application/json"
     ) async throws -> Data {
         var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         parts.path = (parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path) + path
@@ -64,7 +71,7 @@ public struct HTTPTransport: Transport {
         request.httpMethod = method
         if let body {
             request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(type, forHTTPHeaderField: "Content-Type")
         }
         if let token = presented ?? token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let (status, data) = try await exchange.send(request)
@@ -88,6 +95,10 @@ public struct HTTPTransport: Transport {
     }
 
     public func write(_ path: String, _ body: JSON) async throws -> JSON { try await post(path, body) }
+    public func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON { try await get(path, query) }
+    public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON {
+        try JSON.parse(try await fetch(path, query, method: "POST", body: bytes, type: "application/octet-stream"))
+    }
 
     /// `GET /graph.json`: served to a token that may read the whole graph.
     public func snapshot() async throws -> String {
