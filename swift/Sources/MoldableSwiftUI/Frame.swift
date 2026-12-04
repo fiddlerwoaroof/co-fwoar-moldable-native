@@ -466,7 +466,6 @@ struct NoticeBar: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .accessibilityElement(children: .contain)
     }
 }
 

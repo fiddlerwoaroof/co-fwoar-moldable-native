@@ -76,6 +76,30 @@ public struct PresentationView: View {
     }
 }
 
+/// Where a tap selects what is drawn: a button to VoiceOver, its action the tap's.
+/// Nothing is added where it does not (an element made of a view that holds the
+/// platform's own controls is read through them).
+struct SelectableToAccessibility: ViewModifier {
+    let selects: Bool
+    let presentation: JSON
+    let session: Session
+
+    func body(content: Content) -> some View {
+        // (on iOS: a touch screen's VoiceOver taps; the Mac's reads the menu's actions)
+        #if os(iOS)
+        if selects {
+            content
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { Task { await session.gesture("select", on: presentation) } }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
 /// A view that presents an object without being drawn as one (a document's heading,
 /// its code, a table): the same gestures as `PresentationView` — select by a click or
 /// tap where a translator offers one — on whatever the view draws.
@@ -103,15 +127,17 @@ struct Presenting: ViewModifier {
             )
             .help(line)
             .accessibilityHint(line)
-            // what a tap selects is a button to VoiceOver too, its action the tap's
-            .accessibilityAddTraits(selects ? .isButton : [])
-            .accessibilityAction { if selects { Task { await session.gesture("select", on: presentation) } } }
+            .modifier(SelectableToAccessibility(selects: selects, presentation: presentation, session: session))
         if menu.isEmpty {
             tapped
         } else if presentation["prose"]?.bool == true {
             // the menu's button beside the prose, never over its text
+            // (its actions are the text's, never the row's: a row holding the menu's button
+            // would be one element read through that button, whose label is the row's — on
+            // the Mac, an accessibility client asking for it recursed without end)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 tapped.frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session) }
                 Menu {
                     MenuItems(items: menu, presentation: presentation, session: session)
                 } label: {
@@ -124,7 +150,6 @@ struct Presenting: ViewModifier {
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("\(presentation.presentationTitle): what can be done")
             }
-            .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session) }
         } else {
             tapped
                 .contextMenu { MenuItems(items: menu, presentation: presentation, session: session) }
