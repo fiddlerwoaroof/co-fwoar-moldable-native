@@ -71,6 +71,41 @@ final class FrameTests: XCTestCase {
         XCTAssertEqual(rest.children.map { $0.props["tag"]?.string }, ["main"])
     }
 
+    /// What is complementary to the page (the browser's rail: an element whose role says
+    /// so) is taken out of the main column, to be drawn beside it — once something is
+    /// placed in it.
+    func testWhatIsComplementaryIsDrawnBesideThePage() throws {
+        func frame(placed: Bool) -> JSON {
+            var toc: [String: JSON] = [
+                "tag": "el", "kind": "control", "props": ["id": "toc", "hidden": true],
+                "children": [["tag": "text", "kind": "text", "text": ["toc"]]],
+            ]
+            if placed { toc["placed"] = true }
+            return [
+                "tag": "stack", "kind": "container",
+                "children": [
+                    [
+                        "tag": "el", "kind": "control", "props": ["tag": "main"],
+                        "children": [
+                            ["tag": "el", "kind": "control", "props": ["id": "article"], "children": []],
+                            [
+                                "tag": "el", "kind": "control",
+                                "props": ["id": "rail", "attrs": ["role": "complementary"]],
+                                "children": [.object(toc)],
+                            ],
+                        ],
+                    ]
+                ],
+            ]
+        }
+        let (side, rest) = FramedView.complementary(frame(placed: true))
+        XCTAssertEqual(side?.props["id"]?.string, "rail")
+        XCTAssertEqual(rest.children[0].children.map { $0.props["id"]?.string }, ["article"])
+        let (none, kept) = FramedView.complementary(frame(placed: false))
+        XCTAssertNil(none, "nothing placed in it: nothing beside the page")
+        XCTAssertEqual(kept, frame(placed: false))
+    }
+
     @MainActor
     func testBehavioursAndEmptyIslandsDrawNothing() throws {
         let m = FrameManager.standard()

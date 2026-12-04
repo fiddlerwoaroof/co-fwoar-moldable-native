@@ -175,6 +175,12 @@ struct MarkdownBlock: View {
                     .accessibilityAddTraits(.isHeader)
                     .presenting(attrs["presentation"], ctx: ctx.pane)
                     .id(attrs["id"]?.string ?? "")
+                    // where it is, for the heading being read (a heading index follows it)
+                    .onGeometryChange(for: Double.self) {
+                        Double($0.frame(in: .scrollView).minY)
+                    } action: { top in
+                        if let id = attrs["id"]?.string, !id.isEmpty { ctx.pane.session.heading(id, isAt: top) }
+                    }
             case "p":
                 if children.count == 1, children[0].markdownTag == "img",
                     let src = children[0].markdownAttrs["src"]?.string, let url = URL(string: src), url.scheme != nil

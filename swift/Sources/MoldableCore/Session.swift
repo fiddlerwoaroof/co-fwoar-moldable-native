@@ -58,6 +58,12 @@ public final class Session {
     /// How many times something has been pointed at: a view scrolls when this changes,
     /// so pointing at the same place again scrolls again.
     public private(set) var pointings = 0
+    /// The id of the heading being read: the last one scrolled up to the top of the view,
+    /// else the first (what the browser's :scroll-observer provides as :reading). A
+    /// heading index follows it.
+    public internal(set) var reading: String?
+    /// Where each heading drawn is, from the top of the scroll (headings report it).
+    @ObservationIgnored var headingTops: [String: Double] = [:]
     /// The address shown (its path, and its fragment if it had one), as the browser's
     /// address bar would say it: what a link followed went to, or where the route table
     /// shows a command that ran (`co.fwoar.moldable-native.loop/executed`). Nil before
@@ -96,12 +102,6 @@ public final class Session {
     public typealias Effect = @MainActor (Session, JSON?) async -> Bool
     private var effects: [String: Effect] = [:]
 
-    /// Point at a part of what is drawn (a heading's id, a note): the view scrolls to it.
-    public func point(at fragment: String) {
-        self.fragment = fragment
-        pointings += 1
-    }
-
     /// Do an effect of the application's own (`show-page`, say) when a command leaves it.
     public func handle(_ effect: String, _ perform: @escaping Effect) { effects[effect] = perform }
 
@@ -115,6 +115,7 @@ public final class Session {
         answers = [:]
         tree = made
         fragment = nil
+        forgetReading()
     }
 
     public init(transport: Transport, core: Core, cache: OfflineCache? = nil) {
@@ -192,6 +193,7 @@ public final class Session {
         self.state = state
         notice = nil
         fragment = nil
+        forgetReading()
         await redraw()
     }
 
@@ -369,6 +371,32 @@ extension Session {
         #elseif canImport(UIKit)
         UIApplication.shared.open(url)
         #endif
+    }
+}
+
+// MARK: - The heading being read, and pointing
+
+extension Session {
+    /// Point at a part of what is drawn (a heading's id, a note): the view scrolls to it.
+    public func point(at fragment: String) {
+        self.fragment = fragment
+        pointings += 1
+    }
+
+    /// A heading drawn says where it is, from the top of the scroll: the heading being
+    /// read is the last one at or above `line`, else the first.
+    public func heading(_ id: String, isAt top: Double, line: Double = 96) {
+        headingTops[id] = top
+        let above = headingTops.filter { $0.value <= line }.max { $0.value < $1.value }?.key
+        let next = above ?? headingTops.min { $0.value < $1.value }?.key
+        if next != reading { reading = next }
+    }
+
+    /// Something else is shown: no heading is being read until its own say where they are
+    /// (a redraw of the same UI keeps what was read: its headings report only when they move).
+    func forgetReading() {
+        headingTops = [:]
+        reading = nil
     }
 }
 

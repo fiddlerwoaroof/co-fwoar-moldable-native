@@ -158,6 +158,8 @@ public struct FramedView: View {
     @State private var chosen: String?
     /// The sidebar's sections closed, by title.
     @State private var closed: Set<String> = []
+    /// Whether what is complementary to the page (the browser's rail) is shown beside it.
+    @State private var sideShown = true
 
     @MainActor public init(session: Session, manager: FrameManager, otherwise: String? = nil) {
         self.session = session
@@ -188,6 +190,35 @@ public struct FramedView: View {
         return nil
     }
 
+    /// Whether a pane is complementary to what it is beside (an element whose role says
+    /// so: ARIA's `complementary`, the browser's rail) and holds something placed.
+    static func isComplementary(_ pane: JSON) -> Bool {
+        pane.tag == "el" && pane.props["attrs"]?["role"]?.string == "complementary"
+    }
+
+    /// The frame's main part split into what is complementary to it (drawn beside it, as
+    /// the window's inspector) and the rest; nil where nothing in it is complementary or
+    /// what is has nothing placed in it.
+    static func complementary(_ rest: JSON) -> (side: JSON?, rest: JSON) {
+        var side: JSON?
+        func strip(_ pane: JSON) -> JSON {
+            guard side == nil, case .object(var o) = pane else { return pane }
+            var kept: [JSON] = []
+            for child in pane.children {
+                if side == nil, isComplementary(child) {
+                    side = child
+                } else {
+                    kept.append(strip(child))
+                }
+            }
+            if o["children"] != nil { o["children"] = .array(kept) }
+            return .object(o)
+        }
+        let stripped = strip(rest)
+        guard let found = side, found.children.contains(where: { $0["placed"] != nil }) else { return (nil, rest) }
+        return (found, stripped)
+    }
+
     /// The frame's root with the UI placed, split into its aside (if any) and the rest.
     static func parts(_ root: JSON) -> (aside: JSON?, rest: JSON) {
         guard case .object(var o) = root else { return (nil, root) }
@@ -204,7 +235,8 @@ public struct FramedView: View {
     public var body: some View {
         let ctx = PaneContext(session: session, manager: manager)
         let framed = session.frameTree?.placing(session.tree, otherwise: otherwise)
-        let (aside, rest) = framed.map(FramedView.parts) ?? (nil, .null)
+        let (aside, whole) = framed.map(FramedView.parts) ?? (nil, .null)
+        let (side, rest) = FramedView.complementary(whole)
         let main = VStack(spacing: 0) {
             FollowingScroll(session: session) {
                 VStack(alignment: .leading, spacing: 14) {
@@ -226,6 +258,30 @@ public struct FramedView: View {
             }
         }
         .inputContext(session, manager: manager)
+        // what is complementary to the page (its contents, its notes' index) beside it, as
+        // the window's inspector, shown or hidden from the toolbar
+        .inspector(isPresented: side == nil ? .constant(false) : $sideShown) {
+            if let side {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) { ctx.draw(side) }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .inspectorColumnWidth(min: 200, ideal: 260, max: 360)
+            }
+        }
+        .toolbar {
+            if side != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        sideShown.toggle()
+                    } label: {
+                        Label("On this page", systemImage: "sidebar.right")
+                    }
+                    .help(sideShown ? "Hide what is on this page" : "Show what is on this page")
+                }
+            }
+        }
         if let aside {
             NavigationSplitView {
                 // the platform's own sidebar, a row for each part of the aside: it keeps

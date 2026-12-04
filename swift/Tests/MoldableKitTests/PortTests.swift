@@ -93,6 +93,30 @@ final class PortTests: XCTestCase {
         XCTAssertEqual(s.state["where"], .string("=" + year))
     }
 
+    /// The heading being read is the last one scrolled up to the top, else the first; a
+    /// new tree starts again.
+    func testTheHeadingBeingReadFollowsTheScroll() async throws {
+        let s = try await session()
+        await s.show("own")
+        XCTAssertNil(s.reading)
+        s.heading("one", isAt: 20)
+        s.heading("two", isAt: 400)
+        s.heading("three", isAt: 900)
+        XCTAssertEqual(s.reading, "one")
+        s.heading("one", isAt: -500)
+        s.heading("two", isAt: -40)
+        s.heading("three", isAt: 460)
+        XCTAssertEqual(s.reading, "two")
+        s.heading("one", isAt: 300)
+        s.heading("two", isAt: 700)
+        s.heading("three", isAt: 1200)
+        XCTAssertEqual(s.reading, "one", "above the first: the first")
+        await s.run(["clear-slot", "who"])
+        XCTAssertEqual(s.reading, "one", "a redraw of the same UI keeps it")
+        await s.show("own", state: ["who": "grace"])
+        XCTAssertNil(s.reading, "shown again: its headings say where they are")
+    }
+
     /// A command that says what to confirm asks it before anything is done.
     func testACommandAsksWhatItConfirms() async throws {
         let s = try await session()
