@@ -37,6 +37,7 @@ struct MoldableApp: App {
         WindowGroup("Moldable") {
             MoldableBrowser(session: session).frame(minWidth: 800, minHeight: 500)
         }
+        .commands { MoldableCommands() }
     }
 }
 

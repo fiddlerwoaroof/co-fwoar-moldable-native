@@ -20,6 +20,8 @@ struct MoldableApp: App {
                 ServerForm(server: $server)
             }
         }
+        // the command table's menus: on an iPad, its keys too (held ⌘ lists them)
+        .commands { MoldableCommands() }
     }
 }
 

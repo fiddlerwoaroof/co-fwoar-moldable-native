@@ -338,6 +338,8 @@ public struct FramedView<Bar: ToolbarContent>: View {
             if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }
         .inputContext(session, manager: manager)
+        // the menu bar's commands (`MoldableCommands`) run in the window in front
+        .focusedSceneValue(\.moldableSession, session)
         // what is complementary to the page (its contents, its notes' index) beside it, as
         // the window's inspector, shown or hidden from the toolbar; on a phone a sheet
         // (a sheet of its own on a phone: an inspector's title and toolbar there are taken
