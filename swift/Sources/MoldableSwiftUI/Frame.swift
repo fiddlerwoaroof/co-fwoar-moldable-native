@@ -275,6 +275,8 @@ public struct FramedView<Bar: ToolbarContent>: View {
     @State private var sideChosen: Bool?
     /// The column a compact split view shows: what is shown, unless the sidebar is asked for.
     @State private var column = NavigationSplitViewColumn.detail
+    /// Whether what is shown wants the whole width of the window (`WantsWholeWidth`).
+    @State private var wholeWidth = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     @MainActor public init(
@@ -328,8 +330,10 @@ public struct FramedView<Bar: ToolbarContent>: View {
                     if framed != nil { ctx.draw(rest).environment(\.proseIsShown, true) } else if session.loading { ProgressView() }
                 }
                 .padding(20)
-                .frame(maxWidth: 900, alignment: .leading)
+                // a page's measure, unless what is drawn wants the whole width (a column browser)
+                .frame(maxWidth: wholeWidth ? .infinity : 900, alignment: .leading)
                 .frame(maxWidth: .infinity)
+                .onPreferenceChange(WantsWholeWidth.self) { wholeWidth = $0 }
             }
             if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }

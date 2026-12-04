@@ -133,15 +133,32 @@ private struct TextGadget: View {
                 ctx.change(gadget, to: text ?? given)
             }
         }
-        HStack {
-            if let label { Text(label).foregroundStyle(.secondary) }
-            if gadget.kind == "text-area" {
-                TextEditor(text: shown).font(.body.monospaced())
-                    .frame(minHeight: CGFloat(gadget.spec["lines"]?.number ?? 3) * lineHeight)
-                    .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
-                // held for a sheet: its accepting button takes it (Return is a new line)
-                if gadget.live == nil { Button("Set", action: submit) }
-            } else {
+        if gadget.kind == "text-area" {
+            // a text area: its label above it, its placeholder in it while it is empty
+            VStack(alignment: .leading, spacing: 4) {
+                if let label { Text(label).font(.callout).foregroundStyle(.secondary) }
+                HStack(alignment: .bottom) {
+                    TextEditor(text: shown).font(.callout.monospaced())
+                        .scrollContentBackground(.hidden)
+                        .padding(4)
+                        .frame(minHeight: CGFloat(gadget.spec["lines"]?.number ?? 3) * lineHeight)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(.background))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                        .overlay(alignment: .topLeading) {
+                            if shown.wrappedValue.isEmpty, let placeholder = gadget.spec["placeholder"]?.string {
+                                Text(placeholder).font(.callout.monospaced()).foregroundStyle(.tertiary)
+                                    .lineLimit(2).padding(.horizontal, 9).padding(.vertical, 4)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
+                    // held for a sheet: its accepting button takes it (Return is a new line)
+                    if gadget.live == nil { Button("Set", action: submit) }
+                }
+            }
+        } else {
+            HStack {
+                if let label { Text(label).foregroundStyle(.secondary) }
                 TextField(gadget.spec["placeholder"]?.string ?? "", text: shown)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(submit)
@@ -170,6 +187,8 @@ private struct OptionGadget: View {
                 Text(o["text"]?.string ?? "").tag(o["value"]?.string ?? "")
             }
         }
-        .fixedSize()
+        // its share of the row, not the width of its longest option
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

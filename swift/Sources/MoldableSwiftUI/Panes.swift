@@ -24,8 +24,20 @@ extension FrameManager {
         register("list") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { ListPane(pane: p, ctx: c) }) }
         register("stat") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { StatPane(pane: p) }) }
         register("choose") { p, c in
-            AnyView(ViewFigure(pane: p, ctx: c) { GadgetView(p["gadget"] ?? .null, label: p["label"]?.string, ctx: c) })
+            // a control: its label says what it is (a source's name is no heading)
+            // drawn as a control, not a panel: its label says what it is (a source's name is no
+            // heading, its query nothing a chooser reads) — a titled one is a panel
+            if p["title"] != nil {
+                return AnyView(ViewFigure(pane: p, ctx: c) { GadgetView(p["gadget"] ?? .null, label: p["label"]?.string, ctx: c) })
+            }
+            if let error = p["error"]?.string { return AnyView(Text(error).foregroundStyle(.red).font(.callout.monospaced())) }
+            return AnyView(
+                VStack(alignment: .leading, spacing: 4) {
+                    if let label = p["label"]?.string { Text(label).font(.callout).foregroundStyle(.secondary) }
+                    GadgetView(p["gadget"] ?? .null, ctx: c)
+                })
         }
+        register("tree") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { TreePane(pane: p, ctx: c) }) }
         // controls
         register("value") { p, c in AnyView(ValuePane(pane: p, ctx: c)) }
         register("button") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, ctx: c)) }
@@ -147,18 +159,7 @@ struct ViewFigure<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(pane["title"]?.string ?? pane["source"]?["name"]?.string ?? pane.tag)
-                    .font(.headline)
-                ForEach(Array((pane["slots"]?.array ?? []).enumerated()), id: \.offset) { _, slot in
-                    Text("\(slot["slot"]?.string ?? ""): \(slot["title"]?.string ?? slot["value"]?.text ?? "—")")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Capsule().fill(.quaternary))
-                }
-                Spacer(minLength: 0)
-            }
-            .frame(minHeight: headingHeight)
+            head
             Group {
                 if let waiting = pane["waiting"]?.array {
                     Text("waiting for \(waiting.map(\.text).joined(separator: ", "))").foregroundStyle(.secondary)
@@ -169,13 +170,74 @@ struct ViewFigure<Content: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let query = pane["source"]?["query"]?.string {
+            // the query, where there is one (a source still waiting has none yet)
+            if let query = pane["source"]?["query"]?.string, !query.isEmpty, query != "nil" {
                 Text(query).font(.caption2.monospaced()).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.tail)
                     .textSelection(.enabled)
             }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
+    }
+
+    /// Its heading: its title (else its source), and the slots its source reads.
+    private var head: some View {
+        HStack(spacing: 6) {
+            Text(pane["title"]?.string ?? pane["source"]?["name"]?.string ?? pane.tag)
+                .font(.headline)
+            ForEach(Array((pane["slots"]?.array ?? []).enumerated()), id: \.offset) { _, slot in
+                Text("\(slot["slot"]?.string ?? ""): \(slot["title"]?.string ?? slot["value"]?.text ?? "—")")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Capsule().fill(.quaternary))
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: headingHeight)
+    }
+}
+
+/// A tree (rows of [child parent]): each node a presentation, its children under it,
+/// shown or hidden with a disclosure; a node met again on its way down is marked.
+struct TreePane: View {
+    let pane: JSON
+    let ctx: PaneContext
+    var body: some View {
+        let nodes = pane["nodes"]?.array ?? []
+        if nodes.isEmpty {
+            Text("no results").foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in TreeNode(node: node, ctx: ctx) }
+            }
+        }
+    }
+}
+
+private struct TreeNode: View {
+    let node: JSON
+    let ctx: PaneContext
+    @State private var open = true
+
+    var body: some View {
+        let children = node["children"]?.array ?? []
+        let item = HStack(spacing: 4) {
+            Cell(cell: node["item"] ?? .null, ctx: ctx)
+            if node["cycle"]?.bool == true { Text("(again)").font(.caption).foregroundStyle(.secondary) }
+        }
+        if children.isEmpty {
+            // under its parent's name, past where a disclosure's chevron would be
+            item.padding(.leading, 18).frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            DisclosureGroup(isExpanded: $open) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(children.enumerated()), id: \.offset) { _, child in TreeNode(node: child, ctx: ctx) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                item
+            }
+        }
     }
 }
 
@@ -287,32 +349,55 @@ struct ValuePane: View {
     }
 }
 
-/// An object through every view that presents its type: one tab each, as a
-/// segmented control; the view shown is a pane of its own.
+/// An object through every view that presents its type: its name and type, a tab for
+/// each view (a segmented control), and the view shown — a pane of its own. In a
+/// column (`scrolls`) the name and the tabs stay put and the view scrolls under them.
 struct InspectedObject: View {
     let inspecting: JSON
     let ctx: PaneContext
+    var scrolls = false
+    /// What closes it (a card's ✕), drawn beside its name.
+    var close: JSON?
     @State private var tab = 0
 
     var body: some View {
         let views = inspecting["views"]?.array ?? []
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                if let object = inspecting["object"], object.isPresentation {
-                    PresentationView(object, ctx: ctx).font(.headline)
-                    Text(inspecting["type"]?.string ?? "").font(.caption.monospaced()).foregroundStyle(.secondary)
-                } else {
-                    Text("nothing called \(inspecting["ref"]?.string ?? "")").foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if let object = inspecting["object"], object.isPresentation {
+                        PresentationView(object, ctx: ctx).font(.title3.weight(.semibold)).lineLimit(2)
+                        if let type = inspecting["type"]?.string, !type.isEmpty {
+                            Text(type).font(.caption).foregroundStyle(.secondary)
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(Capsule().fill(.quaternary))
+                                .fixedSize()
+                        }
+                    } else {
+                        Text("nothing called \(inspecting["ref"]?.string ?? "")").foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if let close { DismissGadget(gadget: Gadget(close), ctx: ctx, symbol: "xmark.circle.fill").foregroundStyle(.secondary) }
+                }
+                if views.count > 1 {
+                    Picker("View", selection: $tab) {
+                        ForEach(Array(views.enumerated()), id: \.offset) { i, v in Text(v["title"]?.string ?? "").tag(i) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
                 }
             }
-            if views.count > 1 {
-                Picker("", selection: $tab) {
-                    ForEach(Array(views.enumerated()), id: \.offset) { i, v in Text(v["title"]?.string ?? "").tag(i) }
-                }
-                .pickerStyle(.segmented).labelsHidden()
-            }
+            .padding(scrolls ? 12 : 0)
+            if scrolls { Divider() }
             if views.indices.contains(tab), let pane = views[tab]["pane"] {
-                ctx.draw(pane)
+                if scrolls {
+                    ScrollView(.vertical) {
+                        ctx.draw(pane).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    ctx.draw(pane).padding(.top, 8)
+                }
+            } else if scrolls {
+                Spacer(minLength: 0)
             }
         }
     }
@@ -341,70 +426,103 @@ struct InspectorPane: View {
     }
 }
 
-/// A drill-down: a pane per object on the path, left to right, each closed with
-/// the command it carries (which closes what it led to as well).
+/// A drill-down, drawn as a column browser: a column per object on the path, left to
+/// right, as tall as the window, each scrolling on its own under its name and tabs; the
+/// object opened in the next column shown chosen in this one; what is opened brought
+/// into view. Each column is closed with the command it carries (which closes what it
+/// led to as well). On a phone a column is the screen's width, and the columns snap.
 struct ColumnsPane: View {
     let pane: JSON
     let ctx: PaneContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    var compact: Bool { sizeClass == .compact }
+    #else
+    let compact = false
+    #endif
+    /// A column's width, grown with the text size.
+    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 340
+    /// The column scrolled to (by its place on the path).
+    @State private var shown: Int?
+
     var body: some View {
         let panes = pane["panes"]?.array ?? []
         if panes.isEmpty {
-            Text(pane["empty"]?.string ?? "").foregroundStyle(.secondary)
+            Text(pane["empty"]?.string ?? "")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 120)
+                .background(RoundedRectangle(cornerRadius: 10).fill(.background.secondary))
         } else {
-            // side by side where they fit; else a stack: the last pane, and the way back
-            ViewThatFits(in: .horizontal) {
-                sideBySide(panes).frame(minWidth: CGFloat(panes.count) * 320)
-                stacked(panes)
-            }
+            browser(panes)
         }
     }
 
-    /// The context the card at `depth` is drawn in: what is opened from it goes to its right.
-    private func card(_ depth: Int) -> PaneContext {
+    /// The object a column shows.
+    private func object(_ p: JSON) -> String? { p["object"]?["object"]?.string ?? p["ref"]?.string }
+
+    /// The context the column at `depth` is drawn in: what is opened from it goes to its
+    /// right, and what is open there is shown chosen in it.
+    private func column(_ depth: Int, of panes: [JSON]) -> PaneContext {
         var c = ctx
         c.depth = depth
+        c.opened = depth + 1 < panes.count ? object(panes[depth + 1]) : nil
         return c
     }
 
-    private func stacked(_ panes: [JSON]) -> some View {
-        let last = panes[panes.count - 1]
-        return VStack(alignment: .leading, spacing: 6) {
-            if panes.count > 1, let back = last["close"] {
-                Button {
-                    ctx.activate(Gadget(back))
-                } label: {
-                    Label(panes[panes.count - 2]["object"]?.presentationTitle ?? "back", systemImage: "chevron.backward")
-                }
-                .buttonStyle(.borderless)
-                .fingerSized()
-            } else if let close = last["close"] {
-                Button {
-                    ctx.activate(Gadget(close))
-                } label: {
-                    Label(Gadget(close).label ?? "close", systemImage: "xmark")
-                }.buttonStyle(.borderless).fingerSized()
-            }
-            InspectedObject(inspecting: last, ctx: card(panes.count - 1)).id(last["ref"]?.string)
-        }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
-    }
-
-    private func sideBySide(_ panes: [JSON]) -> some View {
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 10) {
+    private func browser(_ panes: [JSON]) -> some View {
+        let path = panes.map { object($0) ?? "" }
+        return ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 0) {
                 ForEach(Array(panes.enumerated()), id: \.offset) { i, p in
-                    VStack(alignment: .trailing, spacing: 4) {
-                        if let close = p["close"] { DismissGadget(gadget: Gadget(close), ctx: ctx) }
-                        InspectedObject(inspecting: p, ctx: card(i)).id(p["ref"]?.string)
+                    HStack(spacing: 0) {
+                        InspectedObject(inspecting: p, ctx: column(i, of: panes), scrolls: true, close: p["close"])
+                            .id(object(p))
+                            // never wider than the browser: one column at a time where there is room for no more
+                            .containerRelativeFrame(.horizontal) { width, _ in compact ? width : min(columnWidth, width) }
+                        if i < panes.count - 1 { Divider() }
                     }
-                    .frame(width: 300, alignment: .topLeading)
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
+                    .id(i)
                 }
             }
+            .scrollTargetLayout()
+        }
+        // the newest column in view: on arrival, and whenever the path changes
+        .scrollPosition(id: $shown, anchor: .trailing)
+        .scrollTargetBehavior(.viewAligned)
+        .modifier(OpensAtTrailingEdge())
+        .scrollIndicators(.visible)
+        .background(RoundedRectangle(cornerRadius: 10).fill(.background.secondary))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
+        // as tall as the window shows: the columns scroll, not the page
+        .containerRelativeFrame(.vertical) { height, _ in max(420, height - 40) }
+        .preference(key: WantsWholeWidth.self, value: true)
+        // (a turn later: a position set before the columns are laid out is not kept)
+        .task { shown = panes.count - 1 }
+        .onChange(of: path) { _, now in
+            withAnimation(reduceMotion ? nil : .snappy) { shown = now.count - 1 }
         }
     }
+}
+
+/// A scroll view opened at its trailing edge (its newest column), where the system can
+/// say so; its content's alignment is left alone.
+private struct OpensAtTrailingEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15, iOS 18, *) {
+            content.defaultScrollAnchor(.trailing, for: .initialOffset)
+        } else {
+            content
+        }
+    }
+}
+
+/// Whether what is drawn wants the whole width of the window, not a page's measure (a
+/// column browser does).
+public struct WantsWholeWidth: PreferenceKey {
+    public static let defaultValue = false
+    public static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 extension View {

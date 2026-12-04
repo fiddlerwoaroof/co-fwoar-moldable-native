@@ -13,6 +13,9 @@ public struct PaneContext {
     /// drawn in one: a gesture made in it says so, and an object it opens in the next
     /// card replaces what was to its right (as the browser's `data-depth`).
     public var depth: Int?
+    /// The object open in the card to the right of this one, where there is one: shown
+    /// chosen wherever this card presents it (as a column browser shows its selection).
+    public var opened: String?
 
     /// What a gesture made here says beyond its object: the card it was made in.
     public var given: [String: JSON] { depth.map { ["depth": .number(Double($0))] } ?? [:] }

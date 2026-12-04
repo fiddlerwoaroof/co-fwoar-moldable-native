@@ -42,6 +42,8 @@ public struct PresentationView: View {
         let selects = session.hit("select", on: presentation) != nil
         let menu = session.menu(for: presentation)
         let sensitive = selects || !menu.isEmpty
+        // what is open in the next card, where this is drawn in a card
+        let chosen = ctx.opened != nil && presentation["object"]?.string == ctx.opened
         Button {
             let gesture = Self.clickGesture
             if session.hit(gesture, on: presentation) != nil {
@@ -52,11 +54,19 @@ public struct PresentationView: View {
             }
         } label: {
             Text(presentation.presentationTitle)
-                .underline(selects, color: .accentColor.opacity(0.4))
+                // in a card every row leads on: the color says so, not a line under each
+                .underline(selects && ctx.depth == nil, color: .accentColor.opacity(0.4))
         }
         .buttonStyle(.plain)
         .fingerSized()
-        .foregroundStyle(selects ? Color.accentColor : Color.primary)
+        .foregroundStyle(chosen ? Color.primary : selects ? Color.accentColor : Color.primary)
+        .fontWeight(chosen ? .semibold : nil)
+        .padding(.horizontal, chosen ? 6 : 0)
+        .padding(.vertical, chosen ? 2 : 0)
+        .background {
+            if chosen { RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.22)) }
+        }
+        .accessibilityAddTraits(chosen ? .isSelected : [])
         .disabled(!sensitive)
         .help(session.pointerLine(on: presentation) ?? presentation["type"]?.string ?? "")
         .contextMenu { MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given) }
