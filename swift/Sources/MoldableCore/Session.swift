@@ -34,8 +34,13 @@ public final class Session {
 
     public private(set) var uis: [UIEntry] = []
     public private(set) var name: String?
-    public private(set) var tree: PaneTree?
+    public private(set) var tree: PaneTree? { didSet { inheritTable() } }
     public private(set) var state: JSON = [:]
+    /// What can be done where the session is: the shown view's command table over its
+    /// frame's (CLIM's inheritance, `co.fwoar.moldable-native.loop/inherit`) — a view
+    /// the application makes itself, with no table, still has the frame's (its router's
+    /// commands, by which every address is followed). Nil before anything is shown.
+    public private(set) var commandTable: JSON?
     /// What the session could not do, said to the person (an effect this port does
     /// not do yet, an argument it cannot ask for yet, a server's refusal).
     public internal(set) var notice: String?
@@ -51,7 +56,7 @@ public final class Session {
     public var frame: String?
     /// The frame's own pane tree, where the application draws its pages inside it
     /// (`PaneTree.placing`): the wiki's shell, its sidebar and its places.
-    public var frameTree: PaneTree?
+    public var frameTree: PaneTree? { didSet { inheritTable() } }
     /// The part of the page an address pointed at (its fragment), for the view to
     /// scroll to once it is drawn.
     public private(set) var fragment: String?
@@ -114,11 +119,6 @@ public final class Session {
     public func present(_ made: PaneTree) {
         generation += 1
         answers = [:]
-        // a tree the application made has no commands of its own: it keeps those of what
-        // it replaces (else the frame's) — among them the router's, by which every
-        // address is followed; without them nothing could be gone to from it
-        var made = made
-        if made.table.object?.isEmpty ?? true, let table = tree?.table ?? frameTree?.table { made.table = table }
         tree = made
         fragment = nil
         forgetReading()
@@ -255,7 +255,7 @@ public final class Session {
     /// route table has a row for is shown at its address, as the browser's address
     /// follows it (unless it was run for an address).
     public func run(_ command: JSON, given: [String: JSON] = [:]) async {
-        guard let table = tree?.table ?? frameTree?.table else { return }
+        guard let table = commandTable else { return }
         await run(command, given: given, table: table, fromAddress: false)
     }
 
@@ -489,7 +489,7 @@ extension Session {
         guard let url = URL(string: shownAt, relativeTo: URL(string: "app:/")) else { return false }
         let path = (url.path.isEmpty ? "/" : url.path)
         // before any UI is shown, the frame's own command table (its router's commands)
-        guard let frame, let table = tree?.table ?? frameTree?.table else {
+        guard let frame, let table = commandTable else {
             notice = "no route table to follow \(shownAt) by"
             return false
         }
@@ -505,6 +505,23 @@ extension Session {
         } catch {
             notice = "\(error)"
             return false
+        }
+    }
+}
+
+extension Session {
+    /// The command table again, the view's over the frame's, when either changes.
+    fileprivate func inheritTable() {
+        guard tree != nil || frameTree != nil else {
+            commandTable = nil
+            return
+        }
+        do {
+            commandTable = try core.inherit(parent: frameTree?.table, child: tree?.table)
+        } catch {
+            // never the view's table alone: an empty one would hide the frame's router
+            notice = "\(error)"
+            commandTable = frameTree?.table ?? tree?.table
         }
     }
 }

@@ -83,7 +83,7 @@ extension Session {
     /// when it is not sensitive to it — in the input context: what answers the
     /// argument wanted.
     public func hit(_ gesture: String, on presentation: JSON) -> JSON? {
-        guard let table = tree?.table else { return nil }
+        guard let table = commandTable else { return nil }
         return remembered("\(gesture)|\(presentation.serialized)") {
             try core.gesture(table: table, tested: tested, on: presentation, gesture, accepting: accepting)
         }
@@ -97,7 +97,7 @@ extension Session {
     /// The line said while a presentation is pointed at (hovered, or held): its type and
     /// what each gesture would do, in this platform's words.
     public func pointerLine(on presentation: JSON) -> String? {
-        guard let table = tree?.table else { return nil }
+        guard let table = commandTable else { return nil }
         return remembered("line|\(presentation.serialized)") {
             try core.pointerDoc(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords)
                 .map(JSON.string)
@@ -107,7 +107,7 @@ extension Session {
     /// The menu a presentation raises (a right click, a long press, or a click where
     /// select does nothing): one entry per command a translator offers.
     public func menu(for presentation: JSON) -> [JSON] {
-        guard let table = tree?.table else { return [] }
+        guard let table = commandTable else { return [] }
         return remembered("menu|\(presentation.serialized)") {
             .array(try core.menu(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords))
         }?.array ?? []
@@ -208,7 +208,7 @@ extension Session {
     /// The sheet is accepted: what it holds is the command's arguments, and it runs
     /// (an object left empty is then pointed at).
     public func acceptSheet() async {
-        guard let asking, let table = tree?.table ?? frameTree?.table else { return }
+        guard let asking, let table = commandTable else { return }
         var values: [String: String] = [:]
         for f in asking.fields {
             if let v = live[asking.reads[f.arg] ?? f.arg] { values[f.arg] = v }
@@ -233,7 +233,7 @@ extension Session {
 
     /// The command's question is answered yes: it runs.
     public func confirm() async {
-        guard let confirming, let table = tree?.table ?? frameTree?.table else { return }
+        guard let confirming, let table = commandTable else { return }
         self.confirming = nil
         await run(
             confirming.command, given: confirming.given.merging(["moldable/confirmed": true]) { _, new in new },
@@ -250,7 +250,7 @@ extension Session {
     }
 
     private func give(_ value: JSON, given: [String: JSON]) async {
-        guard let wanted, let table = tree?.table ?? frameTree?.table else { return }
+        guard let wanted, let table = commandTable else { return }
         var parts = wanted.command.array ?? []
         while parts.count <= wanted.index + 1 { parts.append(.null) }
         parts[wanted.index + 1] = value

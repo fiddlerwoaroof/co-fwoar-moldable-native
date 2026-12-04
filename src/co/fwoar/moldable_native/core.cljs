@@ -142,6 +142,12 @@
   [source objects]
   (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)))))
 
+(defn ^:export inherit
+  "JSON strings in, JSON out: a command table that inherits from another — the
+  child's (a view's) over the parent's (its frame's); see loop/inherit."
+  [parent child]
+  (out (loop/inherit (in parent) (in child))))
+
 (defn ^:export address
   "The command table (JSON), the application's frame (a UI document's EDN text: the
   one whose :router holds the route table) and a decoded path -> the command that
@@ -169,5 +175,6 @@
            :accepted   accepted
            :acceptPanes accept-panes
            :applicable applicable
+           :inherit    inherit
            :address    address
            :executed   executed})

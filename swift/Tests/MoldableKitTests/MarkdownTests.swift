@@ -102,4 +102,25 @@ final class MarkdownTests: XCTestCase {
         let outside = await s.follow("https://example.org/x")
         XCTAssertFalse(outside, "an address outside the application is the host's to open")
     }
+
+    /// A view the application makes has no command table: what it can do is its frame's
+    /// (inherited, in the core), so an address is still followed from it.
+    func testAViewWithNoTableInheritsTheFramesCommands() async throws {
+        let s = try await session()
+        await s.show("own")
+        s.frame = """
+            {:ui/title "Frame" :ui/layout [:router {:routes [["/{page*}" "show-page"]]}]}
+            """
+        s.frameTree = s.tree
+        var shown: [String] = []
+        s.handle("show-page") { _, arg in
+            shown.append(arg?.string ?? "?"); return true
+        }
+        s.present(PaneTree(["title": "Made", "root": ["tag": "made", "kind": "control"]]))
+        XCTAssertEqual(s.tree?.table, [:])
+        XCTAssertNotNil(s.commandTable?["commands"]?["show-page"], "the frame's, inherited")
+        await s.follow("/babbage")
+        XCTAssertEqual(shown, ["babbage"])
+        XCTAssertNil(s.notice)
+    }
 }

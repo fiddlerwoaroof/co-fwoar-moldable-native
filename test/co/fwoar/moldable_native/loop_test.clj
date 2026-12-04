@@ -131,3 +131,26 @@
         "an argument given by a gesture: its object")
     (is (nil? (loop/executed table rows ["inspect" "x"] {})) "no route is for it")
     (is (nil? (loop/executed table rows ["show-page"] {})) "an argument missing")))
+
+;; A view's table inherits from its frame's: its own commands and translators first,
+;; the frame's beneath them — the router's commands reachable from any view, even one
+;; with no table of its own.
+(deftest a-views-table-inherits-from-its-frames
+  (let [frame {"root" "entity" "types" {"page" ["entity"]}
+               "commands" {"show-page" {"args" [["page" "any"]]} "open" {"args" [["object" "entity"]]}}
+               "translators" [{"id" 0 "gesture" "select" "from" "entity" "command" ["open" "object"] "global" true}
+                              {"id" 1 "gesture" "menu" "from" "entity" "command" ["show-page" "object"]}]}
+        view  {"commands" {"open" {"args" [["object" "entity"]] "doc" "the view's own"}
+                           "ask-file" {"args" [["name" "any"]]}}
+               "translators" [{"id" 0 "gesture" "select" "from" "entity" "command" ["open" "object"] "global" true}]}
+        t     (loop/inherit frame view)]
+    (is (= #{"show-page" "open" "ask-file"} (set (keys (get t "commands")))))
+    (is (= "the view's own" (get-in t ["commands" "open" "doc"])) "the view's command outranks the frame's")
+    (is (= [["open" "object"] ["show-page" "object"]] (mapv #(get % "command") (get t "translators")))
+        "the view's translators, then the frame's it lacks, each once")
+    (is (= [0 1] (mapv #(get % "id") (get t "translators"))))
+    (is (= {"page" ["entity"]} (get t "types")))
+    (is (= (assoc frame "translators" (get frame "translators")) (loop/inherit frame nil)) "a view with no table: the frame's")
+    (is (= ["show-page" "x"] (loop/address (loop/inherit frame {}) [["/{page*}" "show-page"]] "/x"))
+        "an address followed from a view with no table of its own")))
+

@@ -123,6 +123,12 @@ public final class Core {
         try json("applicable", [source, JSON.array(objects.map(JSON.string)).serialized])
     }
 
+    /// A command table that inherits from another: the child's (a view's) over the
+    /// parent's (its frame's) — its commands and translators first, then the parent's.
+    public func inherit(parent: JSON?, child: JSON?) throws -> JSON {
+        try json("inherit", [(parent ?? .null).serialized, (child ?? .null).serialized])
+    }
+
     /// What an address (a decoded path, no fragment) runs, by the route table of the
     /// application's frame (a UI document's EDN text) -> [name arg ...], or nil.
     public func address(table: JSON, frame: String, path: String) throws -> JSON? {

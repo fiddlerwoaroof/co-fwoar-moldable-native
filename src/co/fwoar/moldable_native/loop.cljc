@@ -207,6 +207,28 @@
                              (or had (when (= "any" type) "=")))))
                        specs))))
 
+(defn inherit
+  "A command table that inherits from another (CLIM's :inherit-from): what a view
+  shown in a frame can do is its own table over the frame's. Its commands, types
+  and roots are the child's where it has them, else the parent's; its translators
+  are the child's, then those of the parent the child lacks — a document's own
+  outrank what it inherits — renumbered after the child's (a translator's tested
+  answers are asked by its id, of the tree that carries it). Either may be nil
+  or empty (a view the port makes itself has no table of its own)."
+  [parent child]
+  (let [parent (if (map? parent) parent {})
+        child  (if (map? child) child {})
+        own    (vec (get child "translators"))
+        same   (set (map #(dissoc % "id") own))
+        start  (inc (reduce max -1 (keep #(let [i (get % "id")] (when (number? i) i)) own)))
+        more   (->> (get parent "translators")
+                    (remove #(same (dissoc % "id")))
+                    (map-indexed (fn [i t] (assoc t "id" (+ start i)))))]
+    (-> (merge parent child)
+        (assoc "commands" (merge (get parent "commands") (get child "commands"))
+               "types" (merge (get parent "types") (get child "types"))
+               "translators" (into own more)))))
+
 (defn address
   "What an address shows, by the application's route table (the :routes of its
   frame's :router: rows [pattern command extra]) -> the command to run, [name arg
