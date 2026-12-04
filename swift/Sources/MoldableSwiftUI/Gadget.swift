@@ -112,6 +112,8 @@ struct DismissGadget: View {
 /// (a field) or Set is (an area). A new value from the state starts it again (the
 /// view's identity is the value), so what was typed and not given does not linger.
 private struct TextGadget: View {
+    /// A line of the text area, grown with the text size.
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 18
     let gadget: Gadget
     let label: String?
     let ctx: PaneContext
@@ -135,7 +137,7 @@ private struct TextGadget: View {
             if let label { Text(label).foregroundStyle(.secondary) }
             if gadget.kind == "text-area" {
                 TextEditor(text: shown).font(.body.monospaced())
-                    .frame(minHeight: CGFloat(gadget.spec["lines"]?.number ?? 3) * 18)
+                    .frame(minHeight: CGFloat(gadget.spec["lines"]?.number ?? 3) * lineHeight)
                     .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
                 // held for a sheet: its accepting button takes it (Return is a new line)
                 if gadget.live == nil { Button("Set", action: submit) }

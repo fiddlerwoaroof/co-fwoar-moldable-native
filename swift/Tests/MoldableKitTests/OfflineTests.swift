@@ -58,7 +58,7 @@ final class OfflineTests: XCTestCase {
         await session.show("own", state: ["who": "grace"])
         XCTAssertTrue(session.offline)
         XCTAssertEqual(session.tree, online, "the copy draws what the server drew")
-        XCTAssertTrue(session.notice?.hasPrefix("offline") == true)
+        XCTAssertTrue(session.notice?.hasPrefix("Offline") == true)
 
         // and the loop goes on offline: a tap, a new state, the tree made again from the copy
         let ada: JSON = ["eid": 3, "type": "person", "title": "Ada Lovelace", "object": "ada", "ns": "person"]

@@ -66,6 +66,8 @@ public struct PresentationView: View {
                     .fingerSized()
             }
             .padding(10)
+            // a few commands beside what was tapped, on a phone too (not a sheet with no way out)
+            .presentationCompactAdaptation(.popover)
         }
         .accessibilityHint(session.pointerLine(on: presentation) ?? "")
         .accessibilityActions {
@@ -101,24 +103,28 @@ struct Presenting: ViewModifier {
             )
             .help(line)
             .accessibilityHint(line)
+            // what a tap selects is a button to VoiceOver too, its action the tap's
+            .accessibilityAddTraits(selects ? .isButton : [])
+            .accessibilityAction { if selects { Task { await session.gesture("select", on: presentation) } } }
         if menu.isEmpty {
             tapped
         } else if presentation["prose"]?.bool == true {
-            tapped
-                .overlay(alignment: .topTrailing) {
-                    Menu {
-                        MenuItems(items: menu, presentation: presentation, session: session)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("\(presentation.presentationTitle): what can be done")
-                    .padding(4)
+            // the menu's button beside the prose, never over its text
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                tapped.frame(maxWidth: .infinity, alignment: .leading)
+                Menu {
+                    MenuItems(items: menu, presentation: presentation, session: session)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session) }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .fingerSized()
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("\(presentation.presentationTitle): what can be done")
+            }
+            .accessibilityActions { MenuItems(items: menu, presentation: presentation, session: session) }
         } else {
             tapped
                 .contextMenu { MenuItems(items: menu, presentation: presentation, session: session) }
@@ -173,7 +179,14 @@ struct MenuItems: View {
                 chosen()
                 Task { await session.choose(item, on: presentation) }
             } label: {
-                if let gesture = item["gesture"]?.string {
+                // the pointer's gesture said beside it on a Mac; a touch screen has no such
+                // gestures to name (a tap is a tap)
+                #if os(macOS)
+                let gesture = item["gesture"]?.string
+                #else
+                let gesture: String? = nil
+                #endif
+                if let gesture {
                     Text("\(item["label"]?.string ?? "?")  (\(gesture))")
                 } else {
                     Text(item["label"]?.string ?? "?")

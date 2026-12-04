@@ -46,7 +46,10 @@ public final class Session {
     public private(set) var commandTable: JSON?
     /// What the session could not do, said to the person (an effect this port does
     /// not do yet, an argument it cannot ask for yet, a server's refusal).
-    public internal(set) var notice: String?
+    public internal(set) var notice: String? { didSet { retry = nil } }
+    /// What trying again would do, where what the notice says is a drawing that failed
+    /// (offered beside it as Retry); nil for any other notice.
+    public internal(set) var retry: (@MainActor () async -> Void)?
     /// Whether a tree is being fetched.
     public private(set) var loading = false
     /// The translators that ask the graph, answered for the objects shown ({id
@@ -142,23 +145,8 @@ public final class Session {
             try core.setLibrary(cache.library ?? [:])
             return true
         } catch {
-            notice = "the copy kept could not be read: \(error)"
+            notice = "The offline copy couldn't be read. \(plainly(error))"
             return false
-        }
-    }
-
-    public func refreshListing() async {
-        do {
-            uis = try await transport.listing()
-            try? cache?.saveListing(uis)
-        } catch {
-            if let kept = cache?.listing {
-                uis = kept
-                offline = true
-                notice = offlineNotice
-            } else {
-                notice = "could not list the UIs: \(error)"
-            }
         }
     }
 
@@ -186,7 +174,8 @@ public final class Session {
             notice = "copied \(kept) UIs to read offline"
             return kept
         } catch {
-            notice = "could not copy for offline: \(error)"
+            notice = "Couldn't copy for offline reading. \(plainly(error))"
+            retry = { [weak self] in await self?.sync() }
             return 0
         }
     }
@@ -227,11 +216,12 @@ public final class Session {
                     shown(tree)
                     notice = offlineNotice
                 } catch {
-                    notice = "could not draw \(name) from the copy: \(error)"
+                    notice = "Couldn't draw this from the offline copy. \(plainly(error))"
                 }
             } else {
-                notice = "could not draw \(name): \(error)"
+                notice = "Couldn't show this. \(plainly(error))"
             }
+            retry = { [weak self] in await self?.redraw() }
         }
     }
 
@@ -299,7 +289,7 @@ public final class Session {
                 address = path
             }
         } catch {
-            notice = "\(error)"
+            notice = plainly(error)
         }
     }
 
@@ -434,7 +424,7 @@ extension Session {
                 frameTree = made
                 return true
             }
-            notice = "could not load the frame (\(name)): \(error)"
+            notice = "Couldn't load the window's frame (\(name)). \(plainly(error))"
             return false
         }
     }
@@ -503,7 +493,7 @@ extension Session {
             if let fragment = url.fragment { point(at: fragment) }
             return true
         } catch {
-            notice = "\(error)"
+            notice = plainly(error)
             return false
         }
     }
@@ -520,7 +510,7 @@ extension Session {
             commandTable = try core.inherit(parent: frameTree?.table, child: tree?.table)
         } catch {
             // never the view's table alone: an empty one would hide the frame's router
-            notice = "\(error)"
+            notice = plainly(error)
             commandTable = frameTree?.table ?? tree?.table
         }
     }
@@ -529,10 +519,26 @@ extension Session {
 // MARK: - A tree not shown
 
 extension Session {
+    public func refreshListing() async {
+        do {
+            uis = try await transport.listing()
+            try? cache?.saveListing(uis)
+        } catch {
+            if let kept = cache?.listing {
+                uis = kept
+                offline = true
+                notice = offlineNotice
+            } else {
+                notice = "Couldn't list the UIs. \(plainly(error))"
+                retry = { [weak self] in await self?.refreshListing() }
+            }
+        }
+    }
+
     /// What is said while the tree shown was drawn from the copy.
     var offlineNotice: String {
         let when = cache?.syncedAt.map { " of \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
-        return "offline: drawn from the copy\(when)"
+        return "Offline: reading the copy\(when)."
     }
 
     /// A UI's pane tree in a state, not shown (a card, a sheet's view): the server's,

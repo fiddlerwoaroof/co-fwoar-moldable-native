@@ -27,12 +27,7 @@ public struct MoldableView: View {
                     if let id = session.fragment { proxy.scrollTo(id, anchor: .top) }
                 }
             }
-            if let notice = session.notice {
-                Divider()
-                Text(notice).font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-            }
+            if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }
         .inputContext(session, manager: manager)
     }

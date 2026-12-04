@@ -107,10 +107,13 @@ struct RatioRow: Layout {
 struct SectionPane: View {
     let pane: JSON
     let ctx: PaneContext
+    /// The heading's height: every panel's the same, so panels side by side begin together,
+    /// and grown with the text size.
+    @ScaledMetric(relativeTo: .headline) private var headingHeight: CGFloat = 22
     var body: some View {
         // a titled panel, as the views are (not a GroupBox: its own chrome differs by platform)
         VStack(alignment: .leading, spacing: 8) {
-            Text(pane["title"]?.string ?? "").font(.headline).frame(height: 22)
+            Text(pane["title"]?.string ?? "").font(.headline).frame(minHeight: headingHeight)
             StackPane(pane: pane, ctx: ctx)
         }
         .padding(10)
@@ -139,6 +142,8 @@ struct ViewFigure<Content: View>: View {
     let pane: JSON
     let ctx: PaneContext
     @ViewBuilder let content: () -> Content
+    /// The heading's height (as `PanelPane`'s): fixed in proportion, grown with the text.
+    @ScaledMetric(relativeTo: .headline) private var headingHeight: CGFloat = 22
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -153,7 +158,7 @@ struct ViewFigure<Content: View>: View {
                 }
                 Spacer(minLength: 0)
             }
-            .frame(height: 22)
+            .frame(minHeight: headingHeight)
             Group {
                 if let waiting = pane["waiting"]?.array {
                     Text("waiting for \(waiting.map(\.text).joined(separator: ", "))").foregroundStyle(.secondary)
@@ -254,7 +259,7 @@ struct StatPane: View {
     let pane: JSON
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(pane["value"].map { $0.isNull ? "—" : $0.text } ?? "—").font(.system(size: 34, weight: .semibold).monospacedDigit())
+            Text(pane["value"].map { $0.isNull ? "—" : $0.text } ?? "—").font(.largeTitle.weight(.semibold).monospacedDigit())
             if let label = pane["label"]?.string { Text(label).foregroundStyle(.secondary) }
         }
     }
@@ -399,9 +404,9 @@ extension View {
     /// A target a finger can hit: at least 44 points on a touch screen (the web's
     /// `pointer: coarse` rule); where there is a pointer, its whole box, not only the
     /// strokes of its text.
-    public func fingerSized() -> some View {
+    public func fingerSized(alignment: Alignment = .center) -> some View {
         #if os(iOS)
-        return self.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        return self.frame(minWidth: 44, minHeight: 44, alignment: alignment).contentShape(Rectangle())
         #else
         return self.contentShape(Rectangle())
         #endif

@@ -66,7 +66,7 @@ final class FrameTests: XCTestCase {
 
     func testTheAsideIsTheSidebar() throws {
         let root = try XCTUnwrap(frame.root)
-        let (aside, rest) = FramedView.parts(root)
+        let (aside, rest) = FrameParts.parts(root)
         XCTAssertEqual(aside?.props["tag"]?.string, "aside")
         XCTAssertEqual(rest.children.map { $0.props["tag"]?.string }, ["main"])
     }
@@ -98,10 +98,10 @@ final class FrameTests: XCTestCase {
                 ],
             ]
         }
-        let (side, rest) = FramedView.complementary(frame(placed: true))
+        let (side, rest) = FrameParts.complementary(frame(placed: true))
         XCTAssertEqual(side?.props["id"]?.string, "rail")
         XCTAssertEqual(rest.children[0].children.map { $0.props["id"]?.string }, ["article"])
-        let (none, kept) = FramedView.complementary(frame(placed: false))
+        let (none, kept) = FrameParts.complementary(frame(placed: false))
         XCTAssertNil(none, "nothing placed in it: nothing beside the page")
         XCTAssertEqual(kept, frame(placed: false))
     }

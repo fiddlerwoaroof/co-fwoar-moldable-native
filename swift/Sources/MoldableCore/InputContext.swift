@@ -221,7 +221,7 @@ extension Session {
                 again, given: asking.given.merging(["moldable/accepted": true]) { _, new in new }, table: table,
                 fromAddress: asking.fromAddress)
         } catch {
-            notice = "\(error)"
+            notice = plainly(error)
         }
     }
 

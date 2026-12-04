@@ -52,13 +52,61 @@ struct LinksPane: View {
                 Text(item.label).foregroundStyle(.tint).padding(.vertical, 2).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .fingerSized()
+            .fingerSized(alignment: .leading)
         }
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { links }
-            VStack(alignment: .leading, spacing: 6) { links }
+        // as many to a line as fit, the rest on the next: a narrow sidebar (a phone's)
+        // wraps them rather than giving each a line of its own
+        WrappingRow(spacing: 12) { links }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Its views left to right, wrapping onto a new line where the next does not fit.
+struct WrappingRow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let lines = Self.lines(subviews, width: width, spacing: spacing)
+        let height = lines.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(lines.count - 1, 0))
+        let used = lines.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? used, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in Self.lines(subviews, width: bounds.width, spacing: spacing) {
+            var x = bounds.minX
+            for i in line.indices {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += line.height + spacing
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    struct Line {
+        var indices: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    static func lines(_ subviews: Subviews, width: CGFloat, spacing: CGFloat) -> [Line] {
+        var lines: [Line] = [Line()]
+        for (i, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            let needed = lines[lines.count - 1].indices.isEmpty ? size.width : lines[lines.count - 1].width + spacing + size.width
+            if needed > width, !lines[lines.count - 1].indices.isEmpty {
+                lines.append(Line())
+            }
+            var line = lines[lines.count - 1]
+            line.width = line.indices.isEmpty ? size.width : line.width + spacing + size.width
+            line.height = max(line.height, size.height)
+            line.indices.append(i)
+            lines[lines.count - 1] = line
+        }
+        return lines.filter { !$0.indices.isEmpty }
     }
 }
 
@@ -122,6 +170,7 @@ extension Set where Element == String {
 public struct FollowingScroll<Content: View>: View {
     let session: Session
     let content: Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(session: Session, @ViewBuilder content: () -> Content) {
         self.session = session
@@ -132,7 +181,7 @@ public struct FollowingScroll<Content: View>: View {
         ScrollViewReader { proxy in
             ScrollView { content }
                 .onChange(of: session.pointings) { _, _ in
-                    if let id = session.fragment { withAnimation { proxy.scrollTo(id, anchor: .top) } }
+                    if let id = session.fragment { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .top) } }
                 }
                 .onChange(of: session.tree) { _, _ in
                     if let id = session.fragment {
@@ -148,25 +197,9 @@ public struct FollowingScroll<Content: View>: View {
     public static var top: String { "moldable-top" }
 }
 
-/// The session's UI drawn inside the session's frame (`Session.frameTree`): the
-/// frame's aside as a sidebar, the rest — the UI in its places — beside it. Regions
-/// with no place follow; a UI with no regions fills the place `otherwise` names.
-public struct FramedView: View {
-    let session: Session
-    let manager: FrameManager
-    let otherwise: String?
-    @State private var chosen: String?
-    /// The sidebar's sections closed, by title.
-    @State private var closed: Set<String> = []
-    /// Whether what is complementary to the page (the browser's rail) is shown beside it.
-    @State private var sideShown = true
-
-    @MainActor public init(session: Session, manager: FrameManager, otherwise: String? = nil) {
-        self.session = session
-        self.manager = manager
-        self.otherwise = otherwise
-    }
-
+/// How a frame's tree is divided for drawing: its aside (the sidebar), what is
+/// complementary to the page (the inspector), and the rest.
+enum FrameParts {
     /// An aside's parts, its plain elements opened: what is a row (or sections) of a
     /// sidebar. A hidden element and a script are left out.
     static func flattened(_ pane: JSON) -> [JSON] {
@@ -174,20 +207,6 @@ public struct FramedView: View {
         let props = pane.props
         if props["tag"]?.string == "script" || (props["hidden"]?.bool == true && pane["placed"] == nil) { return [] }
         return pane.children.flatMap(flattened)
-    }
-
-    /// The sidebar's item for what is shown: the one whose address is the address the
-    /// session shows (its path: a fragment is a place on the page). What is shown is the
-    /// session's address, as the browser's is its location — never guessed from a UI's
-    /// state.
-    func shownAddress(_ aside: JSON) -> String? {
-        guard let shown = session.address?.split(separator: "#", maxSplits: 1).first.map(String.init) else { return nil }
-        for part in FramedView.flattened(aside) {
-            for section in manager.sidebar(for: part) ?? [] {
-                if let item = section.items.first(where: { $0.address == shown }) { return item.address }
-            }
-        }
-        return nil
     }
 
     /// Whether a pane is complementary to what it is beside (an element whose role says
@@ -231,12 +250,74 @@ public struct FramedView: View {
         o["children"] = .array(rest)
         return (aside, .object(o))
     }
+}
+
+/// The session's UI drawn inside the session's frame (`Session.frameTree`): the
+/// frame's aside as a sidebar, the rest — the UI in its places — beside it. Regions
+/// with no place follow; a UI with no regions fills the place `otherwise` names.
+///
+/// The application's title and toolbar (`bar`) are given here, not put around it: the
+/// platform shows a title and toolbar only from inside the navigation container this
+/// makes (the split view's detail, or a stack where the frame has no aside). In a
+/// compact width (a phone) the split view opens on what is shown, the sidebar a step
+/// back, and choosing in the sidebar goes to what was chosen.
+public struct FramedView<Bar: ToolbarContent>: View {
+    let session: Session
+    let manager: FrameManager
+    let otherwise: String?
+    let title: String
+    let bar: Bar
+    @State private var chosen: String?
+    /// The sidebar's sections closed, by title.
+    @State private var closed: Set<String> = []
+    /// Whether what is complementary to the page (the browser's rail) is shown beside it,
+    /// once chosen: until then, where there is room for it (never over the page on a phone).
+    @State private var sideChosen: Bool?
+    /// The column a compact split view shows: what is shown, unless the sidebar is asked for.
+    @State private var column = NavigationSplitViewColumn.detail
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    @MainActor public init(
+        session: Session, manager: FrameManager, otherwise: String? = nil, title: String = "",
+        @ToolbarContentBuilder bar: () -> Bar
+    ) {
+        self.init(session: session, manager: manager, otherwise: otherwise, title: title, toolbar: bar())
+    }
+
+    @MainActor init(session: Session, manager: FrameManager, otherwise: String?, title: String, toolbar: Bar) {
+        self.session = session
+        self.manager = manager
+        self.otherwise = otherwise
+        self.title = title
+        self.bar = toolbar
+    }
+
+    /// Whether the width is a phone's (the size class iOS gives a compact window).
+    var compact: Bool { sizeClass == .compact }
+
+    var sideShown: Binding<Bool> {
+        Binding(get: { sideChosen ?? !compact }, set: { sideChosen = $0 })
+    }
+
+    /// The sidebar's item for what is shown: the one whose address is the address the
+    /// session shows (its path: a fragment is a place on the page). What is shown is the
+    /// session's address, as the browser's is its location — never guessed from a UI's
+    /// state.
+    func shownAddress(_ aside: JSON) -> String? {
+        guard let shown = session.address?.split(separator: "#", maxSplits: 1).first.map(String.init) else { return nil }
+        for part in FrameParts.flattened(aside) {
+            for section in manager.sidebar(for: part) ?? [] {
+                if let item = section.items.first(where: { $0.address == shown }) { return item.address }
+            }
+        }
+        return nil
+    }
 
     public var body: some View {
         let ctx = PaneContext(session: session, manager: manager)
         let framed = session.frameTree?.placing(session.tree, otherwise: otherwise)
-        let (aside, whole) = framed.map(FramedView.parts) ?? (nil, .null)
-        let (side, rest) = FramedView.complementary(whole)
+        let (aside, whole) = framed.map(FrameParts.parts) ?? (nil, .null)
+        let (side, rest) = FrameParts.complementary(whole)
         let main = VStack(spacing: 0) {
             FollowingScroll(session: session) {
                 VStack(alignment: .leading, spacing: 14) {
@@ -250,45 +331,43 @@ public struct FramedView: View {
                 .frame(maxWidth: 900, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            if let notice = session.notice {
-                Divider()
-                Text(notice).font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-            }
+            if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }
         .inputContext(session, manager: manager)
         // what is complementary to the page (its contents, its notes' index) beside it, as
-        // the window's inspector, shown or hidden from the toolbar
-        .inspector(isPresented: side == nil ? .constant(false) : $sideShown) {
-            if let side {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) { ctx.draw(side) }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .inspectorColumnWidth(min: 200, ideal: 260, max: 360)
-            }
+        // the window's inspector, shown or hidden from the toolbar; on a phone a sheet
+        // (a sheet of its own on a phone: an inspector's title and toolbar there are taken
+        // for the page's, even while it is hidden)
+        .inspector(isPresented: side == nil || compact ? .constant(false) : sideShown) {
+            if let side, !compact { SideSheet(compact: false, shown: sideShown) { ctx.draw(side) } }
         }
+        .sheet(isPresented: side != nil && compact ? sideShown : .constant(false)) {
+            if let side { SideSheet(compact: true, shown: sideShown) { ctx.draw(side) } }
+        }
+        .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
+            bar
             if side != nil {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: sidePlacement) {
                     Button {
-                        sideShown.toggle()
+                        sideShown.wrappedValue.toggle()
                     } label: {
                         Label("On this page", systemImage: "sidebar.right")
                     }
-                    .help(sideShown ? "Hide what is on this page" : "Show what is on this page")
+                    .help(sideShown.wrappedValue ? "Hide what is on this page" : "Show what is on this page")
                 }
             }
         }
         if let aside {
-            NavigationSplitView {
+            NavigationSplitView(preferredCompactColumn: $column) {
                 // the platform's own sidebar, a row for each part of the aside: it keeps
                 // what is drawn and what is clicked together under the window's toolbar,
                 // where a scroll view of our own drew its rows lower than it hit them
                 List(selection: $chosen) {
-                    ForEach(Array(FramedView.flattened(aside).enumerated()), id: \.offset) { _, part in
+                    ForEach(Array(FrameParts.flattened(aside).enumerated()), id: \.offset) { _, part in
                         if let sections = manager.sidebar(for: part) {
                             // a pane that is sections of links: the sidebar's own sections
                             SidebarSections(sections: sections, closed: $closed)
@@ -304,14 +383,84 @@ public struct FramedView: View {
                 .onAppear { chosen = shownAddress(aside) }
                 .onChange(of: chosen) { _, address in
                     if let address, address != shownAddress(aside) { Task { _ = await session.follow(address) } }
+                    column = .detail
                 }
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 400)
             } detail: {
                 main
             }
         } else {
-            main
+            NavigationStack { main }
         }
+    }
+
+    /// Where the button for what is on this page goes: beside the page's own actions, or —
+    /// on a phone, whose top bar has room for few — in the bottom bar.
+    var sidePlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        compact ? .bottomBar : .primaryAction
+        #else
+        .primaryAction
+        #endif
+    }
+}
+
+extension FramedView where Bar == ToolbarItemGroup<EmptyView> {
+    /// The frame with no toolbar of the application's own.
+    @MainActor public init(session: Session, manager: FrameManager, otherwise: String? = nil, title: String = "") {
+        self.init(session: session, manager: manager, otherwise: otherwise, title: title, toolbar: ToolbarItemGroup { EmptyView() })
+    }
+}
+
+/// What is complementary to the page, in the window's inspector: a column beside it, or on
+/// a phone a sheet, which opens half way and closes with Done.
+struct SideSheet<Content: View>: View {
+    let compact: Bool
+    @Binding var shown: Bool
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let scroll = ScrollView {
+            VStack(alignment: .leading, spacing: 18) { content }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if compact {
+            NavigationStack {
+                scroll
+                    .navigationTitle("On this page")
+                    #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { shown = false } }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+        } else {
+            scroll.inspectorColumnWidth(min: 200, ideal: 260, max: 360)
+        }
+    }
+}
+
+/// What the session could not do, said under what is shown; where it was a drawing
+/// that failed, with a way to try again.
+struct NoticeBar: View {
+    let notice: String
+    let retry: (@MainActor () async -> Void)?
+    var body: some View {
+        Divider()
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(notice).font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let retry {
+                Button("Retry") { Task { await retry() } }
+                    .font(.callout)
+                    .fingerSized()
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
     }
 }
 
