@@ -38,6 +38,8 @@ extension FrameManager {
                 })
         }
         register("tree") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { TreePane(pane: p, ctx: c) }) }
+        register("graph") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { GraphPane(pane: p, ctx: c) }) }
+        register("timeline") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { TimelinePane(pane: p, ctx: c) }) }
         // controls
         register("value") { p, c in AnyView(ValuePane(pane: p, ctx: c)) }
         register("button") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, ctx: c)) }
