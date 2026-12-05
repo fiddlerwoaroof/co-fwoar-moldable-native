@@ -50,10 +50,29 @@ public struct Island: View {
                 ],
                 documentAttributes: nil)
         {
-            out = AttributedString(read)
+            out = Island.inheritingColor(AttributedString(read))
         }
         cache[html] = out
         return out
+    }
+
+    /// The text without the colours the HTML reader fixed (black text, white behind
+    /// it, whatever the appearance): it takes the colours of where it is drawn, so it
+    /// reads in dark mode as in light. Links stay links, drawn in the tint.
+    static func inheritingColor(_ text: AttributedString) -> AttributedString {
+        var text = text
+        for run in text.runs {
+            #if os(macOS)
+            text[run.range].appKit.foregroundColor = nil
+            text[run.range].appKit.backgroundColor = nil
+            #else
+            text[run.range].uiKit.foregroundColor = nil
+            text[run.range].uiKit.backgroundColor = nil
+            #endif
+            text[run.range].foregroundColor = nil
+            text[run.range].backgroundColor = nil
+        }
+        return text
     }
 
     /// The HTML with each link that presents an object (an `a` with `data-pt`: the

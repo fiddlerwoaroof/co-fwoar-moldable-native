@@ -39,6 +39,22 @@ final class IslandTests: XCTestCase {
         XCTAssertTrue(text.characters.contains("T"))
     }
 
+    /// The text takes the colours of where it is drawn: the reader's fixed black (unseen
+    /// on a dark background) is not kept, nor its colour behind the text.
+    @MainActor
+    func testTheTextTakesItsColoursFromWhereItIsDrawn() {
+        Island.cache = [:]
+        let text = Island.attributed("<pre class=\"source-text\">page one</pre><p style=\"color: black\">said</p>")
+        XCTAssertTrue(text.characters.contains("p"))
+        for run in text.runs {
+            #if os(macOS)
+            XCTAssertNil(run.appKit.foregroundColor)
+            XCTAssertNil(run.appKit.backgroundColor)
+            #endif
+            XCTAssertNil(run.foregroundColor)
+        }
+    }
+
     /// What a gesture made in a card says: which card, so what it opens goes to its right.
     func testAGestureMadeInACardSaysWhichCard() throws {
         var ctx = PaneContext(
