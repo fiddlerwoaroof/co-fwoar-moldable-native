@@ -280,6 +280,9 @@ public struct FramedView<Bar: ToolbarContent>: View {
     let title: String
     let bar: Bar
     @State private var chosen: String?
+    /// The row the frame itself last marked chosen (to follow the address shown): its
+    /// change is not a choice, and must not take a phone back from the sidebar.
+    @State private var marked: String?
     /// The sidebar's sections closed, by title.
     @State private var closed: Set<String> = []
     /// Whether what is complementary to the page (the browser's rail) is shown beside it,
@@ -317,6 +320,13 @@ public struct FramedView<Bar: ToolbarContent>: View {
     /// session shows (its path: a fragment is a place on the page). What is shown is the
     /// session's address, as the browser's is its location — never guessed from a UI's
     /// state.
+    /// The row shown as chosen, as the frame marks it (not as the reader picks it).
+    private func mark(_ address: String?) {
+        guard chosen != address else { return }
+        marked = address
+        chosen = address
+    }
+
     func shownAddress(_ aside: JSON) -> String? {
         guard let shown = session.address?.split(separator: "#", maxSplits: 1).first.map(String.init) else { return nil }
         for part in FrameParts.flattened(aside) {
@@ -398,15 +408,24 @@ public struct FramedView<Bar: ToolbarContent>: View {
                 // the row chosen is the UI shown (however it was reached); choosing
                 // another follows its address
                 .onChange(of: session.address) { _, _ in
-                    chosen = shownAddress(aside)
+                    mark(shownAddress(aside))
                     // on a phone, wherever the session went (a top link, a search hit, a row)
                     // is shown: the sidebar steps back
                     column = .detail
                 }
                 .onChange(of: session.loading) { _, loading in if loading { column = .detail } }
-                .onAppear { chosen = shownAddress(aside) }
+                .onAppear { mark(shownAddress(aside)) }
                 .onChange(of: chosen) { _, address in
-                    if let address, address != shownAddress(aside) { Task { _ = await session.follow(address) } }
+                    // only a row the reader picked shows the page: not the frame's own mark,
+                    // nor the list letting go of its row (on a phone, as the sidebar is shown
+                    // again by the back button) — either took the reader straight back
+                    if address == marked {
+                        marked = nil
+                        return
+                    }
+                    marked = nil
+                    guard let address else { return }
+                    if address != shownAddress(aside) { Task { _ = await session.follow(address) } }
                     column = .detail
                 }
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 400)
