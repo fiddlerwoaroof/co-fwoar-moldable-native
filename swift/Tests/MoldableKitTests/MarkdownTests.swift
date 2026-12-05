@@ -103,6 +103,30 @@ final class MarkdownTests: XCTestCase {
         XCTAssertFalse(outside, "an address outside the application is the host's to open")
     }
 
+    /// Open in New Window: where the application can open windows, a window at the
+    /// object's address; where it cannot (a phone), the address followed here.
+    func testOpenInANewWindowOpensOneWhereThereAreWindows() async throws {
+        let s = try await session()
+        await s.show("own")
+        s.frame = """
+            {:ui/title "Frame" :ui/layout [:router {:routes [["/{page*}" "show-page"]]}]}
+            """
+        var shown: [String] = []
+        s.handle("show-page") { _, arg in
+            shown.append(arg?.string ?? "?"); return true
+        }
+        var windows: [String] = []
+        s.openWindow = { windows.append($0) }
+        let babbage: JSON = ["type": "person", "object": "babbage", "title": "Charles Babbage"]
+        XCTAssertNotNil(s.commandTable?["commands"]?["open-window"], "the framework's command")
+        await s.choose(["command": ["open-window", "object"]], on: babbage)
+        XCTAssertEqual(windows, ["/babbage"])
+        XCTAssertEqual(shown, [], "this window stays where it was")
+        s.openWindow = nil
+        await s.choose(["command": ["open-window", "object"]], on: babbage)
+        XCTAssertEqual(shown, ["babbage"], "one window: the page opens in it")
+    }
+
     /// A view the application makes has no command table: what it can do is its frame's
     /// (inherited, in the core), so an address is still followed from it.
     func testAViewWithNoTableInheritsTheFramesCommands() async throws {

@@ -80,6 +80,10 @@ public final class Session {
     /// shows a command that ran (`co.fwoar.moldable-native.loop/executed`). Nil before
     /// anything is shown, or when what is shown has no address.
     public private(set) var address: String?
+    /// Opens an address in a new window (the application's: SwiftUI's `openWindow`):
+    /// what `open-window` does. Nil where there is only one window (a phone), and the
+    /// address is then followed here.
+    @ObservationIgnored public var openWindow: (@MainActor (String) -> Void)?
     /// The addresses shown before this one, the most recent last; and those gone back
     /// from, to go forward to again.
     public private(set) var backList: [String] = []
@@ -321,6 +325,14 @@ public final class Session {
             // address by the route table
             if let object = arg?["object"]?.string, frame != nil {
                 return await follow(arg?["href"]?.string ?? "/" + object)
+            }
+        case "open-window":
+            // its page in a window of its own; with one window, here
+            if let object = arg?["object"]?.string, frame != nil {
+                let target = arg?["href"]?.string ?? "/" + object
+                guard let openWindow else { return await follow(target) }
+                openWindow(target)
+                return false
             }
         case "scroll-to":
             if let target = arg?["object"]?.string ?? arg?.string {
