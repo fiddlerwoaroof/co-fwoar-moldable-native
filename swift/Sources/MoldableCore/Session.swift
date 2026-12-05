@@ -99,16 +99,13 @@ public final class Session {
     /// must show what the reader went to — a phone's split view, its page column —
     /// follows this, and nothing else.
     public internal(set) var navigation = 0
-    /// Where the address being followed really is, if its effect said (`shown(at:)`).
-    @ObservationIgnored var replaced: String?
-    /// Whether an address is being followed (`go`), and whether a command's effect has
-    /// said where what it shows is (`shown(at:)`), so its route's address is not written.
-    @ObservationIgnored var following = false
-    @ObservationIgnored var placed = false
-    /// The query of the address being followed ({name: value}, decoded): the state a
-    /// UI's address carries (`/ui/inspect?path=…`), as the browser reads it. Empty
-    /// outside a navigation.
-    public internal(set) var query: [String: String] = [:]
+    /// The address being followed (`go`): which navigation it is, the query it carries,
+    /// and where it really is if its effect said (`shown(at:)`). Its own, by its number:
+    /// a navigation overtaken by another neither reads nor clears the later one's.
+    @ObservationIgnored var visit: Visit?
+    /// The navigation during which an effect said where what it shows is (`shown(at:)`),
+    /// so the route's address of the command that ran it is not written over it.
+    @ObservationIgnored var placedAt: Int?
     /// An object the command loop wants and was not given: it is pointed at
     /// (`accepting` names its type, and a gesture answers it). Nil at the top level,
     /// where gestures run commands.
@@ -292,16 +289,23 @@ public final class Session {
             }
             if let next = out["state"] { state = next }
             notice = nil
-            placed = false
             var shown = false
             for effect in out["effects"]?.array ?? [] {
                 shown = await perform(effect) || shown
             }
             if out["changed"]?.bool == true && !shown { await redraw() }
-            if !fromAddress, mine == navigation, !placed { addressed(command, given: given, table: table) }
+            if !fromAddress, mine == navigation, placedAt != mine { addressed(command, given: given, table: table) }
         } catch {
             notice = plainly(error)
         }
+    }
+
+    /// An object inspected: the inspector at it, at its own address (`/ui/inspect?path=…`)
+    /// — unless what came after it overtook it meanwhile, which is where the reader is.
+    private func inspect(_ object: String) async {
+        let mine = navigation
+        await show("inspect", state: ["path": .string(object)])
+        if mine == navigation { shown(at: Session.address(ui: "inspect", state: ["path": object])) }
     }
 
     /// An effect the core left for the host -> whether it drew a tree.
@@ -318,8 +322,7 @@ public final class Session {
             }
         case "inspect":
             if let object = arg?["object"]?.string, uis.contains(where: { $0.name == "inspect" }) || uis.isEmpty {
-                await show("inspect", state: ["path": .string(object)])
-                shown(at: Session.address(ui: "inspect", state: ["path": object]))
+                await inspect(object)
                 return true
             }
         case "navigate":
