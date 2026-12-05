@@ -231,6 +231,11 @@ struct MarkdownBlock: View {
                     ctx.blocks(children).foregroundStyle(.secondary).environment(\.proseIsSetBack, true)
                 }
                 .fixedSize(horizontal: false, vertical: true)
+            case "pre" where attrs["text"]?.bool == true:
+                // a text kept as it was laid out (a plain file, an extraction), not code:
+                // read and selected as prose, its marks drawn, at the text's own breaks
+                Prose(text: ctx.inline(children).mergingAttributes(AttributeContainer().font(.callout.monospaced())), ctx: ctx.pane)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             case "pre":
                 let code = Text(node.markdownText.hasSuffix("\n") ? String(node.markdownText.dropLast()) : node.markdownText)
                     .font(.callout.monospaced())
