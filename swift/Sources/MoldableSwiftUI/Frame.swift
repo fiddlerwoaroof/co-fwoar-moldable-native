@@ -131,7 +131,9 @@ public struct SidebarItem: Sendable {
 }
 
 /// A pane's sections in a sidebar: the platform's own collapsible sections, a row
-/// for each item, tagged with its address for the list's selection. Sections and rows
+/// for each item, tagged with its address for the list's selection — or, where the list
+/// has no selection (a phone's: there a selection is a navigation of the split view's
+/// own), a button that follows it (`pick`). Sections and rows
 /// are identified by what they are (a title, an address), never by position: the
 /// list's outline keeps its rows by those ids, and offsets repeated at every level
 /// (a section 0, a row 0 in each) left it toggling no section, or the wrong one.
@@ -142,12 +144,22 @@ struct SidebarSections: View {
     /// the list: a Binding(get:set:) made by hand reads the state only in its closure,
     /// outside any body, and SwiftUI never sees that the list depends on it.
     @Binding var closed: Set<String>
+    var pick: ((String) -> Void)?
 
     var body: some View {
         ForEach(sections, id: \.title) { section in
             Section(isExpanded: $closed[open: section.title]) {
                 ForEach(section.items, id: \.address) { item in
-                    Text(item.title).lineLimit(2).tag(item.address)
+                    if let pick {
+                        Button {
+                            pick(item.address)
+                        } label: {
+                            Text(item.title).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }
+                        .foregroundStyle(.primary)
+                    } else {
+                        Text(item.title).lineLimit(2).tag(item.address)
+                    }
                 }
             } header: {
                 Text(section.title)
@@ -279,16 +291,22 @@ public struct FramedView<Bar: ToolbarContent>: View {
     let otherwise: String?
     let title: String
     let bar: Bar
+    /// The row shown as chosen (where the list has a selection: not on a phone).
     @State private var chosen: String?
     /// The row the frame itself last marked chosen (to follow the address shown): its
-    /// change is not a choice, and must not take a phone back from the sidebar.
+    /// change is not a choice, and follows nothing.
     @State private var marked: String?
     /// The sidebar's sections closed, by title.
     @State private var closed: Set<String> = []
     /// Whether what is complementary to the page (the browser's rail) is shown beside it,
     /// once chosen: until then, where there is room for it (never over the page on a phone).
     @State private var sideChosen: Bool?
-    /// The column a compact split view shows: what is shown, unless the sidebar is asked for.
+    /// The column a compact split view shows — on a phone, what is visible. One thing
+    /// moves it to the page: a navigation beginning (`Session.navigation`), whatever began
+    /// it (a row of the sidebar, a link, back or forward). One thing moves it to the
+    /// sidebar: the reader, by the split view's back button. Nothing else — not a redraw,
+    /// not the address, not the list's selection — so the sidebar stays shown until the
+    /// reader leaves it.
     @State private var column = NavigationSplitViewColumn.detail
     /// Whether what is shown wants the whole width of the window (`WantsWholeWidth`).
     @State private var wholeWidth = false
@@ -316,9 +334,11 @@ public struct FramedView<Bar: ToolbarContent>: View {
         Binding(get: { sideChosen ?? !compact }, set: { sideChosen = $0 })
     }
 
-    /// The row shown as chosen, as the frame marks it (not as the reader picks it).
+    /// The row shown as chosen, as the frame marks it (not as the reader picks it): where
+    /// there is room for a selection to be only a mark. On a phone a list's selection is
+    /// the split view's navigation, so the frame sets none there.
     private func mark(_ address: String?) {
-        guard chosen != address else { return }
+        guard !compact, chosen != address else { return }
         marked = address
         chosen = address
     }
@@ -394,40 +414,38 @@ public struct FramedView<Bar: ToolbarContent>: View {
                 // the platform's own sidebar, a row for each part of the aside: it keeps
                 // what is drawn and what is clicked together under the window's toolbar,
                 // where a scroll view of our own drew its rows lower than it hit them
-                List(selection: $chosen) {
+                List(selection: compact ? .constant(nil) : $chosen) {
                     ForEach(Array(FrameParts.flattened(aside).enumerated()), id: \.offset) { _, part in
                         if let sections = manager.sidebar(for: part) {
                             // a pane that is sections of links: the sidebar's own sections
-                            SidebarSections(sections: sections, closed: $closed)
+                            // (on a phone, buttons: a navigation, which shows the page)
+                            SidebarSections(
+                                sections: sections, closed: $closed,
+                                pick: compact ? { address in Task { _ = await session.follow(address) } } : nil)
                         } else {
                             ctx.draw(part).listRowSeparator(.hidden).selectionDisabled()
                         }
                     }
                 }
                 .listStyle(.sidebar)
-                // the row chosen is the UI shown (however it was reached); choosing
-                // another follows its address
-                .onChange(of: session.address) { _, _ in
-                    mark(shownAddress(aside))
-                    // on a phone, wherever the session went (a top link, a search hit, a row)
-                    // is shown: the sidebar steps back
-                    column = .detail
-                }
-                .onChange(of: session.loading) { _, loading in if loading { column = .detail } }
+                // where there is room, the row chosen is the UI shown (however it was
+                // reached), and choosing another follows its address
+                .onChange(of: session.address) { _, _ in mark(shownAddress(aside)) }
                 .onAppear { mark(shownAddress(aside)) }
+                // an iPad's window grown from compact: the row shown is marked again
+                .onChange(of: compact) { _, _ in mark(shownAddress(aside)) }
                 .onChange(of: chosen) { _, address in
-                    // only a row the reader picked shows the page: not the frame's own mark,
-                    // nor the list letting go of its row (on a phone, as the sidebar is shown
-                    // again by the back button) — either took the reader straight back
+                    // the frame's own mark is not a choice
                     if address == marked {
                         marked = nil
                         return
                     }
                     marked = nil
-                    guard let address else { return }
-                    if address != shownAddress(aside) { Task { _ = await session.follow(address) } }
-                    column = .detail
+                    guard let address, address != shownAddress(aside) else { return }
+                    Task { _ = await session.follow(address) }
                 }
+                // on a phone, where the reader went is what is shown
+                .onChange(of: session.navigation) { _, _ in column = .detail }
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 400)
             } detail: {
                 main

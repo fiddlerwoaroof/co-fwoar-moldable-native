@@ -128,6 +128,31 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(s.address, "/fast", "and is no place to go back to: it was never shown")
     }
 
+    /// What a phone shows follows one thing: a navigation beginning. Following, back and
+    /// forward each count one; a redraw (after a write, a retry, a background load) does
+    /// not, so it never takes the reader off the sidebar.
+    func testOnlyANavigationCountsAsOne() async throws {
+        let s = try await session()
+        await s.show("own")
+        s.frame = """
+            {:ui/title "Frame" :ui/layout [:router {:routes [["/{page*}" "show-page"]]}]}
+            """
+        s.handle("show-page") { _, _ in true }
+        let start = s.navigation
+        await s.redraw()
+        XCTAssertEqual(s.navigation, start, "a redraw is no navigation")
+        await s.follow("/a")
+        XCTAssertEqual(s.navigation, start + 1)
+        await s.follow("/b")
+        await s.goBack()
+        await s.goForward()
+        XCTAssertEqual(s.navigation, start + 4)
+        await s.redraw()
+        XCTAssertEqual(s.navigation, start + 4)
+        await s.follow("#a-place")
+        XCTAssertEqual(s.navigation, start + 4, "pointing at a place on the page is no navigation")
+    }
+
     /// Open in New Window: where the application can open windows, a window at the
     /// object's address; where it cannot (a phone), the address followed here.
     func testOpenInANewWindowOpensOneWhereThereAreWindows() async throws {

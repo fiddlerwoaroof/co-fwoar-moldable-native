@@ -94,8 +94,11 @@ public final class Session {
     private var generation = 0
     /// Counts what changes the address (an address followed, a command with a route): one
     /// overtaken by a later one, as a slow page is by the next tapped, does not write
-    /// its address when it ends — the address stays what is shown.
-    private var navigation = 0
+    /// its address when it ends — the address stays what is shown. It changes as a
+    /// navigation begins, and at nothing else (not a redraw, not a retry): a view that
+    /// must show what the reader went to — a phone's split view, its page column —
+    /// follows this, and nothing else.
+    public private(set) var navigation = 0
     /// An object the command loop wants and was not given: it is pointed at
     /// (`accepting` names its type, and a gesture answers it). Nil at the top level,
     /// where gestures run commands.
