@@ -316,10 +316,6 @@ public struct FramedView<Bar: ToolbarContent>: View {
         Binding(get: { sideChosen ?? !compact }, set: { sideChosen = $0 })
     }
 
-    /// The sidebar's item for what is shown: the one whose address is the address the
-    /// session shows (its path: a fragment is a place on the page). What is shown is the
-    /// session's address, as the browser's is its location — never guessed from a UI's
-    /// state.
     /// The row shown as chosen, as the frame marks it (not as the reader picks it).
     private func mark(_ address: String?) {
         guard chosen != address else { return }
@@ -327,6 +323,10 @@ public struct FramedView<Bar: ToolbarContent>: View {
         chosen = address
     }
 
+    /// The sidebar's item for what is shown: the one whose address is the address the
+    /// session shows (its path: a fragment is a place on the page). What is shown is the
+    /// session's address, as the browser's is its location — never guessed from a UI's
+    /// state.
     func shownAddress(_ aside: JSON) -> String? {
         guard let shown = session.address?.split(separator: "#", maxSplits: 1).first.map(String.init) else { return nil }
         for part in FrameParts.flattened(aside) {

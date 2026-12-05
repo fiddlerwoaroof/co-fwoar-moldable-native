@@ -103,6 +103,31 @@ final class MarkdownTests: XCTestCase {
         XCTAssertFalse(outside, "an address outside the application is the host's to open")
     }
 
+    /// A page that is slow to come (over Iroh, say), overtaken by the next one followed,
+    /// does not write its address when it ends: the address stays what is shown (it sent
+    /// a phone from the sidebar back to the page, and the sidebar marked the wrong row).
+    func testAnAddressOvertakenDoesNotWriteItsAddress() async throws {
+        let s = try await session()
+        await s.show("own")
+        s.frame = """
+            {:ui/title "Frame" :ui/layout [:router {:routes [["/{page*}" "show-page"]]}]}
+            """
+        var release: CheckedContinuation<Void, Never>?
+        s.handle("show-page") { _, arg in
+            if arg?.string == "slow" { await withCheckedContinuation { release = $0 } }
+            return true
+        }
+        let slow = Task { await s.follow("/slow") }
+        while release == nil { await Task.yield() }
+        await s.follow("/fast")
+        XCTAssertEqual(s.address, "/fast")
+        release?.resume()
+        _ = await slow.value
+        XCTAssertEqual(s.address, "/fast", "the slow one, overtaken, leaves the address alone")
+        await s.goBack()
+        XCTAssertEqual(s.address, "/fast", "and is no place to go back to: it was never shown")
+    }
+
     /// Open in New Window: where the application can open windows, a window at the
     /// object's address; where it cannot (a phone), the address followed here.
     func testOpenInANewWindowOpensOneWhereThereAreWindows() async throws {

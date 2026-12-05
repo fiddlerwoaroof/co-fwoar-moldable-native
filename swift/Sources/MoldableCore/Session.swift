@@ -92,6 +92,10 @@ public final class Session {
     private var frameName: String?
     /// Which redraw is the latest: an answer to an earlier one is dropped.
     private var generation = 0
+    /// Counts what changes the address (an address followed, a command with a route): one
+    /// overtaken by a later one, as a slow page is by the next tapped, does not write
+    /// its address when it ends — the address stays what is shown.
+    private var navigation = 0
     /// An object the command loop wants and was not given: it is pointed at
     /// (`accepting` names its type, and a gesture answers it). Nil at the top level,
     /// where gestures run commands.
@@ -259,6 +263,8 @@ public final class Session {
     }
 
     func run(_ command: JSON, given: [String: JSON] = [:], table: JSON, fromAddress: Bool) async {
+        if !fromAddress { navigation += 1 }
+        let mine = navigation
         do {
             let out = try core.run(table: table, command: command, given: .object(given), state: state)
             if let asking = out["asking"] {
@@ -288,16 +294,7 @@ public final class Session {
                 shown = await perform(effect) || shown
             }
             if out["changed"]?.bool == true && !shown { await redraw() }
-            if !fromAddress, let frame,
-                let at = try? core.executed(table: table, frame: frame, command: command, given: .object(given)),
-                let path = at["path"]?.string, path != address
-            {
-                if at["history"]?.string != "replace", let address {
-                    backList.append(address)
-                    forwardList = []
-                }
-                address = path
-            }
+            if !fromAddress, mine == navigation { addressed(command, given: given, table: table) }
         } catch {
             notice = plainly(error)
         }
@@ -506,7 +503,10 @@ extension Session {
                 notice = "nothing is at \(path)"
                 return false
             }
+            navigation += 1
+            let mine = navigation
             await run(command, table: table, fromAddress: true)
+            guard mine == navigation else { return false }
             address = shownAt
             if let fragment = url.fragment { point(at: fragment) }
             return true
@@ -575,5 +575,21 @@ extension Session {
             tree.source = source
             return tree
         }
+    }
+}
+
+extension Session {
+    /// A command the route table has a row for: its address is the one shown, as the
+    /// browser's address follows it (once in the history, unless it says to replace).
+    fileprivate func addressed(_ command: JSON, given: [String: JSON], table: JSON) {
+        guard let frame,
+            let at = try? core.executed(table: table, frame: frame, command: command, given: .object(given)),
+            let path = at["path"]?.string, path != address
+        else { return }
+        if at["history"]?.string != "replace", let address {
+            backList.append(address)
+            forwardList = []
+        }
+        address = path
     }
 }
