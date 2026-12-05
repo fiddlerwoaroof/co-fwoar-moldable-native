@@ -4,7 +4,7 @@ import XCTest
 
 /// A transport that can be taken down, as a server out of reach is.
 final class Flaky: Transport, @unchecked Sendable {
-    struct Down: Error {}
+    struct Down: Error, CustomStringConvertible { var description: String { "the server is down" } }
     let inner: Transport
     var down = false
     init(_ inner: Transport) { self.inner = inner }
@@ -59,6 +59,7 @@ final class OfflineTests: XCTestCase {
         XCTAssertTrue(session.offline)
         XCTAssertEqual(session.tree, online, "the copy draws what the server drew")
         XCTAssertTrue(session.notice?.hasPrefix("Offline") == true)
+        XCTAssertTrue(session.notice?.hasSuffix("The server is down.") == true, "and why: \(session.notice ?? "")")
 
         // and the loop goes on offline: a tap, a new state, the tree made again from the copy
         let ada: JSON = ["eid": 3, "type": "person", "title": "Ada Lovelace", "object": "ada", "ns": "person"]

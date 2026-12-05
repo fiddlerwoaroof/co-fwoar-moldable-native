@@ -23,7 +23,9 @@ public func plainly(_ error: Error) -> String {
         }
     case let failure as Core.Failure:
         return "This couldn't be drawn (\(failure.description))."
-    case let other as CustomStringConvertible where !(other is NSError):
+    // (every Swift error bridges to NSError, so `is NSError` is always true: what is
+    // asked is whether it is one of Foundation's own, whose description is a dump)
+    case let other as CustomStringConvertible where !(type(of: error) is NSError.Type):
         let text = other.description
         return text.prefix(1).uppercased() + text.dropFirst() + (text.hasSuffix(".") ? "" : ".")
     default:

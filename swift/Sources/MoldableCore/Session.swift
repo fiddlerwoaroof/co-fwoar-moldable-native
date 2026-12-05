@@ -224,7 +224,7 @@ public final class Session {
                     tree.source = source
                     offline = true
                     shown(tree)
-                    notice = offlineNotice
+                    notice = offlineNotice(error)
                 } catch {
                     notice = "Couldn't draw this from the offline copy. \(plainly(error))"
                 }
@@ -545,7 +545,7 @@ extension Session {
             if let kept = cache?.listing {
                 uis = kept
                 offline = true
-                notice = offlineNotice
+                notice = offlineNotice(error)
             } else {
                 notice = "Couldn't list the UIs. \(plainly(error))"
                 retry = { [weak self] in await self?.refreshListing() }
@@ -553,10 +553,12 @@ extension Session {
         }
     }
 
-    /// What is said while the tree shown was drawn from the copy.
-    var offlineNotice: String {
+    /// What is said while the tree shown was drawn from the copy, and why: what went
+    /// wrong asking the server (it is not the same to fix a server that is down, a device
+    /// not paired, a network that refuses).
+    func offlineNotice(_ error: Error) -> String {
         let when = cache?.syncedAt.map { " of \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
-        return "Offline: reading the copy\(when)."
+        return "Offline: reading the copy\(when). \(plainly(error))"
     }
 
     /// A UI's pane tree in a state, not shown (a card, a sheet's view): the server's,

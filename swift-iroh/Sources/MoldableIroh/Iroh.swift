@@ -138,19 +138,58 @@ public actor IrohExchange: HTTPExchange {
             ep = try await Endpoint.bind(options: options)
             endpoint = ep
         }
-        let made = try await ep.connect(addr: try server.address(), alpn: moldableALPN)
+        let address = try server.address()
+        let made = try await withThrowingTaskGroup(of: Connection.self) { group in
+            group.addTask { try await ep.connect(addr: address, alpn: moldableALPN) }
+            group.addTask {
+                try await Task.sleep(for: Self.connecting)
+                throw Unreachable(
+                    description: "the server didn't answer over Iroh within \(Int(Self.connecting.components.seconds)) seconds"
+                        + " — is `wiki serve --iroh` running, and is its machine online?")
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CancellationError() }
+            return first
+        }
         connection = made
         return made
+    }
+
+    /// The most making a connection may take before the server is said to be out of
+    /// reach (finding it by discovery, then through a relay, takes a few seconds).
+    static let connecting: Duration = .seconds(25)
+
+    /// Why a request over Iroh failed, in words.
+    public struct Unreachable: Error, CustomStringConvertible {
+        public let description: String
     }
 
     public func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
         do {
             return try await exchange(request)
         } catch {
-            // a connection gone stale (the server restarted, the network changed): once more
-            connection = nil
-            return try await exchange(request)
+            // the connection or the endpoint itself gone stale (the server restarted; the
+            // network changed under it, or iOS suspended the app and closed its sockets):
+            // a new endpoint, and once more
+            await reset()
+            do {
+                return try await exchange(request)
+            } catch let unreachable as Unreachable {
+                await reset()
+                throw unreachable
+            } catch {
+                await reset()
+                throw Unreachable(description: "the server couldn't be reached over Iroh (\(error))")
+            }
         }
+    }
+
+    /// The connection and the endpoint let go: the next request makes both again.
+    private func reset() async {
+        try? connection?.close(errorCode: 0, reason: Data("again".utf8))
+        connection = nil
+        try? await endpoint?.close()
+        endpoint = nil
     }
 
     private func exchange(_ request: URLRequest) async throws -> (status: Int, body: Data) {
