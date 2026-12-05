@@ -167,6 +167,14 @@ extension Set where Element == String {
 
 /// A pane drawn in a scroll view that goes to what an address points at (the
 /// session's fragment) once it is drawn.
+extension EnvironmentValues {
+    /// Brings a place on the page (a view's id) to the top of the page's scroll, quickly
+    /// animated so it is seen to move (there is more above): what a part drawn in a
+    /// `FollowingScroll` asks for when what it shows should be framed — the inspector's
+    /// columns, once an object is opened. Nil outside one.
+    @Entry public var revealInPage: (@MainActor (String) -> Void)?
+}
+
 public struct FollowingScroll<Content: View>: View {
     let session: Session
     let content: Content
@@ -179,17 +187,21 @@ public struct FollowingScroll<Content: View>: View {
 
     public var body: some View {
         ScrollViewReader { proxy in
-            ScrollView { content }
-                .onChange(of: session.pointings) { _, _ in
-                    if let id = session.fragment { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .top) } }
+            ScrollView {
+                content.environment(\.revealInPage) { id in
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(id, anchor: .top) }
                 }
-                .onChange(of: session.tree) { _, _ in
-                    if let id = session.fragment {
-                        proxy.scrollTo(id, anchor: .top)
-                    } else {
-                        proxy.scrollTo(FollowingScroll.top, anchor: .top)
-                    }
+            }
+            .onChange(of: session.pointings) { _, _ in
+                if let id = session.fragment { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .top) } }
+            }
+            .onChange(of: session.tree) { _, _ in
+                if let id = session.fragment {
+                    proxy.scrollTo(id, anchor: .top)
+                } else {
+                    proxy.scrollTo(FollowingScroll.top, anchor: .top)
                 }
+            }
         }
     }
 

@@ -441,6 +441,7 @@ struct ColumnsPane: View {
     let pane: JSON
     let ctx: PaneContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.revealInPage) private var revealInPage
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     var compact: Bool { sizeClass == .compact }
@@ -503,11 +504,29 @@ struct ColumnsPane: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
         // as tall as the window shows: the columns scroll, not the page
         .containerRelativeFrame(.vertical) { height, _ in max(420, height - 40) }
+        .id(Self.place)
         .preference(key: WantsWholeWidth.self, value: true)
         // (a turn later: a position set before the columns are laid out is not kept)
-        .task { shown = panes.count - 1 }
+        .task {
+            shown = panes.count - 1
+            frame()
+        }
         .onChange(of: path) { _, now in
             withAnimation(reduceMotion ? nil : .snappy) { shown = now.count - 1 }
+            frame()
+        }
+    }
+
+    /// The browser's place on the page.
+    static let place = "moldable-columns"
+
+    /// The browser framed in the page's scroll, once an object is opened (a turn later:
+    /// a new tree takes the page to its top first).
+    private func frame() {
+        guard let revealInPage else { return }
+        Task { @MainActor in
+            await Task.yield()
+            revealInPage(Self.place)
         }
     }
 }
