@@ -13,7 +13,7 @@
         ;; with its native libraries for macOS arm64, Linux and Windows (about 25 MB)
         computer.iroh/iroh {:mvn/version "1.2.0"}
         co.fwoar/moldable {:git/url "https://github.com/fiddlerwoaroof/co-fwoar-moldable"
-                           :git/sha "99539098cc9317003134266ecdb7fbb4ed6ae5d2"}}
+                           :git/sha "8a43671354d3fc4a4ea5abbddc5e9cb3ee762c0d"}}
  :aliases {:dev  {:override-deps {co.fwoar/moldable {:local/root "../moldable"}}}
            :test {:extra-paths ["test"]}
            ;; compiling the core: ./build.sh
