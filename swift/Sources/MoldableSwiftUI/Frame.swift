@@ -302,8 +302,9 @@ public struct FramedView<Bar: ToolbarContent>: View {
     /// once chosen: until then, where there is room for it (never over the page on a phone).
     @State private var sideChosen: Bool?
     /// The column a compact split view shows — on a phone, what is visible. One thing
-    /// moves it to the page: a navigation beginning (`Session.navigation`), whatever began
-    /// it (a row of the sidebar, a link, back or forward). One thing moves it to the
+    /// moves it to the page: a navigation beginning (`Session.navigation`, watched where
+    /// it is always drawn), whatever began it (a row of the sidebar, a link, back or
+    /// forward). One thing moves it to the
     /// sidebar: the reader, by the split view's back button. Nothing else — not a redraw,
     /// not the address, not the list's selection — so the sidebar stays shown until the
     /// reader leaves it.
@@ -444,12 +445,15 @@ public struct FramedView<Bar: ToolbarContent>: View {
                     guard let address, address != shownAddress(aside) else { return }
                     Task { _ = await session.follow(address) }
                 }
-                // on a phone, where the reader went is what is shown
-                .onChange(of: session.navigation) { _, _ in column = .detail }
                 .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 400)
             } detail: {
                 main
             }
+            // on a phone, where the reader went is what is shown — watched by the split
+            // view, which is always drawn: on the sidebar column, hidden while the page is
+            // shown, a navigation made from the page went unseen until the sidebar came
+            // back, and then, seen late, sent the reader straight back to the page
+            .onChange(of: session.navigation) { _, _ in column = .detail }
         } else {
             NavigationStack { main }
         }
