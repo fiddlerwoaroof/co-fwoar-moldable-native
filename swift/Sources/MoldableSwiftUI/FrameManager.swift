@@ -17,6 +17,15 @@ public struct PaneContext {
     /// chosen wherever this card presents it (as a column browser shows its selection).
     public var opened: String?
 
+    /// A context to draw panes in for `session`, by `manager` (a tree shown apart from the
+    /// frame: a sheet's).
+    public init(session: Session, manager: FrameManager, depth: Int? = nil, opened: String? = nil) {
+        self.session = session
+        self.manager = manager
+        self.depth = depth
+        self.opened = opened
+    }
+
     /// What a gesture made here says beyond its object: the card it was made in.
     public var given: [String: JSON] { depth.map { ["depth": .number(Double($0))] } ?? [:] }
 
