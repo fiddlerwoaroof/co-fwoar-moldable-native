@@ -164,7 +164,7 @@ final class MarkdownTests: XCTestCase {
             """
         s.handle("show-page") { s, arg in
             let ref = arg?.string ?? ""
-            if ref.hasPrefix("ann:") { s.replaceAddress("/noted#" + ref) }
+            if ref.hasPrefix("ann:") { s.shown(at: "/noted#" + ref) }
             return true
         }
         await s.follow("/a")
@@ -177,6 +177,44 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(s.fragment, "ann:y", "pointed at decoded")
         await s.follow("/c")
         XCTAssertEqual(s.address, "/c", "a replacement holds for its own navigation only")
+    }
+
+    /// What is shown with no address of its own leaves nothing of the UI before it to be
+    /// redrawn or acted on; a command with no route that shows something is a step in the
+    /// history all the same; and a UI's state travels in its address, read back when the
+    /// address is followed.
+    func testWhatIsShownWithoutARouteIsAStepAndAUIsStateIsInItsAddress() async throws {
+        let s = try await session()
+        await s.show("own")
+        s.frame = """
+            {:ui/title "Frame" :ui/layout [:router {:routes [["/ui/{name}" "show-ui"] ["/{page*}" "show-page"]]}]}
+            """
+        s.handle("show-page") { _, _ in true }
+        var queried: [String: String] = [:]
+        s.handle("show-ui") { s, _ in
+            queried = s.query; return true
+        }
+        await s.follow("/a")
+        // (the frame's table, which a presented tree inherits in the app, is the shown UI's here)
+        s.present(PaneTree(["title": "Made", "root": ["tag": "made", "kind": "control"], "table": s.tree?.table ?? [:]]))
+        XCTAssertNil(s.name, "no UI by name is shown")
+        XCTAssertEqual(s.state, [:])
+        s.shown(at: nil)
+        XCTAssertNil(s.address, "an answer coming in has no address")
+        XCTAssertEqual(s.backList, ["/a"], "but back is where it was asked")
+        await s.goBack()
+        XCTAssertEqual(s.address, "/a")
+        s.shown(at: Session.address(ui: "inspect", state: ["path": "a b"]))
+        XCTAssertEqual(s.address, "/ui/inspect?path=a%20b")
+        XCTAssertEqual(s.backList, ["/a"])
+        await s.goBack()
+        await s.goForward()
+        XCTAssertEqual(queried, ["path": "a b"], "the state read back from the address")
+        XCTAssertEqual(s.address, "/ui/inspect?path=a%20b")
+        XCTAssertEqual(s.query, [:], "the query is the navigation's only")
+        await s.follow("/ui/browse?entity=x#here")
+        XCTAssertEqual(s.address, "/ui/browse?entity=x#here", "a followed address keeps its query")
+        XCTAssertEqual(queried, ["entity": "x"])
     }
 
     /// Open in New Window: where the application can open windows, a window at the

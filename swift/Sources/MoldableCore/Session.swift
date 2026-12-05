@@ -79,17 +79,17 @@ public final class Session {
     /// address bar would say it: what a link followed went to, or where the route table
     /// shows a command that ran (`co.fwoar.moldable-native.loop/executed`). Nil before
     /// anything is shown, or when what is shown has no address.
-    public private(set) var address: String?
+    public internal(set) var address: String?
     /// Opens an address in a new window (the application's: SwiftUI's `openWindow`):
     /// what `open-window` does. Nil where there is only one window (a phone), and the
     /// address is then followed here.
     @ObservationIgnored public var openWindow: (@MainActor (String) -> Void)?
     /// The addresses shown before this one, the most recent last; and those gone back
     /// from, to go forward to again.
-    public private(set) var backList: [String] = []
-    public private(set) var forwardList: [String] = []
+    public internal(set) var backList: [String] = []
+    public internal(set) var forwardList: [String] = []
     /// The name of the application's frame document, for `loadFrame` to try again.
-    private var frameName: String?
+    var frameName: String?
     /// Which redraw is the latest: an answer to an earlier one is dropped.
     private var generation = 0
     /// Counts what changes the address (an address followed, a command with a route): one
@@ -98,9 +98,17 @@ public final class Session {
     /// navigation begins, and at nothing else (not a redraw, not a retry): a view that
     /// must show what the reader went to — a phone's split view, its page column —
     /// follows this, and nothing else.
-    public private(set) var navigation = 0
-    /// Where the address being followed really is, if its effect said (`replaceAddress`).
-    @ObservationIgnored private var replaced: String?
+    public internal(set) var navigation = 0
+    /// Where the address being followed really is, if its effect said (`shown(at:)`).
+    @ObservationIgnored var replaced: String?
+    /// Whether an address is being followed (`go`), and whether a command's effect has
+    /// said where what it shows is (`shown(at:)`), so its route's address is not written.
+    @ObservationIgnored var following = false
+    @ObservationIgnored var placed = false
+    /// The query of the address being followed ({name: value}, decoded): the state a
+    /// UI's address carries (`/ui/inspect?path=…`), as the browser reads it. Empty
+    /// outside a navigation.
+    public internal(set) var query: [String: String] = [:]
     /// An object the command loop wants and was not given: it is pointed at
     /// (`accepting` names its type, and a gesture answers it). Nil at the top level,
     /// where gestures run commands.
@@ -132,16 +140,6 @@ public final class Session {
 
     /// Say something under the UI (what the application could not do here).
     public func say(_ text: String) { notice = text }
-
-    /// Show a tree the application made itself (what it draws with no document:
-    /// the wiki's gallery of its UIs), in place of the UI shown.
-    public func present(_ made: PaneTree) {
-        generation += 1
-        answers = [:]
-        tree = made
-        fragment = nil
-        forgetReading()
-    }
 
     public init(transport: Transport, core: Core, cache: OfflineCache? = nil) {
         self.transport = transport
@@ -294,12 +292,13 @@ public final class Session {
             }
             if let next = out["state"] { state = next }
             notice = nil
+            placed = false
             var shown = false
             for effect in out["effects"]?.array ?? [] {
                 shown = await perform(effect) || shown
             }
             if out["changed"]?.bool == true && !shown { await redraw() }
-            if !fromAddress, mine == navigation { addressed(command, given: given, table: table) }
+            if !fromAddress, mine == navigation, !placed { addressed(command, given: given, table: table) }
         } catch {
             notice = plainly(error)
         }
@@ -314,12 +313,13 @@ public final class Session {
         switch what {
         case "show-ui":
             if let name = arg?.text, !name.isEmpty {
-                await show(name.hasPrefix("=") ? String(name.dropFirst()) : name)
+                await show(name.hasPrefix("=") ? String(name.dropFirst()) : name, state: queryState)
                 return true
             }
         case "inspect":
             if let object = arg?["object"]?.string, uis.contains(where: { $0.name == "inspect" }) || uis.isEmpty {
                 await show("inspect", state: ["path": .string(object)])
+                shown(at: Session.address(ui: "inspect", state: ["path": object]))
                 return true
             }
         case "navigate":
@@ -449,89 +449,6 @@ extension Session {
         }
     }
 
-    /// Follow a link in what is drawn: an address inside the application goes through
-    /// its route table to the command it runs, through the one loop (as the browser's
-    /// router does), and becomes the address shown, the one before it kept to go back
-    /// to; a link to a place in what is shown (`#id`) is pointed at, nothing run.
-    /// -> false for an address outside the application (the host opens it).
-    @discardableResult
-    public func follow(_ href: String) async -> Bool {
-        if href.hasPrefix("#") {
-            point(at: String(href.dropFirst()).removingPercentEncoding ?? String(href.dropFirst()))
-            return true
-        }
-        guard let url = URL(string: href, relativeTo: URL(string: "app:/")) else { return false }
-        if let scheme = URL(string: href)?.scheme, scheme != "app" { return false }
-        let path = url.path.isEmpty ? "/" : url.path
-        let shownAt = path + (url.fragment.map { "#" + $0 } ?? "")
-        let previous = address
-        guard await go(to: shownAt) else { return true }
-        if let previous, previous != shownAt {
-            backList.append(previous)
-            forwardList = []
-        }
-        return true
-    }
-
-    /// Where what an address showed really is, said by the effect that showed it (as the
-    /// browser's `history.replaceState`): a note's address (`/ann:<id>`) is its page's, at
-    /// the note. The address being followed becomes this one, with no step of its own in
-    /// the history; outside a navigation it changes nothing.
-    public func replaceAddress(_ shownAt: String) { replaced = shownAt }
-
-    /// Back to the address shown before this one -> whether there was one.
-    @discardableResult
-    public func goBack() async -> Bool {
-        guard let previous = backList.popLast() else { return false }
-        if let address { forwardList.append(address) }
-        await go(to: previous)
-        return true
-    }
-
-    /// Forward to the address gone back from -> whether there was one.
-    @discardableResult
-    public func goForward() async -> Bool {
-        guard let next = forwardList.popLast() else { return false }
-        if let address { backList.append(address) }
-        await go(to: next)
-        return true
-    }
-
-    /// Show what an address shows (a path, and a fragment to point at), by the route
-    /// table: it becomes the address shown. -> whether something was run.
-    @discardableResult
-    private func go(to shownAt: String) async -> Bool {
-        if frame == nil, let frameName { await loadFrame(frameName) }
-        guard let url = URL(string: shownAt, relativeTo: URL(string: "app:/")) else { return false }
-        let path = (url.path.isEmpty ? "/" : url.path)
-        // before any UI is shown, the frame's own command table (its router's commands)
-        guard let frame, let table = commandTable else {
-            notice = "no route table to follow \(shownAt) by"
-            return false
-        }
-        do {
-            guard let command = try core.address(table: table, frame: frame, path: path) else {
-                notice = "nothing is at \(path)"
-                return false
-            }
-            navigation += 1
-            let mine = navigation
-            replaced = nil
-            await run(command, table: table, fromAddress: true)
-            guard mine == navigation else { return false }
-            let shown = replaced ?? shownAt
-            replaced = nil
-            address = shown
-            // a fragment is kept as written (encoded) in the address, and pointed at decoded
-            if let fragment = URL(string: shown, relativeTo: URL(string: "app:/"))?.fragment {
-                point(at: fragment.removingPercentEncoding ?? fragment)
-            }
-            return true
-        } catch {
-            notice = plainly(error)
-            return false
-        }
-    }
 }
 
 extension Session {
@@ -564,5 +481,21 @@ extension Session {
             forwardList = []
         }
         address = path
+    }
+}
+
+extension Session {
+    /// Show a tree the application made itself (what it draws with no document:
+    /// the wiki's gallery of its UIs), in place of the UI shown.
+    public func present(_ made: PaneTree) {
+        // no UI by name is shown now: nothing of the one before (its name, its state)
+        // is redrawn, titled or acted on
+        name = nil
+        state = [:]
+        generation += 1
+        answers = [:]
+        tree = made
+        fragment = nil
+        forgetReading()
     }
 }
