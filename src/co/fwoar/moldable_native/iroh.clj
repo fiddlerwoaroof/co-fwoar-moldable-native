@@ -29,12 +29,14 @@
   names (an unsigned argument), so they are called by reflection, by name."
   (:refer-clojure :exclude [await])
   (:require [clojure.string :as str])
-  (:import (computer.iroh EndpointAddr EndpointBuilder EndpointId EndpointTicket RelayMode SecretKey)
+  (:import (computer.iroh EndpointAddr EndpointBuilder EndpointId EndpointTicket HomeRelayCallback RelayMode
+                          SecretKey WatchHandle)
            (java.io ByteArrayInputStream ByteArrayOutputStream File InputStream)
            (java.lang.reflect InvocationTargetException Method)
            (java.nio.charset StandardCharsets)
            (java.nio.file Files)
            (java.util.concurrent CompletableFuture ExecutionException)
+           (kotlin Unit)
            (kotlin.coroutines Continuation CoroutineContext)
            (kotlinx.coroutines Dispatchers)
            (kotlin.coroutines.intrinsics IntrinsicsKt)))
@@ -109,11 +111,19 @@
     (await b "bind")))
 
 (defn id-ticket
-  "A ticket naming only an endpoint id: a device finds how to reach it by n0's
-  discovery. What `wiki pair` shows, made with no endpoint bound."
-  [id]
-  (str (.fromAddr EndpointTicket/Companion
-                  (EndpointAddr. (.fromString EndpointId/Companion ^String id) nil []))))
+  "A ticket naming an endpoint id and, if it is known, the relay the endpoint is at
+  home on — no address: a device goes to the relay at once, and finds the rest by n0's
+  discovery (with no relay, only by discovery, which can be slow to answer off the
+  endpoint's own network). What `wiki pair` shows, made with no endpoint bound."
+  ([id] (id-ticket id nil))
+  ([id relay]
+   (str (.fromAddr EndpointTicket/Companion
+                   (EndpointAddr. (.fromString EndpointId/Companion ^String id) (not-empty relay) [])))))
+
+(defn relay-of
+  "The relay a ticket names, or nil."
+  [ticket]
+  (not-empty (.relayUrl (.endpointAddr (.fromString EndpointTicket/Companion ^String ticket)))))
 
 (defn ticket
   "An endpoint's ticket (its id and how to reach it), as text."
@@ -239,12 +249,25 @@
                    (catch Throwable _ nil))))
         (recur)))))
 
+(defn- watch-relay
+  "Tell `f` the relay `ep` is at home on, now if it has one and whenever it changes
+  (on a thread of its own, never the native library's) -> the watch, to close."
+  ^WatchHandle [ep f]
+  (when-let [r (not-empty (.relayUrl ^EndpointAddr (invoke ep "addr")))] (f r))
+  (invoke ep "watchHomeRelay"
+          (reify HomeRelayCallback
+            (onChange [_ relays _]
+              (when-let [r (not-empty (first relays))] (.start (Thread/ofVirtual) ^Runnable (fn [] (f r))))
+              Unit/INSTANCE))))
+
 (defn serve!
   "Serve `handler` over Iroh -> {:id :ticket :endpoint :stop (fn [])}. opts: :handler,
   :authorize (fn [endpoint-id] -> {:token} or nil), :open (paths an unknown endpoint
-  may ask: pairing), :secret-key, :bind, :preset (see `endpoint`)."
-  [{:keys [preset] :as opts}]
-  (let [ep (endpoint (assoc opts :alpns [alpn] :preset (or preset :local)))]
+  may ask: pairing), :secret-key, :bind, :preset (see `endpoint`), :on-relay (fn [url]:
+  the relay the endpoint is at home on, when it is known and whenever it changes)."
+  [{:keys [preset on-relay] :as opts}]
+  (let [ep    (endpoint (assoc opts :alpns [alpn] :preset (or preset :local)))
+        watch (when on-relay (watch-relay ep on-relay))]
     (spawn (fn []
              (loop []
                (when-let [incoming (try (await ep "acceptNext") (catch Throwable _ nil))]
@@ -255,7 +278,10 @@
     {:id       (str (invoke ep "id"))
      :ticket   (ticket ep)
      :endpoint ep
-     :stop     (fn [] (try (await ep "shutdown") (catch Throwable _ nil)) (.close ^java.lang.AutoCloseable ep))}))
+     :stop     (fn []
+                 (when watch (try (await watch "stop") (catch Throwable _ nil)) (.close watch))
+                 (try (await ep "shutdown") (catch Throwable _ nil))
+                 (.close ^java.lang.AutoCloseable ep))}))
 
 ;; ------------------------------------------------------------ asking
 

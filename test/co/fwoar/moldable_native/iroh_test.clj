@@ -36,7 +36,15 @@
   (let [id (iroh/endpoint-id (iroh/secret-key))
         t  (iroh/id-ticket id)]
     (is (re-matches #"endpoint[a-z0-9]+" t))
-    (is (= id (str (.id (.endpointAddr (.fromString computer.iroh.EndpointTicket/Companion ^String t))))))))
+    (is (= id (str (.id (.endpointAddr (.fromString computer.iroh.EndpointTicket/Companion ^String t))))))
+    (is (nil? (iroh/relay-of t)))
+    (testing "and, if it is known, the relay it is at home on"
+      (let [r "https://use1-1.relay.n0.iroh-canary.iroh.link./"
+            t (iroh/id-ticket id r)]
+        (is (= r (iroh/relay-of t)))
+        (is (= id (str (.id (.endpointAddr (.fromString computer.iroh.EndpointTicket/Companion ^String t))))))
+        (is (= t (iroh/id-ticket id r)) "the same each time")
+        (is (= (iroh/id-ticket id) (iroh/id-ticket id "")) "an empty relay is none")))))
 
 (deftest who-is-given-which-token
   (let [opts {:handler echo :open ["/api/pair"]
