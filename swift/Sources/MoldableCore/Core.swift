@@ -76,6 +76,11 @@ public final class Core {
         host.setObject(block, forKeyedSubscript: name as NSString)
     }
 
+    /// What the application's core offers its port beyond the framework's own (its
+    /// `offer!`: the wiki's formula as MathML), given strings -> its answer, or nil
+    /// where it offers nothing by that name.
+    public func offered(_ name: String, _ args: [String]) throws -> String? { try string("offered", [name] + args) }
+
     /// The graph to draw over: a snapshot as the server writes one ({db, schema}).
     public func load(snapshot: String) throws { _ = try call("load", [snapshot]) }
 
@@ -194,4 +199,10 @@ public final class Core {
         let tree = try json("acceptPanes", [command, supplied.serialized])
         return tree.isNull ? nil : tree
     }
+}
+
+extension Session {
+    /// What the application's core offers beyond the framework's own (`Core.offered`):
+    /// the wiki's, a formula as MathML -> its answer, or nil.
+    public func offered(_ name: String, _ args: [String]) -> String? { try? core.offered(name, args) }
 }

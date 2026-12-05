@@ -198,6 +198,23 @@
   [table frame command given]
   (out (loop/executed (in table) (routes/of-document (ui/parse frame)) (in command) (in given))))
 
+(defonce ^:private offers (atom {}))
+
+(defn offer!
+  "What an application's core offers its port beyond the framework's own (the wiki's:
+  a formula's MathML): `f`, strings in and a string (or nil) out, called by the port
+  as `moldableCore.offered(name, ...args)`."
+  [name f]
+  (swap! offers assoc name f))
+
+(defn ^:export offered
+  "The application's offer `name` (offer!) given the rest of the arguments -> its
+  answer, or null where nothing is offered by that name."
+  [name & args]
+  (if-let [f (get @offers name)]
+    (apply f args)
+    nil))
+
 (defn install!
   "Leave the core's object on the global, `moldableCore` (see the namespace's doc)."
   []
@@ -218,4 +235,5 @@
              :applicable applicable
              :inherit    inherit
              :address    address
-             :executed   executed}))
+             :executed   executed
+             :offered    offered}))

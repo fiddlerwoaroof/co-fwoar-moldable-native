@@ -183,7 +183,7 @@ struct MarkdownBlock: View {
             switch node.markdownTag {
             case "h":
                 let level = Int(attrs["level"]?.number ?? 1)
-                Text(ctx.inline(children))
+                FigureText.text(ctx.inline(children))
                     .font(MarkdownBlock.headingFont(level))
                     .padding(.top, level <= 2 ? 8 : 4)
                     .accessibilityAddTraits(.isHeader)
@@ -279,7 +279,7 @@ struct MarkdownTable: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     GridRow {
                         ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
-                            Text(ctx.inline(cell.markdownChildren))
+                            FigureText.text(ctx.inline(cell.markdownChildren))
                                 .fontWeight(row.head ? .semibold : .regular)
                                 .multilineTextAlignment(MarkdownTable.alignment(cell))
                                 .frame(maxWidth: 360, alignment: MarkdownTable.frameAlignment(cell))

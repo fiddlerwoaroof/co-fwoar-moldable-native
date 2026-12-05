@@ -57,20 +57,13 @@ struct SelectableProse: UIViewRepresentable {
         let out = NSMutableAttributedString()
         let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
         for run in text.runs {
+            if let figure = run.attributes[InlineFigureAttribute.self] {
+                out.append(attachment(figure, color: setBack ? .secondaryLabel : .label))
+                continue
+            }
             let piece = String(text[run.range].characters)
             let intent = run.inlinePresentationIntent ?? []
-            var font =
-                run.attributes[AttributeScopes.SwiftUIAttributes.FontAttribute.self] == .caption2
-                ? UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits) : body
-            if intent.contains(.code) {
-                font = UIFont.monospacedSystemFont(ofSize: font.pointSize * 0.94, weight: .regular)
-            }
-            var symbolic: UIFontDescriptor.SymbolicTraits = []
-            if intent.contains(.stronglyEmphasized) { symbolic.insert(.traitBold) }
-            if intent.contains(.emphasized) { symbolic.insert(.traitItalic) }
-            if !symbolic.isEmpty, let d = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(symbolic)) {
-                font = UIFont(descriptor: d, size: font.pointSize)
-            }
+            let font = font(run, intent: intent, body: body, traits: traits)
             var attrs: [NSAttributedString.Key: Any] = [
                 .font: font, .foregroundColor: setBack ? UIColor.secondaryLabel : UIColor.label,
             ]
@@ -87,6 +80,34 @@ struct SelectableProse: UIViewRepresentable {
             if let url = run.link { attrs[.link] = url }
             out.append(NSAttributedString(string: piece, attributes: attrs))
         }
+        return out
+    }
+
+    /// A run's face: the body's (a note's number smaller), its code, emphasis and weight.
+    static func font(_ run: AttributedString.Runs.Run, intent: InlinePresentationIntent, body: UIFont, traits: UITraitCollection) -> UIFont
+    {
+        var font =
+            run.attributes[AttributeScopes.SwiftUIAttributes.FontAttribute.self] == .caption2
+            ? UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits) : body
+        if intent.contains(.code) {
+            font = UIFont.monospacedSystemFont(ofSize: font.pointSize * 0.94, weight: .regular)
+        }
+        var symbolic: UIFontDescriptor.SymbolicTraits = []
+        if intent.contains(.stronglyEmphasized) { symbolic.insert(.traitBold) }
+        if intent.contains(.emphasized) { symbolic.insert(.traitItalic) }
+        if !symbolic.isEmpty, let d = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(symbolic)) {
+            font = UIFont(descriptor: d, size: font.pointSize)
+        }
+        return font
+    }
+
+    /// A figure in the text: its image as a mask in the text's colour, on the baseline.
+    static func attachment(_ figure: InlineFigure, color: UIColor) -> NSAttributedString {
+        let attachment = NSTextAttachment()
+        attachment.image = UIImage(cgImage: figure.image, scale: figure.scale, orientation: .up).withRenderingMode(.alwaysTemplate)
+        attachment.bounds = CGRect(x: 0, y: -figure.descent, width: figure.width, height: figure.height)
+        let out = NSMutableAttributedString(attachment: attachment)
+        out.addAttributes([.foregroundColor: color], range: NSRange(location: 0, length: out.length))
         return out
     }
 

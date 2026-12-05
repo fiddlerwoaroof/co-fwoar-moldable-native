@@ -14,7 +14,7 @@ struct PreviewingText: View {
         if pane.manager.preview != nil, #available(macOS 15, iOS 18, *) {
             HoverPreviewText(text: text, pane: pane)
         } else {
-            Text(text)
+            FigureText.text(text)
         }
     }
 }
@@ -55,6 +55,7 @@ struct HoverPreviewText: View {
     /// The text, each presentation's link carrying its mark.
     static func marked(_ text: AttributedString) -> Text {
         text.runs.reduce(Text("")) { out, run in
+            if let figure = run.attributes[InlineFigureAttribute.self] { return out + figure.text }
             let piece = Text(AttributedString(text[run.range]))
             guard let url = run.link, PresentationLink.presentation(in: url) != nil else { return out + piece }
             return out + piece.customAttribute(LinkMark(url: url))
