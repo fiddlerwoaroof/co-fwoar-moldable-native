@@ -33,6 +33,37 @@ final class IrohTests: XCTestCase {
         XCTAssertThrowsError(try PairingCode("not json"))
     }
 
+    func testAServerIsReachedByWayOfTheRelayLastFound() throws {
+        let key = SecretKey.generate()
+        let id = key.public().description
+        let home = "https://use1-1.relay.n0.iroh.link./"
+        let moved = "https://euc1-1.relay.n0.iroh.link./"
+        let bare = try IrohServer(id)
+        XCTAssertNil(bare.relay)
+        XCTAssertEqual(bare.via(nil), bare)
+        let viaHome = bare.via(home)
+        XCTAssertEqual(viaHome.id, id)
+        XCTAssertEqual(viaHome.relay, home)
+        XCTAssertEqual(viaHome.via(home), viaHome, "the relay it names already")
+        // a ticket's direct addresses are kept when its relay changes
+        let ticket = try IrohServer(
+            EndpointTicket.fromAddr(addr: EndpointAddr(id: key.public(), relayUrl: home, addresses: ["127.0.0.1:4433"])).description)
+        let viaMoved = ticket.via(moved)
+        XCTAssertEqual(viaMoved.relay, moved)
+        XCTAssertEqual(try viaMoved.address().directAddresses(), ["127.0.0.1:4433"])
+
+        let suite = "moldable-iroh-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let memory = RelayMemory(defaults: defaults)
+        XCTAssertEqual(memory.reach(ticket), ticket, "nothing remembered: the ticket as it is")
+        memory.remember(moved, for: id)
+        XCTAssertEqual(memory.relay(for: id), moved)
+        XCTAssertEqual(memory.reach(ticket).relay, moved, "the relay last found, over the ticket's")
+        XCTAssertEqual(memory.reach(bare).relay, moved)
+        XCTAssertNil(memory.relay(for: SecretKey.generate().public().description), "another server's is not this one's")
+    }
+
     func testADevicesIDIsItsKeysPublicHalf() throws {
         let key = SecretKey.generate()
         XCTAssertEqual(try DeviceKey.endpointID(key.toBytes()), key.public().description)

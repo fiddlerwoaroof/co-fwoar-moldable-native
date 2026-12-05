@@ -40,6 +40,44 @@ public struct IrohServer: Sendable, Hashable, Codable {
 
     /// The server's endpoint id.
     public var id: String { (try? address().id().description) ?? "" }
+
+    /// The relay the server was at home on when this was written, if it says.
+    public var relay: String? { (try? address())?.relayUrl().flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// The same server, reached by way of `relay` (its other addresses kept), or itself
+    /// where that is no relay or the one it names already.
+    public func via(_ relay: String?) -> IrohServer {
+        guard let relay, !relay.isEmpty, relay != self.relay, let addr = try? address(),
+            let ticket = try? EndpointTicket.fromAddr(
+                addr: EndpointAddr(id: addr.id(), relayUrl: relay, addresses: addr.directAddresses())),
+            let server = try? IrohServer(ticket.description)
+        else { return self }
+        return server
+    }
+}
+
+/// The relay each server was last reached by way of, kept on the device: a server's home
+/// relay may change after its ticket was scanned, and the relay a good connection found
+/// is the one to try first next time.
+public struct RelayMemory: @unchecked Sendable {
+    let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    private func key(_ id: String) -> String { "co.fwoar.moldable.iroh.relay.\(id)" }
+
+    /// The relay the server with this endpoint id was last reached by, or nil.
+    public func relay(for id: String) -> String? {
+        defaults.string(forKey: key(id)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    public func remember(_ relay: String, for id: String) {
+        guard !id.isEmpty, !relay.isEmpty else { return }
+        defaults.set(relay, forKey: key(id))
+    }
+
+    /// The server, by way of the relay it was last reached by, if one is remembered.
+    public func reach(_ server: IrohServer) -> IrohServer { server.via(relay(for: server.id)) }
 }
 
 /// What `wiki pair` shows as a QR code: the server, and a token that pairs one
@@ -111,14 +149,21 @@ public actor IrohExchange: HTTPExchange {
     let network: Network
     /// The most an answer may be (a graph snapshot is the largest).
     let limit: UInt32
+    /// Told the relay the server is at home on, after a connection is made, when it is not
+    /// the one the server's address named.
+    let onRelay: (@Sendable (String) -> Void)?
     private var endpoint: Endpoint?
     private var connection: Connection?
 
-    public init(server: IrohServer, key: Data, network: Network = .n0, limit: UInt32 = 512 * 1024 * 1024) {
+    public init(
+        server: IrohServer, key: Data, network: Network = .n0, limit: UInt32 = 512 * 1024 * 1024,
+        onRelay: (@Sendable (String) -> Void)? = nil
+    ) {
         self.server = server
         self.key = key
         self.network = network
         self.limit = limit
+        self.onRelay = onRelay
     }
 
     func connected() async throws -> Connection {
@@ -152,6 +197,13 @@ public actor IrohExchange: HTTPExchange {
             return first
         }
         connection = made
+        if let onRelay {
+            let named = address.relayUrl()
+            let id = address.id()
+            Task {
+                if let relay = await ep.remoteAddr(id: id)?.relayUrl(), !relay.isEmpty, relay != named { onRelay(relay) }
+            }
+        }
         return made
     }
 
@@ -212,10 +264,13 @@ public actor IrohExchange: HTTPExchange {
 public enum IrohTransport {
     /// A transport to a server over Iroh. No token: the server gives a paired
     /// device's requests its own, chosen by the endpoint the connection proves.
-    public static func make(server: IrohServer, key: Data, network: IrohExchange.Network = .n0) -> HTTPTransport {
+    public static func make(
+        server: IrohServer, key: Data, network: IrohExchange.Network = .n0,
+        onRelay: (@Sendable (String) -> Void)? = nil
+    ) -> HTTPTransport {
         HTTPTransport(
             base: URL(string: "http://iroh")!,
-            exchange: IrohExchange(server: server, key: key, network: network))
+            exchange: IrohExchange(server: server, key: key, network: network, onRelay: onRelay))
     }
 
     /// Pair with the server a code names: present its token, once, to
