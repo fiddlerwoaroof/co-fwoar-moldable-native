@@ -16,6 +16,7 @@ import AppKit
 /// | a right click, a long press | `menu` (the context menu) |
 /// | a click or tap where select does nothing | `menu`, as a popover: a finger's route |
 /// | hovering (the Mac) | the pointer's line, as the tooltip |
+/// | dragged and let go on another presentation | `drop` (its translator: what is dragged, where) |
 ///
 /// While an argument is wanted (pointing), only what answers it is sensitive.
 public struct PresentationView: View {
@@ -68,6 +69,10 @@ public struct PresentationView: View {
         }
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .disabled(!sensitive)
+        // it can be dragged (to anything else, as its title); and dropped on, where a
+        // drop translator says something may be
+        .draggable(PresentationItem(presentation))
+        .modifier(DropTarget(presentation: presentation, ctx: ctx))
         .help(session.pointerLine(on: presentation) ?? presentation["type"]?.string ?? "")
         .contextMenu { MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given) }
         .popover(isPresented: $menuShown) {

@@ -124,6 +124,17 @@
   [table tested p g context]
   (out (loop/gesture (in table) (in (or tested "{}")) (in p) g context)))
 
+(defn ^:export drop-hit
+  "JSON strings in, JSON out: what dropping one presentation on another runs (or
+  null)."
+  [table tested dragged target]
+  (out (loop/drop-hit (in table) (in (or tested "{}")) (in dragged) (in target))))
+
+(defn ^:export drop-target
+  "JSON strings in, a boolean out: might something be dropped on this presentation?"
+  [table p]
+  (loop/drop-target? (in table) (in p)))
+
 (defn ^:export menu
   "JSON strings in, JSON out: the menu a presentation raises, in an input context,
   its gestures in the port's words (JSON {gesture words}, or null)."
@@ -196,6 +207,8 @@
              :panes      panes
              :panesJSON  panes-json
              :gesture    gesture
+             :dropHit    drop-hit
+             :dropTarget drop-target
              :menu       menu
              :pointerDoc pointer-doc
              :acceptPrompt accept-prompt

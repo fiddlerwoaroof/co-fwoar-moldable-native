@@ -89,6 +89,30 @@ extension Session {
         }
     }
 
+    /// Whether something might be dropped on a presentation: where a drop is offered.
+    public func dropTarget(_ presentation: JSON) -> Bool {
+        guard let table = commandTable else { return false }
+        return remembered("drop-target|\(presentation.serialized)") {
+            .bool((try? core.dropTarget(table: table, presentation)) ?? false)
+        }?.bool ?? false
+    }
+
+    /// What dropping `dragged` on `target` would run: {"command" "doc"}, or nil.
+    public func dropHit(_ dragged: JSON, onto target: JSON) -> JSON? {
+        guard let table = commandTable else { return nil }
+        return try? core.dropHit(table: table, tested: tested, dragged: dragged, onto: target)
+    }
+
+    /// One presentation dropped on another: the drop translator's command, run with
+    /// what was dragged as "object" and what it was dropped on as "target" -> whether
+    /// anything applied (nothing runs while an argument is pointed at).
+    @discardableResult
+    public func drop(_ dragged: JSON, onto target: JSON, given extra: [String: JSON] = [:]) async -> Bool {
+        guard wanted == nil, let command = dropHit(dragged, onto: target)?["command"] else { return false }
+        await run(command, given: extra.merging(["object": dragged, "target": target]) { _, new in new })
+        return true
+    }
+
     /// What a gesture on a presentation would run, in words.
     public func pointerDoc(_ gesture: String, on presentation: JSON) -> String? {
         hit(gesture, on: presentation)?["doc"]?.string

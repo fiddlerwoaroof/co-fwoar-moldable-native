@@ -61,6 +61,20 @@
   ([table tested p g context]
    (some-> (first (interact/applicable (env table tested context nil) (presentation p) g)) hit)))
 
+(defn drop-hit
+  "What letting presentation `dragged` go on presentation `target` runs: the best
+  :drop translator for the two -> {\"command\" \"translator\" \"doc\"}, or nil when
+  the target is no place to drop it. The host runs the command with `dragged` as
+  \"object\" and `target` as \"target\"."
+  [table tested dragged target]
+  (some-> (first (interact/drops (env table tested) (presentation dragged) (presentation target))) hit))
+
+(defn drop-target?
+  "Is presentation `p` a place something might be dropped (a :drop translator names
+  one of its types)? Where a port offers a drop at all."
+  [table p]
+  (interact/drop-target? table (presentation p)))
+
 (defn menu
   "The menu a presentation raises (a right click; a long press): one entry per
   command some translator offers -> [{\"command\" \"translator\" \"doc\" \"label\"

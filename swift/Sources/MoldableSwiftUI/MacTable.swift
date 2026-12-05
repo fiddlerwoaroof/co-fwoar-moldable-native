@@ -2,6 +2,7 @@
 import AppKit
 import MoldableCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 // A table pane on the Mac, drawn by AppKit's table: its columns made from the pane,
 // sortable, resizable and remembered (per set of columns); each cell the same
@@ -12,7 +13,7 @@ import SwiftUI
 
 /// The pasteboard's kind for an object of the framework, as JSON (its presentation):
 /// what a row or a presentation dragged carries, and what a drop gives its command.
-public let presentationPasteboardType = NSPasteboard.PasteboardType("co.fwoar.moldable.presentation")
+public let presentationPasteboardType = NSPasteboard.PasteboardType(UTType.moldablePresentation.identifier)
 
 struct MacTable: NSViewRepresentable {
     let columns: [JSON]

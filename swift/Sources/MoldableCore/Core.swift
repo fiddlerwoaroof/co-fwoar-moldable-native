@@ -102,6 +102,19 @@ public final class Core {
         return hit.isNull ? nil : hit
     }
 
+    /// What dropping one presentation on another runs: {"command" "doc" …}, or nil
+    /// where the target is no place to drop it.
+    public func dropHit(table: JSON, tested: JSON = [:], dragged: JSON, onto target: JSON) throws -> JSON? {
+        let hit = try json("dropHit", [table.serialized, tested.serialized, dragged.serialized, target.serialized])
+        return hit.isNull ? nil : hit
+    }
+
+    /// Might something be dropped on this presentation (a drop translator names one of
+    /// its types)?
+    public func dropTarget(table: JSON, _ presentation: JSON) throws -> Bool {
+        try call("dropTarget", [table.serialized, presentation.serialized]).toBool()
+    }
+
     /// The menu a presentation raises: [{"command" "label" ["gesture"] …}], best first,
     /// each entry's gesture in the port's words (`words`: {gesture words}).
     public func menu(

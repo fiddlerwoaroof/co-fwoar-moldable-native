@@ -1,5 +1,6 @@
 import MoldableCore
 import SwiftUI
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import MoldableSwiftUI
@@ -58,5 +59,37 @@ final class FormTests: XCTestCase {
         XCTAssertEqual(fields["kind"], "value", "else what it was drawn with")
         XCTAssertEqual(fields["many"], .bool(true), "a switch is true or false")
         XCTAssertNil(Gadget(["class": "push-button", "activate": ["x"]]).sending { _ in nil }, "a button with no form sends none")
+    }
+}
+
+final class DropTests: XCTestCase {
+    /// What a drop runs is the core's: the :drop translator for what is dragged and where
+    /// it is let go, as the browser finds it.
+    func testADropRunsWhatItsTranslatorSays() throws {
+        let core = try Core()
+        let table: JSON = [
+            "root": "entity", "types": ["person": ["entity"], "place": ["entity"]],
+            "commands": ["visit": ["doc": "Visit", "args": [["who", "person"], ["where", "place"]]]],
+            "translators": [
+                [
+                    "id": 0, "from": "person", "onto": "place", "to": "command", "gesture": "drop", "priority": 0,
+                    "command": ["visit", "object", "target"], "doc": "Visit",
+                ]
+            ],
+        ]
+        let grace: JSON = ["type": "person", "object": "grace", "title": "Grace Hopper"]
+        let london: JSON = ["type": "place", "object": "london", "title": "London"]
+        XCTAssertEqual(try core.dropHit(table: table, dragged: grace, onto: london)?["command"], ["visit", "object", "target"])
+        XCTAssertNil(try core.dropHit(table: table, dragged: london, onto: grace), "nothing takes a place on a person")
+        XCTAssertTrue(try core.dropTarget(table: table, london))
+        XCTAssertFalse(try core.dropTarget(table: table, grace), "a drop is offered only where one is taken")
+    }
+
+    /// A presentation dragged carries itself, and is read back as itself.
+    func testAPresentationDraggedIsCarriedAsItself() async throws {
+        let p: JSON = ["type": "person", "object": "grace", "title": "Grace Hopper", "eid": 4]
+        let data = Data(p.serialized.utf8)
+        XCTAssertEqual(try JSON.parse(String(decoding: data, as: UTF8.self)), p)
+        XCTAssertEqual(UTType.moldablePresentation.identifier, "co.fwoar.moldable.presentation")
     }
 }

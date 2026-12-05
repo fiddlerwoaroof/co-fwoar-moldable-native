@@ -27,6 +27,13 @@
       (is (= ["open" "object"] (get (loop/gesture t {} london "select") "command"))))
     (testing "a plain value is not an entity: nothing applies to it"
       (is (nil? (loop/gesture t {} year "select"))))
+    (testing "a drop: what the :drop translator for the two runs, where one says a drop is taken"
+      (let [t (update t "translators" conj {"id" 99 "from" "person" "onto" "place" "to" "command" "gesture" "drop"
+                                            "priority" 0 "command" ["visit" "object" "target"] "doc" "Visit"})]
+        (is (= {"command" ["visit" "object" "target"] "translator" 99 "doc" "Visit"} (loop/drop-hit t {} grace london)))
+        (is (nil? (loop/drop-hit t {} london grace)) "a place dropped on a person: nothing takes it")
+        (is (loop/drop-target? t london))
+        (is (not (loop/drop-target? t grace)))))
     (testing "the menu: one entry per command, best first, with the gesture that also runs it"
       (let [m (loop/menu t {} grace)]
         (is (= "pick" (first (get (first m) "command"))))
