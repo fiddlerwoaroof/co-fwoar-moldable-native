@@ -256,11 +256,17 @@ struct TablePane: View {
         if rows.isEmpty {
             Text("no results").foregroundStyle(.secondary)
         } else {
+            #if os(macOS)
+            // AppKit's table: sorted, resized, typed into, dragged from
+            MacTable(columns: columns, rows: rows, ctx: ctx)
+                .frame(height: MacTable.height(rows: rows.count))
+            #else
             // a grid where the box is wide enough for it; else a card per row (a phone)
             ViewThatFits(in: .horizontal) {
                 grid(columns, rows).fixedSize(horizontal: true, vertical: false)
                 cards(columns, rows)
             }
+            #endif
         }
     }
 
