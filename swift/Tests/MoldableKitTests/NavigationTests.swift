@@ -108,11 +108,13 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(s.address, "/c", "a replacement holds for its own navigation only")
     }
 
-    /// What is shown with no address of its own leaves nothing of the UI before it to be
-    /// redrawn or acted on; a command with no route that shows something is a step in the
-    /// history all the same; and a UI's state travels in its address, read back when the
-    /// address is followed.
-    func testWhatIsShownWithoutARouteIsAStepAndAUIsStateIsInItsAddress() async throws {
+    /// Only a command the route table has a row for is routing. One with no row shows
+    /// what it shows and leaves the address, the history and the navigation (what moves a
+    /// phone from the sidebar to the page) as they are; an effect saying where it is,
+    /// outside a routed command, changes nothing. A routed command run from a tap counts
+    /// as a navigation and writes its address. What is presented leaves nothing of the UI
+    /// before it, and a UI's state is read from the query of the address followed.
+    func testOnlyARoutedCommandIsRouting() async throws {
         let s = try await session()
         await s.show("own")
         s.frame = """
@@ -124,27 +126,33 @@ final class NavigationTests: XCTestCase {
             queried = s.query; return true
         }
         await s.follow("/a")
-        // (the frame's table, which a presented tree inherits in the app, is the shown UI's here)
+        let at = s.navigation
+        s.shown(at: "/elsewhere")
         s.present(PaneTree(["title": "Made", "root": ["tag": "made", "kind": "control"], "table": s.tree?.table ?? [:]]))
         XCTAssertNil(s.name, "no UI by name is shown")
         XCTAssertEqual(s.state, [:])
-        s.shown(at: nil)
-        XCTAssertNil(s.address, "an answer coming in has no address")
-        XCTAssertEqual(s.backList, ["/a"], "but back is where it was asked")
-        await s.goBack()
+        XCTAssertEqual(s.address, "/a", "what has no route is no address")
+        XCTAssertEqual(s.backList, [])
+        XCTAssertEqual(s.navigation, at, "nor a navigation")
+        s.frame = """
+            {:ui/title "Frame" :ui/layout [:router {:routes [["/{page*}" "show-page"]]}]}
+            """
+        await s.run(["show-ui", "=own"])
+        XCTAssertEqual(s.navigation, at, "a command with no row in the table is not routing")
         XCTAssertEqual(s.address, "/a")
-        s.shown(at: Session.address(ui: "inspect", state: ["path": "a b"]))
-        XCTAssertEqual(s.address, "/ui/inspect?path=a%20b")
+        await s.run(["show-page", "b"])
+        XCTAssertEqual(s.navigation, at + 1, "a routed command is a navigation")
+        XCTAssertEqual(s.address, "/b")
         XCTAssertEqual(s.backList, ["/a"])
-        await s.goBack()
-        await s.goForward()
-        XCTAssertEqual(queried, ["path": "a b"], "the state read back from the address")
-        XCTAssertEqual(s.address, "/ui/inspect?path=a%20b")
-        XCTAssertEqual(s.query, [:], "the query is the navigation's only")
+        XCTAssertNil(s.visit)
+        s.frame = """
+            {:ui/title "Frame" :ui/layout [:router {:routes [["/ui/{name}" "show-ui"] ["/{page*}" "show-page"]]}]}
+            """
         XCTAssertEqual(Session.queryItems(of: "/graph?q=%5B%3Afind+%3Fe%5D&in=a%20b&in=c"), ["q": "[:find ?e]", "in": "c"])
         await s.follow("/ui/browse?entity=x#here")
         XCTAssertEqual(s.address, "/ui/browse?entity=x#here", "a followed address keeps its query")
         XCTAssertEqual(queried, ["entity": "x"])
+        XCTAssertEqual(s.query, [:], "the query is the navigation's only")
     }
 
     /// Two navigations at once (a slow page, then another tapped): each reads its own
@@ -183,8 +191,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(s.backList, ["/start", "/fast?b=2"])
     }
 
-    /// Back from what had no address of its own to the page it was asked from is no step
-    /// back to that page itself; an address an effect replaced is not a step of its own.
+    /// An address an effect replaced with the one already shown is not a step of its own.
     func testNoStepBackToTheAddressShown() async throws {
         let s = try await session()
         await s.show("own")
@@ -200,9 +207,5 @@ final class NavigationTests: XCTestCase {
         await s.follow("/ann:x")
         XCTAssertEqual(s.address, "/p#ann:x")
         XCTAssertEqual(s.backList, ["/o"], "the note's address is the one shown: no step")
-        s.shown(at: nil)  // a question asked from /p#ann:x
-        await s.follow("/p#ann:x")
-        XCTAssertEqual(s.address, "/p#ann:x")
-        XCTAssertEqual(s.backList, ["/o"])
     }
 }

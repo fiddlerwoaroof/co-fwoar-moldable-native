@@ -25,31 +25,18 @@ extension Session {
         if let previous, previous != address {
             backList.append(previous)
             forwardList = []
-        } else if previous == nil, backList.last == address {
-            // from what had no address (an answer coming in) back to where it was asked
-            // from: that is no step back to itself
-            backList.removeLast()
         }
         return true
     }
 
-    /// Where what an effect showed is, said by the effect. Following an address, the
-    /// address becomes this one with no step of its own in the history (as the browser's
-    /// `history.replaceState`: a note's address, `/ann:<id>`, is its page's at the note).
-    /// Otherwise — a command with no route showed it (an object inspected, a question
-    /// asked) — it is a step: the address before it kept to go back to, and this one, or
-    /// none where what is shown has no address of its own (an answer coming in).
+    /// Where what an effect showed is, said by the effect, while a routed command or a
+    /// followed address is being shown: the address becomes this one, with no step of its
+    /// own in the history (as the browser's `history.replaceState`: a note's address,
+    /// `/ann:<id>`, is its page's at the note). Outside one it changes nothing: only what
+    /// the route table routes is routing.
     public func shown(at shownAt: String?) {
-        if visit?.id == navigation {
-            if let shownAt { visit?.replaced = shownAt }
-            return
-        }
-        placedAt = navigation
-        if let address, address != shownAt {
-            backList.append(address)
-            forwardList = []
-        }
-        address = shownAt
+        guard visit?.id == navigation, let shownAt else { return }
+        visit?.replaced = shownAt
     }
 
     /// The query of the address being followed ({name: value}, decoded): the state a UI's
@@ -70,14 +57,6 @@ extension Session {
         return Dictionary(
             (URLComponents(string: address)?.percentEncodedQueryItems ?? []).map { (decoded($0.name), decoded($0.value ?? "")) },
             uniquingKeysWith: { _, last in last })
-    }
-
-    /// A UI's own address with its state (`/ui/<name>?k=v`), as the browser writes it.
-    public static func address(ui name: String, state: [String: String]) -> String {
-        var c = URLComponents()
-        c.path = "/ui/" + name
-        if !state.isEmpty { c.queryItems = state.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
-        return c.string ?? "/ui/" + name
     }
 
     /// Back to the address shown before this one -> whether there was one.

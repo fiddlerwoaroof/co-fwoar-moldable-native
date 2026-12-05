@@ -103,9 +103,6 @@ public final class Session {
     /// and where it really is if its effect said (`shown(at:)`). Its own, by its number:
     /// a navigation overtaken by another neither reads nor clears the later one's.
     @ObservationIgnored var visit: Visit?
-    /// The navigation during which an effect said where what it shows is (`shown(at:)`),
-    /// so the route's address of the command that ran it is not written over it.
-    @ObservationIgnored var placedAt: Int?
     /// An object the command loop wants and was not given: it is pointed at
     /// (`accepting` names its type, and a gesture answers it). Nil at the top level,
     /// where gestures run commands.
@@ -263,30 +260,22 @@ public final class Session {
     }
 
     func run(_ command: JSON, given: [String: JSON] = [:], table: JSON, fromAddress: Bool) async {
-        if !fromAddress { navigation += 1 }
+        // Only a command the frame's route table has a row for is routing — whatever the
+        // rows are; no command is named here: it alone begins a navigation (on a phone,
+        // what shows the page), and writes the address and the history when it ends — as
+        // a visit of its own, so an effect may say where what it shows really is
+        // (`shown(at:)`). A command with no row leaves the address, the history and the
+        // navigation as they are.
+        let route = fromAddress ? nil : routed(command, given: given, table: table)
+        if route != nil {
+            navigation += 1
+            visit = Visit(id: navigation, query: [:])
+        }
         let mine = navigation
+        defer { if route != nil, visit?.id == mine { visit = nil } }
         do {
             let out = try core.run(table: table, command: command, given: .object(given), state: state)
-            if let asking = out["asking"] {
-                await ask(asking, command: command, given: given, fromAddress: fromAddress)
-                return
-            }
-            if let wanting = out["wanting"] {
-                want(wanting, command: command, given: given, fromAddress: fromAddress)
-                return
-            }
-            if let question = out["confirming"] {
-                confirming = Confirming(
-                    question: question["question"]?.string ?? "", doc: question["doc"]?.string ?? "",
-                    values: (question["values"]?.array ?? []).map(\.text).filter { !$0.isEmpty },
-                    command: command, given: given, fromAddress: fromAddress)
-                notice = nil
-                return
-            }
-            if let unknown = out["unknown"]?.string {
-                notice = "no command \(unknown)"
-                return
-            }
+            if await pending(out, command: command, given: given, fromAddress: fromAddress) { return }
             if let next = out["state"] { state = next }
             notice = nil
             var shown = false
@@ -294,18 +283,12 @@ public final class Session {
                 shown = await perform(effect) || shown
             }
             if out["changed"]?.bool == true && !shown { await redraw() }
-            if !fromAddress, mine == navigation, placedAt != mine { addressed(command, given: given, table: table) }
+            if let route, mine == navigation {
+                addressed(visit?.id == mine ? visit?.replaced ?? route.path : route.path, history: route.history)
+            }
         } catch {
             notice = plainly(error)
         }
-    }
-
-    /// An object inspected: the inspector at it, at its own address (`/ui/inspect?path=…`)
-    /// — unless what came after it overtook it meanwhile, which is where the reader is.
-    private func inspect(_ object: String) async {
-        let mine = navigation
-        await show("inspect", state: ["path": .string(object)])
-        if mine == navigation { shown(at: Session.address(ui: "inspect", state: ["path": object])) }
     }
 
     /// An effect the core left for the host -> whether it drew a tree.
@@ -322,7 +305,8 @@ public final class Session {
             }
         case "inspect":
             if let object = arg?["object"]?.string, uis.contains(where: { $0.name == "inspect" }) || uis.isEmpty {
-                await inspect(object)
+                // not routed: the inspector shown, the address and the history as they are
+                await show("inspect", state: ["path": .string(object)])
                 return true
             }
         case "navigate":
@@ -474,12 +458,48 @@ extension Session {
 extension Session {
     /// A command the route table has a row for: its address is the one shown, as the
     /// browser's address follows it (once in the history, unless it says to replace).
-    fileprivate func addressed(_ command: JSON, given: [String: JSON], table: JSON) {
+    /// What the core said a command still needs before it can run — a value asked for, an
+    /// argument wanted, a confirmation — or that there is no such command: taken up
+    /// -> whether it was (and the command is not run now).
+    fileprivate func pending(_ out: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) async -> Bool {
+        if let asking = out["asking"] {
+            await ask(asking, command: command, given: given, fromAddress: fromAddress)
+            return true
+        }
+        if let wanting = out["wanting"] {
+            want(wanting, command: command, given: given, fromAddress: fromAddress)
+            return true
+        }
+        if let question = out["confirming"] {
+            confirming = Confirming(
+                question: question["question"]?.string ?? "", doc: question["doc"]?.string ?? "",
+                values: (question["values"]?.array ?? []).map(\.text).filter { !$0.isEmpty },
+                command: command, given: given, fromAddress: fromAddress)
+            notice = nil
+            return true
+        }
+        if let unknown = out["unknown"]?.string {
+            notice = "no command \(unknown)"
+            return true
+        }
+        return false
+    }
+
+    /// The address a command is shown at by the route table, and how it goes into the
+    /// history -> nil where the table has no row for it.
+    fileprivate func routed(_ command: JSON, given: [String: JSON], table: JSON) -> (path: String, history: String?)? {
         guard let frame,
             let at = try? core.executed(table: table, frame: frame, command: command, given: .object(given)),
-            let path = at["path"]?.string, path != address
-        else { return }
-        if at["history"]?.string != "replace", let address {
+            let path = at["path"]?.string
+        else { return nil }
+        return (path, at["history"]?.string)
+    }
+
+    /// A routed command's address written, as the browser's location is: a step in the
+    /// history unless its row says to replace.
+    fileprivate func addressed(_ path: String, history: String?) {
+        guard path != address else { return }
+        if history != "replace", let address {
             backList.append(address)
             forwardList = []
         }
