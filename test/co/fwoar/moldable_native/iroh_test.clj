@@ -56,6 +56,10 @@
       (let [{:keys [status json]} (ask "stranger" "POST" "/api/pair" [["Authorization" "Bearer pairing-token"]] "{}")]
         (is (= 200 status))
         (is (= ["Bearer pairing-token" "stranger"] [(json "authorization") (json "endpoint")]))))
+    (testing "a paired device pairing again presents its new code, not its token"
+      (is (= "Bearer new-pairing-token"
+             (get-in (ask "phone" "POST" "/api/pair" [["Authorization" "Bearer new-pairing-token"]] "{}")
+                     [:json "authorization"]))))
     (testing "what is not a request, and a handler that fails, are answered"
       (is (= 400 (:status (iroh/parse-response (iroh/respond opts "phone" (.getBytes "nonsense" "UTF-8"))))))
       (is (= 500 (:status (iroh/parse-response (iroh/respond (assoc opts :handler (fn [_] (throw (Exception. "boom"))))

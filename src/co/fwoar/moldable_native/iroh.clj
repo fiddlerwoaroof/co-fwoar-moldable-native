@@ -11,7 +11,8 @@
 
   A request from an endpoint `authorize` knows is given that endpoint's token as
   its Bearer authorization, whatever the client sent (its own Authorization and
-  Cookie are dropped). A request from an endpoint it does not know reaches the
+  Cookie are dropped) — except on the open paths, asked with the client's own
+  whoever asks, so that a paired device can pair again. A request from an endpoint it does not know reaches the
   handler only on one of `:open` paths (pairing), with the client's own
   authorization; anything else is refused here. Either way the handler is told the
   endpoint under `:co.fwoar.moldable/endpoint` — a key of the request map, which
@@ -215,8 +216,10 @@
            known   (authorize endpoint)]
        (cond
          (nil? request) (refusal 400 "not an HTTP/1.1 request")
-         known (handler (ring-request request endpoint (:token known) false))
+         ;; an open path (pairing) is asked with the client's own token, paired or not:
+         ;; a device paired already pairs again with a new code (its token replaced)
          (contains? (set open) (:path request)) (handler (ring-request request endpoint nil true))
+         known (handler (ring-request request endpoint (:token known) false))
          :else (refusal 403 "this device is not paired with this server")))
      (catch Throwable t
        (refusal (or (:status (ex-data t)) 500) (or (ex-message t) "error"))))))
