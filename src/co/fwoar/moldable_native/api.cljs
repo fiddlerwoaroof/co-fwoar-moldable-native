@@ -71,6 +71,12 @@
       (let [out (.apply f h (to-array args))]
         (when (some? out) out)))))
 
+(defn snapshot
+  "The graph loaded ({:db :built :stats :schema}), or nil: for what an application's
+  core offers its port (`offer!`) that reads it."
+  []
+  (:snapshot @loaded))
+
 (defn- as-js [x] (if (string? x) (js/JSON.parse x) x))
 
 (defn ^:export load

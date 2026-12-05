@@ -153,6 +153,32 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(s.navigation, start + 4, "pointing at a place on the page is no navigation")
     }
 
+    /// An effect may say where what it showed really is (a note's address is its
+    /// page's): the address followed becomes that one, with no step of its own in the
+    /// history; and a fragment is pointed at decoded.
+    func testAnEffectReplacesTheAddressFollowed() async throws {
+        let s = try await session()
+        await s.show("own")
+        s.frame = """
+            {:ui/title "Frame" :ui/layout [:router {:routes [["/{page*}" "show-page"]]}]}
+            """
+        s.handle("show-page") { s, arg in
+            let ref = arg?.string ?? ""
+            if ref.hasPrefix("ann:") { s.replaceAddress("/noted#" + ref) }
+            return true
+        }
+        await s.follow("/a")
+        await s.follow("/ann:x")
+        XCTAssertEqual(s.address, "/noted#ann:x")
+        XCTAssertEqual(s.backList, ["/a"], "the note's own address is no step back")
+        XCTAssertEqual(s.fragment, "ann:x")
+        await s.follow("/b#ann%3Ay")
+        XCTAssertEqual(s.address, "/b#ann%3Ay", "kept as written")
+        XCTAssertEqual(s.fragment, "ann:y", "pointed at decoded")
+        await s.follow("/c")
+        XCTAssertEqual(s.address, "/c", "a replacement holds for its own navigation only")
+    }
+
     /// Open in New Window: where the application can open windows, a window at the
     /// object's address; where it cannot (a phone), the address followed here.
     func testOpenInANewWindowOpensOneWhereThereAreWindows() async throws {

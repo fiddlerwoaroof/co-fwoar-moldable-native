@@ -28,14 +28,14 @@ public final class Session {
     let core: Core
     public let cache: OfflineCache?
     /// Whether the tree shown was drawn from the copy, the server not answering.
-    public private(set) var offline = false
+    public internal(set) var offline = false
     /// Whether the core holds a copy of the graph (synced, or kept from before).
     public private(set) var hasGraph = false
     /// Told each tree the server sends (a UI's name, its tree): where an application
     /// keeps what came with it (`PaneTree.extras`), to draw it again offline.
     @ObservationIgnored public var received: ((String, PaneTree) -> Void)?
 
-    public private(set) var uis: [UIEntry] = []
+    public internal(set) var uis: [UIEntry] = []
     public private(set) var name: String?
     public private(set) var tree: PaneTree? { didSet { inheritTable() } }
     public private(set) var state: JSON = [:]
@@ -99,6 +99,8 @@ public final class Session {
     /// must show what the reader went to — a phone's split view, its page column —
     /// follows this, and nothing else.
     public private(set) var navigation = 0
+    /// Where the address being followed really is, if its effect said (`replaceAddress`).
+    @ObservationIgnored private var replaced: String?
     /// An object the command loop wants and was not given: it is pointed at
     /// (`accepting` names its type, and a gesture answers it). Nil at the top level,
     /// where gestures run commands.
@@ -471,6 +473,12 @@ extension Session {
         return true
     }
 
+    /// Where what an address showed really is, said by the effect that showed it (as the
+    /// browser's `history.replaceState`): a note's address (`/ann:<id>`) is its page's, at
+    /// the note. The address being followed becomes this one, with no step of its own in
+    /// the history; outside a navigation it changes nothing.
+    public func replaceAddress(_ shownAt: String) { replaced = shownAt }
+
     /// Back to the address shown before this one -> whether there was one.
     @discardableResult
     public func goBack() async -> Bool {
@@ -508,10 +516,16 @@ extension Session {
             }
             navigation += 1
             let mine = navigation
+            replaced = nil
             await run(command, table: table, fromAddress: true)
             guard mine == navigation else { return false }
-            address = shownAt
-            if let fragment = url.fragment { point(at: fragment) }
+            let shown = replaced ?? shownAt
+            replaced = nil
+            address = shown
+            // a fragment is kept as written (encoded) in the address, and pointed at decoded
+            if let fragment = URL(string: shown, relativeTo: URL(string: "app:/"))?.fragment {
+                point(at: fragment.removingPercentEncoding ?? fragment)
+            }
             return true
         } catch {
             notice = plainly(error)
@@ -533,50 +547,6 @@ extension Session {
             // never the view's table alone: an empty one would hide the frame's router
             notice = plainly(error)
             commandTable = frameTree?.table ?? tree?.table
-        }
-    }
-}
-
-// MARK: - A tree not shown
-
-extension Session {
-    public func refreshListing() async {
-        do {
-            uis = try await transport.listing()
-            try? cache?.saveListing(uis)
-        } catch {
-            if let kept = cache?.listing {
-                uis = kept
-                offline = true
-                notice = offlineNotice(error)
-            } else {
-                notice = "Couldn't list the UIs. \(plainly(error))"
-                retry = { [weak self] in await self?.refreshListing() }
-            }
-        }
-    }
-
-    /// What is said while the tree shown was drawn from the copy, and why: what went
-    /// wrong asking the server (it is not the same to fix a server that is down, a device
-    /// not paired, a network that refuses).
-    func offlineNotice(_ error: Error) -> String {
-        let when = cache?.syncedAt.map { " of \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
-        return "Offline: reading the copy\(when). \(plainly(error))"
-    }
-
-    /// A UI's pane tree in a state, not shown (a card, a sheet's view): the server's,
-    /// else — the server out of reach — the core's from the copy, where it has one.
-    public func panes(_ name: String, state: JSON) async throws -> PaneTree {
-        do {
-            let tree = try await transport.panes(name: name, state: state)
-            if let source = tree.source { try? cache?.saveSource(name, source) }
-            received?(name, tree)
-            return tree
-        } catch {
-            guard hasGraph, let source = cache?.source(name) else { throw error }
-            var tree = try core.panes(source: source, state: state)
-            tree.source = source
-            return tree
         }
     }
 }
