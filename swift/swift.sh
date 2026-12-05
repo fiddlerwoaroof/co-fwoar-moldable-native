@@ -48,6 +48,14 @@ if [ "${1:-}" = bundle ]; then
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticTermination</key><false/>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>co.fwoar.moldable.presentation</string>
+      <key>UTTypeDescription</key><string>Moldable presentation</string>
+      <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST
