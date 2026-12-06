@@ -99,6 +99,35 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(session.tested, ["1": ["ada": true]], "only ada knows someone")
         XCTAssertEqual(session.pointerDoc("describe", on: ada), "Show whom they know")
         XCTAssertNotEqual(session.pointerDoc("describe", on: grace), "Show whom they know")
+
+        server.down = true
+        await session.show("own")
+        XCTAssertTrue(session.offline)
+        XCTAssertEqual(session.tested, ["1": ["ada": true]])
+        session.point(at: "sec")
+        session.heading("sec", isAt: 0)
+        XCTAssertEqual(session.fragment, "sec")
+        XCTAssertEqual(session.reading, "sec")
+
+        // Presenting a custom screen atomically replaces per-screen state.
+        final class CustomBox {}
+        weak var weakBox: CustomBox?
+        do {
+            let box = CustomBox()
+            weakBox = box
+            session.present(PaneTree(["title": "Custom", "root": ["tag": "made", "kind": "control"]]), model: box)
+            XCTAssertNil(session.name)
+            XCTAssertEqual(session.state, [:])
+            XCTAssertFalse(session.offline, "custom screens do not inherit stale offline status")
+            XCTAssertEqual(session.tested, [:], "custom screens do not inherit stale tested translators")
+            XCTAssertNil(session.fragment)
+            XCTAssertNil(session.reading)
+            XCTAssertTrue(session.customModel(as: CustomBox.self) === box)
+        }
+        server.down = false
+        await session.show("own")
+        XCTAssertNil(session.customModel(as: CustomBox.self))
+        XCTAssertNil(weakBox, "custom screen model is released when another screen replaces it")
     }
 
     func testTheCacheKeepsWhatItIsGiven() throws {

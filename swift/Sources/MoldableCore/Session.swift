@@ -27,8 +27,6 @@ public final class Session {
     public let transport: Transport
     let core: Core
     public let cache: OfflineCache?
-    /// Whether the tree shown was drawn from the copy, the server not answering.
-    public internal(set) var offline = false
     /// Whether the core holds a copy of the graph (synced, or kept from before).
     public private(set) var hasGraph = false
     /// Told each tree the server sends (a UI's name, its tree): where an application
@@ -36,9 +34,12 @@ public final class Session {
     @ObservationIgnored public var received: ((String, PaneTree) -> Void)?
 
     public internal(set) var uis: [UIEntry] = []
-    public private(set) var name: String?
-    public private(set) var tree: PaneTree? { didSet { inheritTable() } }
-    public private(set) var state: JSON = [:]
+    public internal(set) var displayed: DisplayedScreen = .empty() {
+        didSet {
+            if oldValue.tree != displayed.tree { inheritTable() }
+        }
+    }
+
     /// What can be done where the session is: the shown view's command table over its
     /// frame's (CLIM's inheritance, `co.fwoar.moldable-native.loop/inherit`) — a view
     /// the application makes itself, with no table, still has the frame's (its router's
@@ -52,10 +53,6 @@ public final class Session {
     public internal(set) var retry: (@MainActor () async -> Void)?
     /// Whether a tree is being fetched.
     public private(set) var loading = false
-    /// The translators that ask the graph, answered for the objects shown ({id
-    /// {object answer}}): by the core over the copy of the graph. With no copy they
-    /// do not apply.
-    public private(set) var tested: JSON = [:]
     /// The application's frame (its shell document's EDN text), whose route table
     /// says what an address shows; set by the app. With none, an address inside the
     /// application is not followed.
@@ -63,18 +60,9 @@ public final class Session {
     /// The frame's own pane tree, where the application draws its pages inside it
     /// (`PaneTree.placing`): the wiki's shell, its sidebar and its places.
     public var frameTree: PaneTree? { didSet { inheritTable() } }
-    /// The part of the page an address pointed at (its fragment), for the view to
-    /// scroll to once it is drawn.
-    public private(set) var fragment: String?
     /// How many times something has been pointed at: a view scrolls when this changes,
     /// so pointing at the same place again scrolls again.
-    public private(set) var pointings = 0
-    /// The id of the heading being read: the last one scrolled up to the top of the view,
-    /// else the first (what the browser's :scroll-observer provides as :reading). A
-    /// heading index follows it.
-    public internal(set) var reading: String?
-    /// Where each heading drawn is, from the top of the scroll (headings report it).
-    @ObservationIgnored var headingTops: [String: Double] = [:]
+    public internal(set) var pointings = 0
     /// The address shown (its path, and its fragment if it had one), as the browser's
     /// address bar would say it: what a link followed went to, or where the route table
     /// shows a command that ran (`co.fwoar.moldable-native.loop/executed`). Nil before
@@ -91,7 +79,7 @@ public final class Session {
     /// The name of the application's frame document, for `loadFrame` to try again.
     var frameName: String?
     /// Which redraw is the latest: an answer to an earlier one is dropped.
-    private var generation = 0
+    var generation = 0
     /// Counts what changes the address (an address followed, a command with a route): one
     /// overtaken by a later one, as a slow page is by the next tapped, does not write
     /// its address when it ends — the address stays what is shown. It changes as a
@@ -203,21 +191,19 @@ public final class Session {
 
     /// Show a UI, in its initial state (or `state` over it).
     public func show(_ name: String, state: JSON = [:]) async {
-        self.name = name
-        self.state = state
+        displayed = .document(Displayed.Document(name: name, state: state, tree: self.tree))
         notice = nil
-        fragment = nil
-        forgetReading()
         await redraw()
     }
 
     /// Ask for the tree again, in the state the session holds. Only the latest redraw's
     /// answer is shown: one that comes after a later redraw began is dropped.
     public func redraw() async {
-        guard let name else { return }
+        guard case .document(let current) = displayed else { return }
+        let name = current.name
+        let state = current.state
         generation += 1
         let mine = generation
-        let state = self.state
         loading = true
         defer { if mine == generation { loading = false } }
         let start = ContinuousClock.now
@@ -227,8 +213,7 @@ public final class Session {
             let fetched = RequestLog.since(start)
             if let source = tree.source { try? cache?.saveSource(name, source) }
             received?(name, tree)
-            offline = false
-            shown(tree)
+            shown(tree, offline: false)
             RequestLog.drawn(
                 name, state: state, fetch: fetched, total: RequestLog.since(start),
                 sinceTap: visit.map { RequestLog.since($0.started) })
@@ -238,8 +223,7 @@ public final class Session {
                 do {
                     var tree = try core.panes(source: source, state: state)
                     tree.source = source
-                    offline = true
-                    shown(tree)
+                    shown(tree, offline: true)
                     RequestLog.drawn(
                         name, state: state, fetch: nil, total: RequestLog.since(start),
                         sinceTap: visit.map { RequestLog.since($0.started) })
@@ -256,16 +240,20 @@ public final class Session {
 
     /// A tree to show: its state taken, and its tested translators answered for the
     /// objects in it (by the core, over the copy of the graph, where there is one).
-    private func shown(_ tree: PaneTree) {
-        self.tree = tree
-        state = tree.state
-        tested = [:]
+    private func shown(_ tree: PaneTree, offline: Bool) {
+        guard case .document(var d) = displayed else { return }
         answers = [:]
+        var nextTested: JSON = [:]
         let asks = (tree.table["translators"]?.array ?? []).contains { $0["tested"]?.bool == true }
         if asks, hasGraph, let source = tree.source {
             let objects = tree.objects
-            if !objects.isEmpty, let answer = try? core.applicable(source: source, objects: objects) { tested = answer }
+            if !objects.isEmpty, let answer = try? core.applicable(source: source, objects: objects) { nextTested = answer }
         }
+        d.tree = tree
+        d.state = tree.state
+        d.offline = offline
+        d.tested = nextTested
+        displayed = .document(d)
     }
 
     /// Run a command `[name arg ...]`; an argument naming a key of `given` is what
@@ -294,7 +282,10 @@ public final class Session {
         do {
             let out = try core.run(table: table, command: command, given: .object(given), state: state)
             if await pending(out, command: command, given: given, fromAddress: fromAddress) { return }
-            if let next = out["state"] { state = next }
+            if let next = out["state"], case .document(var d) = displayed {
+                d.state = next
+                displayed = .document(d)
+            }
             notice = nil
             var shown = false
             for effect in out["effects"]?.array ?? [] {
@@ -400,28 +391,6 @@ extension Session {
     /// Do an effect of the application's own that takes all its arguments (a reply: the
     /// object and what is said), each as the core bound it.
     public func handle(arguments effect: String, _ perform: @escaping Effects) { effects[effect] = perform }
-
-    /// Point at a part of what is drawn (a heading's id, a note): the view scrolls to it.
-    public func point(at fragment: String) {
-        self.fragment = fragment
-        pointings += 1
-    }
-
-    /// A heading drawn says where it is, from the top of the scroll: the heading being
-    /// read is the last one at or above `line`, else the first.
-    public func heading(_ id: String, isAt top: Double, line: Double = 96) {
-        headingTops[id] = top
-        let above = headingTops.filter { $0.value <= line }.max { $0.value < $1.value }?.key
-        let next = above ?? headingTops.min { $0.value < $1.value }?.key
-        if next != reading { reading = next }
-    }
-
-    /// Something else is shown: no heading is being read until its own say where they are
-    /// (a redraw of the same UI keeps what was read: its headings report only when they move).
-    func forgetReading() {
-        headingTops = [:]
-        reading = nil
-    }
 }
 
 // MARK: - Addresses: the frame, links, back and forward
@@ -522,21 +491,5 @@ extension Session {
             forwardList = []
         }
         address = path
-    }
-}
-
-extension Session {
-    /// Show a tree the application made itself (what it draws with no document:
-    /// the wiki's gallery of its UIs), in place of the UI shown.
-    public func present(_ made: PaneTree) {
-        // no UI by name is shown now: nothing of the one before (its name, its state)
-        // is redrawn, titled or acted on
-        name = nil
-        state = [:]
-        generation += 1
-        answers = [:]
-        tree = made
-        fragment = nil
-        forgetReading()
     }
 }

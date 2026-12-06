@@ -1,0 +1,192 @@
+import Foundation
+
+/// Non-observed scroll-offset map owned by one displayed screen, discarded
+/// automatically whenever `Session.displayed` transitions to a new screen.
+public final class HeadingMap {
+    var tops: [String: Double] = [:]
+    public init() {}
+
+    func current(at line: Double) -> String? {
+        let above = tops.filter { $0.value <= line }.max { $0.value < $1.value }?.key
+        return above ?? tops.min { $0.value < $1.value }?.key
+    }
+}
+
+/// What a `Session` currently displays: one sum type so screen transitions atomically
+/// replace all per-screen state (`offline`, `tested`, `fragment`, `reading`, and custom
+/// screen models) without parallel fields or static side-tables.
+public enum DisplayedScreen {
+    public struct Document {
+        public var name: String
+        public var state: JSON
+        public var tree: PaneTree?
+        public var offline: Bool
+        public var tested: JSON
+        public var fragment: String?
+        public var reading: String?
+        let headingMap = HeadingMap()
+
+        public init(
+            name: String,
+            state: JSON = [:],
+            tree: PaneTree? = nil,
+            offline: Bool = false,
+            tested: JSON = [:],
+            fragment: String? = nil,
+            reading: String? = nil
+        ) {
+            self.name = name
+            self.state = state
+            self.tree = tree
+            self.offline = offline
+            self.tested = tested
+            self.fragment = fragment
+            self.reading = reading
+        }
+    }
+
+    public struct Custom {
+        public var tree: PaneTree
+        public var model: AnyObject?
+        public var fragment: String?
+        public var reading: String?
+        let headingMap = HeadingMap()
+
+        public init(tree: PaneTree, model: AnyObject? = nil, fragment: String? = nil, reading: String? = nil) {
+            self.tree = tree
+            self.model = model
+            self.fragment = fragment
+            self.reading = reading
+        }
+    }
+
+    case empty(fragment: String? = nil, offline: Bool = false)
+    case document(Document)
+    case custom(Custom)
+
+    public var tree: PaneTree? {
+        switch self {
+        case .empty: nil
+        case .document(let d): d.tree
+        case .custom(let c): c.tree
+        }
+    }
+}
+
+extension Session {
+    public typealias Displayed = DisplayedScreen
+
+    /// Projections of `displayed` (read-only: every transition goes through `displayed`).
+    public var name: String? {
+        if case .document(let d) = displayed { return d.name }
+        return nil
+    }
+
+    public var tree: PaneTree? { displayed.tree }
+
+    public var state: JSON {
+        if case .document(let d) = displayed { return d.state }
+        return [:]
+    }
+
+    /// Whether the tree shown was drawn from the copy, the server not answering.
+    public var offline: Bool {
+        switch displayed {
+        case .empty(_, let offline): offline
+        case .document(let d): d.offline
+        case .custom: false
+        }
+    }
+
+    /// The translators that ask the graph, answered for the objects shown ({id
+    /// {object answer}}): by the core over the copy of the graph.
+    public var tested: JSON {
+        if case .document(let d) = displayed { return d.tested }
+        return [:]
+    }
+
+    /// The part of the page an address pointed at (its fragment), for the view to
+    /// scroll to once it is drawn.
+    public var fragment: String? {
+        switch displayed {
+        case .empty(let f, _): f
+        case .document(let d): d.fragment
+        case .custom(let c): c.fragment
+        }
+    }
+
+    /// The id of the heading being read: the last one scrolled up to the top of the view,
+    /// else the first (what the browser's `:scroll-observer` provides as `:reading`).
+    public var reading: String? {
+        switch displayed {
+        case .empty: nil
+        case .document(let d): d.reading
+        case .custom(let c): c.reading
+        }
+    }
+
+    /// Typed model owned by the currently displayed `.custom` screen (nil elsewhere).
+    public func customModel<T: AnyObject>(as type: T.Type = T.self) -> T? {
+        if case .custom(let c) = displayed { return c.model as? T }
+        return nil
+    }
+
+    /// Point at a part of what is drawn (a heading's id, a note): the view scrolls to it.
+    public func point(at fragment: String) {
+        switch displayed {
+        case .empty(_, let offline):
+            displayed = .empty(fragment: fragment, offline: offline)
+        case .document(var d):
+            d.fragment = fragment
+            displayed = .document(d)
+        case .custom(var c):
+            c.fragment = fragment
+            displayed = .custom(c)
+        }
+        pointings += 1
+    }
+
+    func markOffline() {
+        switch displayed {
+        case .empty(let f, _):
+            displayed = .empty(fragment: f, offline: true)
+        case .document(var d):
+            d.offline = true
+            displayed = .document(d)
+        case .custom:
+            break
+        }
+    }
+
+    /// A heading drawn says where it is, from the top of the scroll: the heading being
+    /// read is the last one at or above `line`, else the first.
+    public func heading(_ id: String, isAt top: Double, line: Double = 96) {
+        switch displayed {
+        case .empty:
+            return
+        case .document(var d):
+            d.headingMap.tops[id] = top
+            let next = d.headingMap.current(at: line)
+            if next != d.reading {
+                d.reading = next
+                displayed = .document(d)
+            }
+        case .custom(var c):
+            c.headingMap.tops[id] = top
+            let next = c.headingMap.current(at: line)
+            if next != c.reading {
+                c.reading = next
+                displayed = .custom(c)
+            }
+        }
+    }
+
+    /// Show a tree the application made itself (what it draws with no document:
+    /// the wiki's gallery of its UIs, Ask, or the graph explorer), in place of the UI
+    /// shown, owning `model` inside `displayed` until another screen replaces it.
+    public func present(_ made: PaneTree, model: AnyObject? = nil) {
+        generation += 1
+        answers = [:]
+        displayed = .custom(Displayed.Custom(tree: made, model: model))
+    }
+}

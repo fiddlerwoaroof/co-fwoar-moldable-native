@@ -10,7 +10,7 @@ extension Session {
         } catch {
             if let kept = cache?.listing {
                 uis = kept
-                offline = true
+                markOffline()
                 notice = offlineNotice(error)
             } else {
                 notice = "Couldn't list the UIs. \(plainly(error))"
