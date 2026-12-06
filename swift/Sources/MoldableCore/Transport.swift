@@ -27,6 +27,9 @@ public protocol Transport: Sendable {
     func stream(_ path: String, _ body: JSON) async throws -> AsyncThrowingStream<JSON, Error>
     /// Ready what the next request would otherwise wait on (a connection), now.
     func warm() async
+    /// Every UI's source in one answer (name -> EDN text), or nil where the server does
+    /// not give them so (each is then asked for with its tree).
+    func sources() async throws -> [String: String]?
 }
 
 /// What a transport with nowhere to write answers a write.
@@ -36,6 +39,7 @@ public struct NotWritable: Error, CustomStringConvertible {
 
 extension Transport {
     public func warm() async {}
+    public func sources() async throws -> [String: String]? { nil }
     /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
     public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? { nil }
     public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
@@ -150,6 +154,12 @@ public struct HTTPTransport: Transport {
     }
 
     public func warm() async { await exchange.warm() }
+
+    /// `GET /api/ui?sources=1`: nil where the server leaves them out (one that does not
+    /// know the parameter).
+    public func sources() async throws -> [String: String]? {
+        try await get("/api/ui", [URLQueryItem(name: "sources", value: "1")])["sources"]?.object?.compactMapValues(\.string)
+    }
 
     /// `GET /graph.json`: served to a token that may read the whole graph.
     public func snapshot() async throws -> String {

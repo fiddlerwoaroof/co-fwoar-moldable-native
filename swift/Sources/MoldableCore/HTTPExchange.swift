@@ -3,9 +3,24 @@ import Foundation
 /// How a request reaches a server and its answer comes back: `URLSession` over the
 /// network (the default), or another carrier (MoldableIroh's, over an Iroh stream).
 /// The ports never know which: they talk to a `Transport`.
+/// An answer: its status, its headers (their names lower-cased) and its body.
+public struct HTTPAnswer: Sendable {
+    public var status: Int
+    public var headers: [String: String]
+    public var body: Data
+
+    public init(status: Int, headers: [String: String] = [:], body: Data) {
+        self.status = status
+        self.headers = headers
+        self.body = body
+    }
+}
+
 public protocol HTTPExchange: Sendable {
     /// Send one request -> (status, body).
     func send(_ request: URLRequest) async throws -> (status: Int, body: Data)
+    /// Send one request -> its answer, headers and all (what a cache keeps a version by).
+    func respond(_ request: URLRequest) async throws -> HTTPAnswer
     /// Send one request -> (status, its body's lines as they arrive): a stream of events.
     func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>)
     /// Ready whatever a first request would wait on (a connection to make), so it does not.
@@ -13,6 +28,12 @@ public protocol HTTPExchange: Sendable {
 }
 
 extension HTTPExchange {
+    /// A carrier that hands over no headers answers with none.
+    public func respond(_ request: URLRequest) async throws -> HTTPAnswer {
+        let (status, body) = try await send(request)
+        return HTTPAnswer(status: status, body: body)
+    }
+
     /// A carrier with nothing to ready (the network's own: URLSession) does nothing.
     public func warm() async {}
 
@@ -35,17 +56,26 @@ extension HTTPExchange {
 public struct URLSessionExchange: HTTPExchange {
     public init() {}
     public func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+        let answer = try await respond(request)
+        return (answer.status, answer.body)
+    }
+
+    public func respond(_ request: URLRequest) async throws -> HTTPAnswer {
         let start = ContinuousClock.now
         let (data, response) = try await URLSession.shared.data(for: request)
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
+        var headers: [String: String] = [:]
+        for (name, value) in http?.allHeaderFields ?? [:] {
+            if let name = name as? String { headers[name.lowercased()] = "\(value)" }
+        }
         RequestLog.record(
             RequestTiming(
                 method: request.httpMethod ?? "GET", path: request.url?.path ?? "", status: status, bytes: data.count,
                 total: RequestLog.since(start),
                 server: RequestLog.serverTiming(http?.value(forHTTPHeaderField: "Server-Timing")),
                 detail: RequestLog.detail(of: request)))
-        return (status, data)
+        return HTTPAnswer(status: status, headers: headers, body: data)
     }
 
     public func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>) {

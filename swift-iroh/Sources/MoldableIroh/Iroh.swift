@@ -243,6 +243,11 @@ public actor IrohExchange: HTTPExchange {
     }
 
     public func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+        let answer = try await respond(request)
+        return (answer.status, answer.body)
+    }
+
+    public func respond(_ request: URLRequest) async throws -> HTTPAnswer {
         do {
             return try await exchange(request)
         } catch let unreachable as Unreachable {
@@ -280,7 +285,7 @@ public actor IrohExchange: HTTPExchange {
         endpoint = nil
     }
 
-    private func exchange(_ asked: URLRequest) async throws -> (status: Int, body: Data) {
+    private func exchange(_ asked: URLRequest) async throws -> HTTPAnswer {
         var request = asked
         // answers come compressed (the server's bridge gzips what is asked for so) — but
         // not a stream of events, which is read as it comes
@@ -308,7 +313,7 @@ public actor IrohExchange: HTTPExchange {
                 // the selected path's own estimate: the connection's rtt() says 0 on any network
                 rtt: path.map { Double(max($0.rttMs, $0.stats.rttMs)) },
                 window: path.map { Int($0.stats.cwnd) }, detail: RequestLog.detail(of: request)))
-        return (status, body)
+        return HTTPAnswer(status: status, headers: headers, body: body)
     }
 
     /// Close the connection and the endpoint.

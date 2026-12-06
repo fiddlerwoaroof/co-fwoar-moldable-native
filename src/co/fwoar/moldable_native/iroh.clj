@@ -250,6 +250,25 @@
           (assoc-in [:headers "Vary"] "Accept-Encoding"))
       (assoc resp :body body))))
 
+(defn validated
+  "A GET's answer with an ETag — a hash of its body, where it has none of its own — and,
+  where the request already holds that version (If-None-Match), a 304 with nothing
+  more: a device keeps what it was sent, and an answer that has not changed (the frame,
+  the listing, a page) costs it one round trip and no bytes. The handler still runs:
+  what it would answer is how the version is known."
+  [request resp]
+  (if-not (and (= :get (:request-method request)) (= 200 (or (:status resp) 200)))
+    resp
+    (let [header (fn [n] (some (fn [[k v]] (when (= n (str/lower-case (name k))) [k v])) (:headers resp)))
+          body   (body-bytes (:body resp))
+          etag   (or (second (header "etag"))
+                     (str "\"" (subs (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") body))) 0 32) "\""))
+          resp   (cond-> (assoc resp :body body) (nil? (header "etag")) (assoc-in [:headers "ETag"] etag))
+          held   (some-> (get-in request [:headers "if-none-match"]) (str/split #",") (->> (map str/trim) set))]
+      (if (or (contains? held etag) (contains? held "*"))
+        {:status 304 :headers {"ETag" etag}}
+        resp))))
+
 (defn respond
   "One request's bytes from `endpoint`, answered -> the response's bytes."
   [{:keys [handler authorize open]} endpoint ^bytes bs]
@@ -262,8 +281,8 @@
          (nil? request) (refusal 400 "not an HTTP/1.1 request")
          ;; an open path (pairing) is asked with the client's own token, paired or not:
          ;; a device paired already pairs again with a new code (its token replaced)
-         (contains? (set open) (:path request)) (timed (compressed request (handler (ring-request request endpoint nil true))) t0)
-         known (timed (compressed request (handler (ring-request request endpoint (:token known) false))) t0)
+         (contains? (set open) (:path request)) (let [r (ring-request request endpoint nil true)] (timed (compressed request (validated r (handler r))) t0))
+         known (let [r (ring-request request endpoint (:token known) false)] (timed (compressed request (validated r (handler r))) t0))
          :else (refusal 403 "this device is not paired with this server")))
      (catch Throwable t
        (refusal (or (:status (ex-data t)) 500) (or (ex-message t) "error"))))))

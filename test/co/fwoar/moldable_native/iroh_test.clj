@@ -140,3 +140,23 @@
       (is (= "br" (get-in (iroh/compressed {:headers {"accept-encoding" "gzip"}}
                                            {:status 200 :headers {"content-encoding" "br"} :body big})
                           [:headers "content-encoding"]))))))
+
+(deftest an-answer-held-already-is-not-sent-again
+  (let [get*  (fn [held] {:request-method :get :headers (cond-> {} held (assoc "if-none-match" held))})
+        ok    {:status 200 :headers {"Content-Type" "application/json"} :body "{\"a\":1}"}
+        first (iroh/validated (get* nil) ok)
+        etag  (get-in first [:headers "ETag"])]
+    (testing "a GET's answer is given a version: a hash of its body, the same each time"
+      (is (re-matches #"\"[0-9a-f]{32}\"" etag))
+      (is (= etag (get-in (iroh/validated (get* nil) ok) [:headers "ETag"])))
+      (is (not= etag (get-in (iroh/validated (get* nil) (assoc ok :body "{\"a\":2}")) [:headers "ETag"]))))
+    (testing "asked again holding it: 304, nothing more"
+      (let [r (iroh/validated (get* (str "\"other\", " etag)) ok)]
+        (is (= 304 (:status r)))
+        (is (nil? (:body r)))
+        (is (= etag (get-in r [:headers "ETag"])))))
+    (testing "a version the handler gave is kept, and honoured"
+      (is (= 304 (:status (iroh/validated (get* "\"g7\"") (assoc-in ok [:headers "ETag"] "\"g7\""))))))
+    (testing "a write, or a refusal, is answered as it was"
+      (is (= 200 (:status (iroh/validated {:request-method :post :headers {"if-none-match" etag}} ok))))
+      (is (= 404 (:status (iroh/validated (get* etag) {:status 404 :body "gone"})))))))

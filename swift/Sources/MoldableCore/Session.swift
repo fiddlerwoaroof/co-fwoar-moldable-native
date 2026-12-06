@@ -169,10 +169,20 @@ public final class Session {
             try cache.saveListing(listing)
             uis = listing
             var kept = 0
-            for ui in listing {
-                if let source = try? await transport.panes(name: ui.name, state: [:]).source {
-                    try cache.saveSource(ui.name, source)
-                    kept += 1
+            if let sources = try? await transport.sources() {
+                // every source in one answer
+                for ui in listing {
+                    if let source = sources[ui.name] {
+                        try cache.saveSource(ui.name, source)
+                        kept += 1
+                    }
+                }
+            } else {
+                for ui in listing {
+                    if let source = try? await transport.panes(name: ui.name, state: [:]).source {
+                        try cache.saveSource(ui.name, source)
+                        kept += 1
+                    }
                 }
             }
             hasGraph = loadCopy(cache)
