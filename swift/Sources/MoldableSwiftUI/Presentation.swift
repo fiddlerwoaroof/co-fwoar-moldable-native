@@ -59,7 +59,7 @@ public struct PresentationView: View {
                 .underline(selects && ctx.depth == nil, color: .accentColor.opacity(0.4))
         }
         .buttonStyle(.plain)
-        .fingerSized()
+        .fingerSized(alignment: .leading)
         .foregroundStyle(chosen ? Color.primary : selects ? Color.accentColor : Color.primary)
         .fontWeight(chosen ? .semibold : nil)
         .padding(.horizontal, chosen ? 6 : 0)

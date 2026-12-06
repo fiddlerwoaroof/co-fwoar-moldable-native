@@ -74,7 +74,7 @@ public struct MoldableContent: View {
 public struct MoldableBrowser: View {
     let session: Session
     let manager: FrameManager
-    @State private var chosen: String?
+    @State private var picks = 0
 
     @MainActor public init(session: Session, manager: FrameManager? = nil) {
         self.session = session
@@ -82,36 +82,53 @@ public struct MoldableBrowser: View {
     }
 
     public var body: some View {
-        NavigationSplitView {
-            List(session.uis, selection: $chosen) { ui in
-                VStack(alignment: .leading) {
-                    Text(ui.title)
-                    if !ui.doc.isEmpty { Text(ui.doc).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
-                }
-                .tag(ui.name)
-            }
-            .navigationTitle("UIs")
-        } detail: {
-            MoldableView(session: session, manager: manager)
-                .toolbar {
-                    if session.offline {
-                        Label("Offline", systemImage: "icloud.slash").labelStyle(.titleAndIcon).foregroundStyle(.secondary)
-                    }
-                    if session.cache != nil {
-                        Button {
-                            Task { await session.sync() }
-                        } label: {
-                            Label("Copy for offline", systemImage: "arrow.down.circle")
-                        }
-                        .help("Keep the graph and every UI on this device, to read without the server")
-                        .disabled(session.offline)
-                    }
-                }
+        let items = session.uis.map { ui in
+            SidebarItem(
+                title: AttributedString(ui.title),
+                subtitle: ui.doc.isEmpty ? nil : ui.doc,
+                address: ui.name
+            )
         }
-        .task { await session.refreshListing() }
-        .onChange(of: chosen) { _, name in
-            if let name { Task { await session.show(name) } }
-        }
-        .onChange(of: session.name) { _, name in chosen = name }
+        let session = self.session
+        let config = ShellConfiguration(
+            session: session,
+            manager: manager,
+            title: session.tree?.title ?? "Moldable",
+            subtitle: session.offline ? "Offline" : "",
+            sidebarTitle: "UIs",
+            sidebarSearch: nil,
+            sidebar: [.sections([SidebarSection(title: "", items: items)])],
+            shown: session.name,
+            navigation: session.navigation + picks,
+            startsOnDetail: session.name != nil,
+            side: nil,
+            pick: { name in
+                picks += 1
+                Task { await session.show(name) }
+            },
+            bar: { _ in
+                var bar: [BarItem] = []
+                if session.offline {
+                    bar.append(.status(id: "offline", title: "Offline", systemImage: "icloud.slash"))
+                }
+                if session.cache != nil {
+                    bar.append(
+                        .button(
+                            id: "sync",
+                            title: "Copy for offline",
+                            systemImage: "arrow.down.circle",
+                            help: "Keep the graph and every UI on this device, to read without the server",
+                            enabled: !session.offline
+                        ) { Task { await session.sync() } }
+                    )
+                }
+                return bar
+            },
+            detail: AnyView(MoldableView(session: session, manager: manager))
+        )
+        NativeShellHost(config: config)
+            .shellSafeArea()
+            .focusedSceneValue(\.moldableSession, session)
+            .task { await session.refreshListing() }
     }
 }

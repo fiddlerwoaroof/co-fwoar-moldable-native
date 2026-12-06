@@ -73,6 +73,34 @@ public struct SelectionAction: Sendable {
     }
 }
 
+/// One hit returned by a sidebar's search, followed by its address when chosen.
+public struct SidebarSearchHit: Equatable, Hashable, Sendable {
+    public var title: String
+    public var subtitle: String?
+    public var address: String
+
+    public init(title: String, subtitle: String? = nil, address: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.address = address
+    }
+}
+
+/// A native search capability offered in a sidebar (`UISearchController` on iOS/iPadOS,
+/// `NSSearchField` on macOS).
+public struct SidebarSearch {
+    public var placeholder: String
+    public var run: @MainActor (String, PaneContext) async throws -> [SidebarSearchHit]
+
+    public init(
+        placeholder: String,
+        run: @escaping @MainActor (String, PaneContext) async throws -> [SidebarSearchHit]
+    ) {
+        self.placeholder = placeholder
+        self.run = run
+    }
+}
+
 /// The SwiftUI port's frame manager (CLIM's): which concrete view draws which kind of
 /// abstract pane. `register` is the counterpart of the framework's `register!`; a
 /// pane with no concrete view here is drawn as its HTML island, or — a pane the
@@ -97,6 +125,8 @@ public final class FrameManager {
     public func register(_ tag: String, _ make: @escaping Maker) { makers[tag] = make }
 
     private var sidebars: [String: @MainActor (JSON) -> [SidebarSection]] = [:]
+    private var sidebarTitles: [String: @MainActor (JSON) -> String?] = [:]
+    private var sidebarSearches: [String: @MainActor (JSON) -> SidebarSearch?] = [:]
 
     /// What a kind of pane is in a sidebar: sections of links, drawn as the platform's
     /// own (collapsible sections, rows chosen) where the pane is in a frame's aside.
@@ -106,6 +136,24 @@ public final class FrameManager {
 
     /// The sections a pane is in a sidebar, if its kind says.
     public func sidebar(for pane: JSON) -> [SidebarSection]? { sidebars[pane.tag].map { $0(pane) } }
+
+    /// What a kind of pane names the sidebar itself (the wordmark's title on iOS/iPadOS),
+    /// instead of drawing a web header box inside the list.
+    public func registerSidebarTitle(_ tag: String, _ make: @escaping @MainActor (JSON) -> String?) {
+        sidebarTitles[tag] = make
+    }
+
+    /// The sidebar title a pane supplies, if its kind says (`Some(nil)` consumes the pane
+    /// without setting a title).
+    public func sidebarTitle(for pane: JSON) -> String?? { sidebarTitles[pane.tag].map { $0(pane) } }
+
+    /// What a kind of pane offers as the sidebar's native search field.
+    public func registerSidebarSearch(_ tag: String, _ make: @escaping @MainActor (JSON) -> SidebarSearch?) {
+        sidebarSearches[tag] = make
+    }
+
+    /// The native sidebar search a pane supplies, if its kind says.
+    public func sidebarSearch(for pane: JSON) -> SidebarSearch? { sidebarSearches[pane.tag].flatMap { $0(pane) } }
 
     /// Whether this port draws a kind of pane natively.
     public func draws(_ tag: String) -> Bool { makers[tag] != nil }
