@@ -120,6 +120,10 @@ public final class OfflineCache: @unchecked Sendable {
         try write(keptFile(kind, key), Data(text.utf8))
     }
 
+    /// The same, kept as bytes (a raw PDF).
+    public func keptData(_ kind: String, _ key: String) -> Data? { read(keptFile(kind, key)) }
+    public func keep(_ kind: String, _ key: String, data: Data) throws { try write(keptFile(kind, key), data) }
+
     private func keptFile(_ kind: String, _ key: String) -> String {
         "kept/" + safe(kind) + "/" + safe(key)
     }

@@ -23,6 +23,9 @@ public protocol Transport: Sendable {
     /// Ask the server for something an application reads beyond its UIs (a page's
     /// source, to edit) -> its answer.
     func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON
+    /// A file of the server's as it is, its bytes (a raw PDF, to draw natively). A
+    /// transport with no server refuses.
+    func bytes(_ path: String, _ query: [URLQueryItem]) async throws -> Data
     /// Send the server a file's bytes as they are (an upload) -> its answer.
     func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON
     /// Post a JSON body to a route that answers with Server-Sent Events -> each event's
@@ -50,6 +53,7 @@ extension Transport {
     public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? { nil }
     public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
     public func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON { throw NotWritable() }
+    public func bytes(_ path: String, _ query: [URLQueryItem]) async throws -> Data { throw NotWritable() }
     public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON { throw NotWritable() }
     public func stream(_ path: String, _ body: JSON) async throws -> AsyncThrowingStream<JSON, Error> { throw NotWritable() }
 }
@@ -145,6 +149,8 @@ public struct HTTPTransport: Transport {
 
     public func write(_ path: String, _ body: JSON) async throws -> JSON { try await post(path, body) }
     public func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON { try await get(path, query) }
+
+    public func bytes(_ path: String, _ query: [URLQueryItem]) async throws -> Data { try await fetch(path, query) }
 
     public func stream(_ path: String, _ body: JSON) async throws -> AsyncThrowingStream<JSON, Error> {
         var request = try request(path, [], method: "POST", body: (Data(body.serialized.utf8), "application/json"), token: nil)
