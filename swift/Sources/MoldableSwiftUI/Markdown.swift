@@ -54,8 +54,16 @@ public final class MarkdownExtensions {
 @MainActor
 public struct MarkdownContext {
     public let pane: PaneContext
+    public let typeSize: DynamicTypeSize
     let extensions: MarkdownExtensions
     let notes: [String: Int]
+
+    init(pane: PaneContext, extensions: MarkdownExtensions, notes: [String: Int], typeSize: DynamicTypeSize = .large) {
+        self.pane = pane
+        self.extensions = extensions
+        self.notes = notes
+        self.typeSize = typeSize
+    }
 
     /// The places among inline nodes (`MarkdownExtensions.anchor`), in order.
     public func anchors(_ nodes: [JSON]) -> [String] {
@@ -340,13 +348,14 @@ struct SidewaysIfWide<Content: View>: View {
 struct MarkdownPane: View {
     let pane: JSON
     let ctx: PaneContext
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if let doc = pane["doc"] {
             let attrs = doc.markdownAttrs
             let order = (attrs["order"]?.array ?? []).compactMap(\.string)
             let notes = Dictionary(order.enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { a, _ in a })
-            let mctx = MarkdownContext(pane: ctx, extensions: ctx.manager.markdown, notes: notes)
+            let mctx = MarkdownContext(pane: ctx, extensions: ctx.manager.markdown, notes: notes, typeSize: typeSize)
             VStack(alignment: .leading, spacing: 10) {
                 mctx.blocks(doc.markdownChildren)
                 if !order.isEmpty {
@@ -372,9 +381,9 @@ struct MarkdownPane: View {
     }
 }
 
-/// A paragraph: on iOS, in what is shown and where the application acts on a passage,
-/// one that can be selected and acted on (`SelectableProse`); else text to read and
-/// select, its links previewed where the pointer rests.
+/// A paragraph: on iOS, drawn uniformly through `SelectableProse` (supporting passage
+/// actions when `proseIsShown`, iPad pointer hover previews, and full presentation/system
+/// link menus); on macOS, `PreviewingText`.
 struct Prose: View {
     let text: AttributedString
     let ctx: PaneContext
@@ -382,11 +391,7 @@ struct Prose: View {
 
     var body: some View {
         #if os(iOS)
-        if shown, !ctx.manager.selectionActions.isEmpty {
-            SelectableProse(text: text, ctx: ctx)
-        } else {
-            PreviewingText(text: text, pane: ctx).textSelection(.enabled)
-        }
+        SelectableProse(text: text, ctx: ctx, allowsSelectionActions: shown)
         #else
         PreviewingText(text: text, pane: ctx).textSelection(.enabled)
         #endif

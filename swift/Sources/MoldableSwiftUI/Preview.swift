@@ -78,7 +78,9 @@ struct HoverPreviewText: View {
                 }
             }
             .popover(item: $shown, attachmentAnchor: .rect(.rect(shown?.rect ?? .zero)), arrowEdge: .bottom) { spot in
-                card(spot).onHover { inCard = $0 }
+                card(spot)
+                    .onHover { inCard = $0 }
+                    .presentationCompactAdaptation(.popover)
             }
     }
 

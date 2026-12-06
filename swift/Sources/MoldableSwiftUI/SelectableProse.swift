@@ -9,16 +9,39 @@ extension EnvironmentValues {
     @Entry var proseIsSetBack = false
 }
 
+/// Classification of a link inside prose: a Moldable presentation link (carrying its
+/// applicable command-table menu), an internal route link, or an external URL (handled by
+/// the platform's default menu).
+enum ProseLinkKind {
+    case presentation(JSON)
+    case internalRoute(canCopy: Bool)
+    case external
+
+    static func classify(_ url: URL) -> ProseLinkKind {
+        if let p = PresentationLink.presentation(in: url) {
+            return .presentation(p)
+        }
+        if url.scheme == nil || url.scheme == "app" {
+            return .internalRoute(canCopy: true)
+        }
+        if url.scheme == "moldable-note" {
+            return .internalRoute(canCopy: false)
+        }
+        return .external
+    }
+}
+
 #if os(iOS)
 import UIKit
 
-/// A paragraph that can be selected and acted on: drawn by UIKit's text view, read only,
-/// because a SwiftUI `Text`'s selection is not the application's to read, and its menu
-/// cannot be added to. The selection's menu has the application's `selectionActions`
-/// beside Copy; a link is followed as a `Text`'s is, through the environment's `openURL`.
+/// Unified iOS/iPadOS prose view: read-only `UITextView` that projects clean source
+/// passages via `SourceTextAttribute` (never polluted by `" ✎"` markers or `U+FFFC`
+/// math attachments), preserves Moldable presentation menus and system external-link
+/// menus on long-press, and shows iPad `UIPointerInteraction` link hover previews.
 struct SelectableProse: UIViewRepresentable {
     let text: AttributedString
     let ctx: PaneContext
+    var allowsSelectionActions = true
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.proseIsSetBack) private var setBack
@@ -32,6 +55,7 @@ struct SelectableProse: UIViewRepresentable {
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.delegate = context.coordinator
+        view.addInteraction(UIPointerInteraction(delegate: context.coordinator))
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return view
     }
@@ -44,21 +68,25 @@ struct SelectableProse: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
-        let width = proposal.width ?? UIView.layoutFittingExpandedSize.width
-        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: ceil(size.height))
+        if let width = proposal.width, width.isFinite {
+            let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+            return CGSize(width: width, height: ceil(size.height))
+        }
+        let natural = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        return CGSize(width: ceil(natural.width), height: ceil(natural.height))
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(prose: self) }
 
-    /// The paragraph's runs in UIKit's attributes: the body text style at the size asked
-    /// for, its emphasis, code, links and colours as a `Text` draws them.
+    /// Convert `text` into UIKit attributes while preserving `ProseSource.nsKey` on
+    /// synthetic runs and `InlineFigure` attachments.
     static func uiText(_ text: AttributedString, traits: UITraitCollection, setBack: Bool) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
         for run in text.runs {
             if let figure = run.attributes[InlineFigureAttribute.self] {
-                out.append(attachment(figure, color: setBack ? .secondaryLabel : .label))
+                let source = run.attributes[SourceTextAttribute.self] ?? figure.alt
+                out.append(attachment(figure, source: source, color: setBack ? .secondaryLabel : .label))
                 continue
             }
             let piece = String(text[run.range].characters)
@@ -67,6 +95,9 @@ struct SelectableProse: UIViewRepresentable {
             var attrs: [NSAttributedString.Key: Any] = [
                 .font: font, .foregroundColor: setBack ? UIColor.secondaryLabel : UIColor.label,
             ]
+            if let source = run.attributes[SourceTextAttribute.self] {
+                attrs[ProseSource.nsKey] = source
+            }
             if let color = run.attributes[AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] {
                 attrs[.foregroundColor] = UIColor(color)
             }
@@ -83,12 +114,26 @@ struct SelectableProse: UIViewRepresentable {
         return out
     }
 
-    /// A run's face: the body's (a note's number smaller), its code, emphasis and weight.
-    static func font(_ run: AttributedString.Runs.Run, intent: InlinePresentationIntent, body: UIFont, traits: UITraitCollection) -> UIFont
-    {
-        var font =
-            run.attributes[AttributeScopes.SwiftUIAttributes.FontAttribute.self] == .caption2
-            ? UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits) : body
+    static func font(
+        _ run: AttributedString.Runs.Run,
+        intent: InlinePresentationIntent,
+        body: UIFont,
+        traits: UITraitCollection
+    ) -> UIFont {
+        let fontAttr = run.attributes[AttributeScopes.SwiftUIAttributes.FontAttribute.self]
+        var font: UIFont
+        if fontAttr == .caption2 {
+            font = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+        } else if fontAttr == .footnote {
+            font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
+        } else if fontAttr == .callout.monospaced() {
+            let base = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits)
+            font = UIFont.monospacedSystemFont(ofSize: base.pointSize, weight: .regular)
+        } else if fontAttr == .callout {
+            font = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits)
+        } else {
+            font = body
+        }
         if intent.contains(.code) {
             font = UIFont.monospacedSystemFont(ofSize: font.pointSize * 0.94, weight: .regular)
         }
@@ -101,26 +146,34 @@ struct SelectableProse: UIViewRepresentable {
         return font
     }
 
-    /// A figure in the text: its image as a mask in the text's colour, on the baseline.
-    static func attachment(_ figure: InlineFigure, color: UIColor) -> NSAttributedString {
+    static func attachment(_ figure: InlineFigure, source: String, color: UIColor) -> NSAttributedString {
         let attachment = NSTextAttachment()
         attachment.image = UIImage(cgImage: figure.image, scale: figure.scale, orientation: .up).withRenderingMode(.alwaysTemplate)
         attachment.bounds = CGRect(x: 0, y: -figure.descent, width: figure.width, height: figure.height)
         let out = NSMutableAttributedString(attachment: attachment)
-        out.addAttributes([.foregroundColor: color], range: NSRange(location: 0, length: out.length))
+        out.addAttributes(
+            [.foregroundColor: color, ProseSource.nsKey: source],
+            range: NSRange(location: 0, length: out.length)
+        )
         return out
     }
+}
 
+extension SelectableProse {
     @MainActor
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIPointerInteractionDelegate, UIPopoverPresentationControllerDelegate {
         var prose: SelectableProse
+        private var restingURL: URL?
+        private var shownURL: URL?
+        private var hoverTask: Task<Void, Never>?
+        private weak var previewPopover: UIViewController?
+
         init(prose: SelectableProse) { self.prose = prose }
 
-        /// The selection's menu: the application's actions on the passage, after Copy.
         func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
             let actions = prose.ctx.manager.selectionActions
-            guard !actions.isEmpty, range.length > 0 else { return nil }
-            let passage = (view.text as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard prose.allowsSelectionActions, !actions.isEmpty, range.length > 0 else { return nil }
+            let passage = ProseSource.passage(in: view.attributedText, range: range)
             guard !passage.isEmpty else { return nil }
             let ctx = prose.ctx
             let ours = actions.map { action in
@@ -134,21 +187,162 @@ struct SelectableProse: UIViewRepresentable {
             return UIMenu(children: all)
         }
 
-        /// A link tapped is followed as a `Text`'s is.
         func textView(_ view: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
             guard case .link(let url) = textItem.content else { return defaultAction }
+            dismissPreview()
             let open = prose.openURL
             return UIAction { _ in open(url) }
         }
 
-        /// A link held: opened, not offered to Safari (its address is the wiki's own).
         func textView(
             _ view: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu
         ) -> UITextItem.MenuConfiguration? {
             guard case .link(let url) = textItem.content else { return UITextItem.MenuConfiguration(menu: defaultMenu) }
+            dismissPreview()
             let open = prose.openURL
-            return UITextItem.MenuConfiguration(menu: UIMenu(children: [UIAction(title: "Open") { _ in open(url) }]))
+            switch ProseLinkKind.classify(url) {
+            case .external:
+                return UITextItem.MenuConfiguration(menu: defaultMenu)
+            case .internalRoute(let canCopy):
+                var items: [UIMenuElement] = [
+                    UIAction(title: "Open", image: UIImage(systemName: "arrow.forward")) { _ in open(url) }
+                ]
+                if canCopy {
+                    items.append(
+                        UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in
+                            UIPasteboard.general.string = url.absoluteString
+                        }
+                    )
+                }
+                return UITextItem.MenuConfiguration(menu: UIMenu(children: items))
+            case .presentation(let presentation):
+                let ctx = prose.ctx
+                let session = ctx.session
+                var elements: [UIMenuElement] = []
+                if session.hit("select", on: presentation) != nil {
+                    elements.append(UIAction(title: "Open") { _ in open(url) })
+                }
+                let menuActions = session.menu(for: presentation).map { item in
+                    UIAction(title: item["label"]?.string ?? "?") { _ in
+                        Task { await session.choose(item, on: presentation, given: ctx.given) }
+                    }
+                }
+                if !menuActions.isEmpty {
+                    elements.append(UIMenu(options: .displayInline, children: menuActions))
+                }
+                if elements.isEmpty {
+                    elements.append(UIAction(title: "Open") { _ in open(url) })
+                }
+                return UITextItem.MenuConfiguration(menu: UIMenu(children: elements))
+            }
         }
+
+        func pointerInteraction(
+            _ interaction: UIPointerInteraction,
+            regionFor request: UIPointerRegionRequest,
+            defaultRegion: UIPointerRegion
+        ) -> UIPointerRegion? {
+            guard let view = interaction.view as? UITextView else { return defaultRegion }
+            if let hit = presentationLinkHit(at: request.location, in: view) {
+                scheduleHover(hit: hit, in: view)
+                return UIPointerRegion(rect: hit.rect)
+            }
+            scheduleHover(hit: nil, in: view)
+            return defaultRegion
+        }
+
+        func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+            nil
+        }
+
+        func pointerInteraction(
+            _ interaction: UIPointerInteraction, willExit region: UIPointerRegion, animator: any UIPointerInteractionAnimating
+        ) {
+            if let view = interaction.view as? UITextView {
+                scheduleHover(hit: nil, in: view)
+            }
+        }
+
+        func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle {
+            .none
+        }
+
+        private func presentationLinkHit(at point: CGPoint, in view: UITextView) -> (url: URL, presentation: JSON, rect: CGRect)? {
+            guard prose.ctx.manager.preview != nil,
+                let attributed = view.attributedText, attributed.length > 0,
+                let pos = view.closestPosition(to: point)
+            else { return nil }
+            let rawOffset = view.offset(from: view.beginningOfDocument, to: pos)
+            for candidate in [rawOffset, rawOffset - 1] where candidate >= 0 && candidate < attributed.length {
+                var effRange = NSRange(location: 0, length: 0)
+                guard let url = attributed.attribute(.link, at: candidate, effectiveRange: &effRange) as? URL,
+                    let presentation = PresentationLink.presentation(in: url),
+                    let start = view.position(from: view.beginningOfDocument, offset: effRange.location),
+                    let end = view.position(from: start, offset: effRange.length),
+                    let textRange = view.textRange(from: start, to: end)
+                else { continue }
+                for sel in view.selectionRects(for: textRange) where sel.rect.insetBy(dx: -4, dy: -4).contains(point) {
+                    return (url, presentation, sel.rect)
+                }
+            }
+            return nil
+        }
+
+        private func scheduleHover(hit: (url: URL, presentation: JSON, rect: CGRect)?, in view: UITextView) {
+            guard hit?.url != restingURL else { return }
+            restingURL = hit?.url
+            hoverTask?.cancel()
+            hoverTask = Task { @MainActor [weak self, weak view] in
+                try? await Task.sleep(for: .milliseconds(hit == nil ? 220 : 380))
+                guard let self, !Task.isCancelled else { return }
+                if let hit, let view {
+                    self.presentPreview(for: hit.presentation, url: hit.url, rect: hit.rect, in: view)
+                } else {
+                    self.dismissPreview()
+                }
+            }
+        }
+
+        private func presentPreview(for presentation: JSON, url: URL, rect: CGRect, in view: UITextView) {
+            guard shownURL != url,
+                let previewView = prose.ctx.manager.preview?(presentation, prose.ctx),
+                let presenter = view.nearestViewController()
+            else { return }
+            dismissPreview()
+            let host = UIHostingController(rootView: previewView)
+            host.modalPresentationStyle = .popover
+            host.preferredContentSize = host.sizeThatFits(in: CGSize(width: 360, height: 320))
+            if let pop = host.popoverPresentationController {
+                pop.sourceView = view
+                pop.sourceRect = rect
+                pop.delegate = self
+            }
+            presenter.present(host, animated: true)
+            previewPopover = host
+            shownURL = url
+        }
+
+        private func dismissPreview() {
+            hoverTask?.cancel()
+            hoverTask = nil
+            restingURL = nil
+            shownURL = nil
+            if let pop = previewPopover {
+                previewPopover = nil
+                pop.dismiss(animated: true)
+            }
+        }
+    }
+}
+
+private extension UIView {
+    func nearestViewController() -> UIViewController? {
+        var responder: UIResponder? = next
+        while let current = responder {
+            if let vc = current as? UIViewController { return vc }
+            responder = current.next
+        }
+        return nil
     }
 }
 #endif

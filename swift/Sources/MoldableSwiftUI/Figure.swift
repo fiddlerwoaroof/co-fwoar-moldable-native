@@ -19,10 +19,11 @@ public struct InlineFigure: Hashable, @unchecked Sendable {
     public static func == (a: InlineFigure, b: InlineFigure) -> Bool { a.key == b.key }
     public func hash(into hasher: inout Hasher) { hasher.combine(key) }
 
-    /// The figure as a run of text: its words, carrying it.
+    /// The figure as a run of text: its words, carrying it and its clean source text.
     public var run: AttributedString {
         var a = AttributedString(alt)
         a[InlineFigureAttribute.self] = self
+        a[SourceTextAttribute.self] = alt
         return a
     }
 
@@ -36,6 +37,73 @@ public struct InlineFigure: Hashable, @unchecked Sendable {
 public enum InlineFigureAttribute: AttributedStringKey {
     public typealias Value = InlineFigure
     public static let name = "co.fwoar.moldable.figure"
+}
+
+/// Source text carried by an `AttributedString` run whose rendered glyphs differ from
+/// the underlying document text (`""` for synthetic decorations such as `" ✎"`, or TeX
+/// source for an `InlineFigure` `U+FFFC` attachment).
+public enum SourceTextAttribute: AttributedStringKey {
+    public typealias Value = String
+    public static let name = "co.fwoar.moldable.sourceText"
+}
+
+/// Clean passage projection from attributed runs: synthetic decoration runs (`""`) are
+/// omitted and figure attachments (`U+FFFC`) expand back to their source text.
+public enum ProseSource {
+    public static let nsKey = NSAttributedString.Key(SourceTextAttribute.name)
+
+    public static func passage(in text: AttributedString) -> String {
+        var out = ""
+        for run in text.runs {
+            if let source = run.attributes[SourceTextAttribute.self] {
+                out += source
+            } else if let figure = run.attributes[InlineFigureAttribute.self] {
+                out += figure.alt
+            } else {
+                out += String(text[run.range].characters)
+            }
+        }
+        return out.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func passage(in attributed: NSAttributedString, range: NSRange) -> String {
+        let full = NSRange(location: 0, length: attributed.length)
+        let clamped = NSIntersectionRange(full, range)
+        guard clamped.length > 0 else { return "" }
+        var out = ""
+        let raw = attributed.string as NSString
+        attributed.enumerateAttribute(nsKey, in: clamped, options: []) { value, subrange, _ in
+            if let source = value as? String {
+                out += source
+            } else {
+                out += raw.substring(with: subrange)
+            }
+        }
+        return out.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Build a plain `NSAttributedString` mirroring how `SelectableProse` substitutes
+    /// `U+FFFC` attachments for `InlineFigure` runs while preserving `nsKey` source tags.
+    public static func attributedWithAttachments(_ text: AttributedString) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for run in text.runs {
+            if let figure = run.attributes[InlineFigureAttribute.self] {
+                let source = run.attributes[SourceTextAttribute.self] ?? figure.alt
+                out.append(NSAttributedString(string: "\u{FFFC}", attributes: [nsKey: source]))
+                continue
+            }
+            let piece = String(text[run.range].characters)
+            var attrs: [NSAttributedString.Key: Any] = [:]
+            if let source = run.attributes[SourceTextAttribute.self] {
+                attrs[nsKey] = source
+            }
+            if let url = run.link {
+                attrs[.link] = url
+            }
+            out.append(NSAttributedString(string: piece, attributes: attrs))
+        }
+        return out
+    }
 }
 
 /// A run of text as a `Text`: its figures drawn as figures.
@@ -78,11 +146,14 @@ public enum MathFigure {
     private static var made: [String: InlineFigure] = [:]
 
     /// The size of the body's text: a formula in a paragraph is set at it.
-    public static var bodySize: CGFloat {
+    public static var bodySize: CGFloat { bodySize(for: .large) }
+
+    public static func bodySize(for typeSize: DynamicTypeSize) -> CGFloat {
         #if os(iOS)
-        UIFont.preferredFont(forTextStyle: .body).pointSize
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
         #else
-        NSFont.systemFontSize
+        return NSFont.systemFontSize
         #endif
     }
 

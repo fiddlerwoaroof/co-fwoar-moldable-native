@@ -95,6 +95,45 @@ final class MarkdownTests: XCTestCase {
         XCTAssertNil(s.notice)
     }
 
+    func testProseSourceProjectsCleanTextAndClassifiesLinks() throws {
+        var composed = AttributedString("Read ")
+        var marker = AttributedString(" ✎")
+        marker[SourceTextAttribute.self] = ""
+        composed.append(marker)
+        composed.append(AttributedString("sum "))
+        let mathML = "<math><semantics><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow><annotation>x + 1</annotation></semantics></math>"
+        let figure = try XCTUnwrap(MathFigure.figure(mathml: mathML, size: 16))
+        composed.append(figure.run)
+        composed.append(AttributedString(" carefully."))
+
+        XCTAssertEqual(ProseSource.passage(in: composed), "Read sum x + 1 carefully.")
+
+        let ns = ProseSource.attributedWithAttachments(composed)
+        XCTAssertTrue(ns.string.contains("✎"))
+        XCTAssertTrue(ns.string.contains("\u{FFFC}"))
+        XCTAssertEqual(
+            ProseSource.passage(in: ns, range: NSRange(location: 0, length: ns.length)),
+            "Read sum x + 1 carefully."
+        )
+
+        let pURL = try XCTUnwrap(PresentationLink.url(for: ["type": "person", "object": "ada", "title": "Ada"]))
+        if case .presentation(let p) = ProseLinkKind.classify(pURL) {
+            XCTAssertEqual(p["object"]?.string, "ada")
+        } else {
+            XCTFail("expected presentation link")
+        }
+        if case .internalRoute(let canCopy) = ProseLinkKind.classify(try XCTUnwrap(URL(string: "/ann:n1"))) {
+            XCTAssertTrue(canCopy)
+        } else {
+            XCTFail("expected internal route")
+        }
+        if case .external = ProseLinkKind.classify(try XCTUnwrap(URL(string: "https://example.org"))) {
+            // expected
+        } else {
+            XCTFail("expected external link")
+        }
+    }
+
     /// A document as co.fwoar.moldable.markdown-data makes one (the framework's test
     /// checks the Clojure side makes this shape).
     static let doc: JSON = [
