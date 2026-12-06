@@ -20,6 +20,27 @@ final class IrohTests: XCTestCase {
         XCTAssertFalse(IrohExchange.repeatable(asking("PUT")))
     }
 
+    /// A request that fails lets go only of the connection it failed on; one that failed
+    /// waiting on a connection another request let go of asks again, unsent and uncounted.
+    func testAFailureOnAConnectionAlreadyLetGoOfIsAskedAgain() {
+        struct Broken: Error {}
+        func next(sent: Bool, current: Bool, repeatable: Bool, counted: Int = 0, tries: Int = 1) -> IrohExchange.Next {
+            IrohExchange.next(
+                after: .init(epoch: 0, sent: sent, error: Broken()), current: current, repeatable: repeatable,
+                counted: counted, tries: tries)
+        }
+        XCTAssertEqual(next(sent: false, current: false, repeatable: false), .again, "a write never sent may be sent")
+        XCTAssertEqual(next(sent: false, current: false, repeatable: true, counted: 1, tries: 3), .again)
+        XCTAssertEqual(next(sent: false, current: false, repeatable: true, counted: 1, tries: 4), .fail, "not for ever")
+        XCTAssertEqual(next(sent: true, current: true, repeatable: true), .again, "a read asked once more")
+        XCTAssertEqual(next(sent: true, current: true, repeatable: true, counted: 1, tries: 2), .fail)
+        XCTAssertEqual(next(sent: true, current: false, repeatable: false), .fail, "a write that may have arrived")
+        let timedOut = IrohExchange.Failed(epoch: 0, sent: false, error: IrohExchange.Unreachable(description: "late"))
+        XCTAssertEqual(
+            IrohExchange.next(after: timedOut, current: false, repeatable: true, counted: 0, tries: 1), .fail,
+            "no second wait for a connection that did not come")
+    }
+
     func testAServerIsNamedByItsTicketOrItsID() throws {
         let key = SecretKey.generate()
         let id = key.public().description

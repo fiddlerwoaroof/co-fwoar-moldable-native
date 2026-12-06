@@ -154,6 +154,10 @@ public actor IrohExchange: HTTPExchange {
     let onRelay: (@Sendable (String) -> Void)?
     private var endpoint: Endpoint?
     private var connection: Connection?
+    /// Which making of the endpoint and connection is current: advanced each time they are
+    /// let go. A request remembers the one it used, so that its failure lets go of that
+    /// one only — never of a connection another request has made since.
+    private var epoch: UInt64 = 0
 
     public init(
         server: IrohServer, key: Data, network: Network = .n0, limit: UInt32 = 512 * 1024 * 1024,
@@ -173,10 +177,16 @@ public actor IrohExchange: HTTPExchange {
     func connected() async throws -> Connection {
         if let connection, connection.closeReason() == nil { return connection }
         if let making { return try await making.value }
+        let begun = epoch
         let task = Task { try await self.connect() }
         making = task
         defer { if making == task { making = nil } }
         let made = try await task.value
+        // let go of while it was being made: not kept
+        guard begun == epoch else {
+            try? made.close(errorCode: 0, reason: Data("again".utf8))
+            throw CancellationError()
+        }
         connection = made
         return made
     }
@@ -189,6 +199,7 @@ public actor IrohExchange: HTTPExchange {
     }
 
     private func connect() async throws -> Connection {
+        let begun = epoch
         let ep: Endpoint
         if let endpoint {
             ep = endpoint
@@ -201,7 +212,14 @@ public actor IrohExchange: HTTPExchange {
                         preset: presetMinimal(), secretKey: key, alpns: [moldableALPN],
                         relayMode: RelayMode.disabled())
                 }
-            ep = try await Endpoint.bind(options: options)
+            let bound = try await Endpoint.bind(options: options)
+            // let go of while it was bound (binding does not stop when asked): closed, or
+            // two endpoints would be live with one key
+            guard begun == epoch, endpoint == nil else {
+                try? await bound.close()
+                throw CancellationError()
+            }
+            ep = bound
             endpoint = ep
         }
         let address = try server.address()
@@ -247,42 +265,75 @@ public actor IrohExchange: HTTPExchange {
         return (answer.status, answer.body)
     }
 
+    /// A request that failed: on which making of the connection, whether any of it may
+    /// have reached the server, and why.
+    struct Failed: Error {
+        let epoch: UInt64
+        let sent: Bool
+        let error: Error
+    }
+
+    /// What to do once a request has failed.
+    enum Next: Equatable {
+        /// ask again
+        case again
+        /// give up
+        case fail
+    }
+
+    /// After a failure: whether to ask again. Making the connection running out of time
+    /// is not asked again (it would only double the wait before the offline copy is
+    /// drawn); a request that may have reached the server is asked again only if it only
+    /// reads, and once; one that failed before any of it was sent, because another
+    /// request let go of the connection it was waiting on, is asked again without
+    /// counting — up to `tries` in all.
+    static func next(
+        after failed: Failed, current: Bool, repeatable: Bool, counted: Int, tries: Int
+    ) -> Next {
+        if failed.error is Unreachable || tries >= 4 { return .fail }
+        if !current && !failed.sent { return .again }
+        if failed.sent && !repeatable { return .fail }
+        return counted < 1 ? .again : .fail
+    }
+
     public func respond(_ request: URLRequest) async throws -> HTTPAnswer {
-        do {
-            return try await exchange(request)
-        } catch let unreachable as Unreachable {
-            // making the connection ran out of time: asking again would only double the
-            // wait before the offline copy is drawn
-            await reset()
-            throw unreachable
-        } catch {
-            // the connection or the endpoint itself gone stale (the server restarted; the
-            // network changed under it, or iOS suspended the app and closed its sockets):
-            // a new endpoint, and — for a request that only reads — once more
-            await reset()
-            guard Self.repeatable(request) else {
-                throw Unreachable(description: "the server couldn't be reached over Iroh (\(error))")
-            }
+        var counted = 0
+        var tries = 0
+        while true {
             do {
                 return try await exchange(request)
-            } catch let unreachable as Unreachable {
-                await reset()
-                throw unreachable
-            } catch {
-                await reset()
-                throw Unreachable(description: "the server couldn't be reached over Iroh (\(error))")
+            } catch let failed as Failed {
+                // the asker gave up: nothing more is asked for it
+                if Task.isCancelled { throw CancellationError() }
+                tries += 1
+                // the connection or the endpoint gone stale (the server restarted; the
+                // network changed under it, or iOS suspended the app and closed its
+                // sockets): let go of them, if they are still the ones it failed on
+                let current = failed.epoch == epoch
+                if current { await reset() }
+                let next = Self.next(
+                    after: failed, current: current, repeatable: Self.repeatable(request), counted: counted,
+                    tries: tries)
+                if next == .fail {
+                    if let unreachable = failed.error as? Unreachable { throw unreachable }
+                    throw Unreachable(description: "the server couldn't be reached over Iroh (\(failed.error))")
+                }
+                if current || failed.sent { counted += 1 }
             }
         }
     }
 
     /// The connection and the endpoint let go: the next request makes both again.
     private func reset() async {
+        epoch &+= 1
         making?.cancel()
         making = nil
         try? connection?.close(errorCode: 0, reason: Data("again".utf8))
         connection = nil
-        try? await endpoint?.close()
+        // no longer the endpoint before it is closed, so nothing made meanwhile uses it
+        let closing = endpoint
         endpoint = nil
+        try? await closing?.close()
     }
 
     private func exchange(_ asked: URLRequest) async throws -> HTTPAnswer {
@@ -296,12 +347,21 @@ public actor IrohExchange: HTTPExchange {
         }
         let start = ContinuousClock.now
         let had = connection.map { $0.closeReason() == nil } ?? false
-        let conn = try await connected()
+        let seen = epoch
+        let conn: Connection
+        do { conn = try await connected() } catch { throw Failed(epoch: seen, sent: false, error: error) }
         let connecting = had ? nil : RequestLog.since(start)
-        let stream = try await conn.openBi()
-        try await stream.send().writeAll(buf: HTTP1.encode(request))
-        try await stream.send().finish()
-        let answer = try await stream.recv().readToEnd(sizeLimit: limit)
+        var sent = false
+        let answer: Data
+        do {
+            let stream = try await conn.openBi()
+            sent = true
+            try await stream.send().writeAll(buf: HTTP1.encode(request))
+            try await stream.send().finish()
+            answer = try await stream.recv().readToEnd(sizeLimit: limit)
+        } catch {
+            throw Failed(epoch: seen, sent: sent, error: error)
+        }
         let (status, headers, body) = try HTTP1.decode(answer)
         let path = conn.paths().first(where: \.isSelected)
         RequestLog.record(
@@ -318,12 +378,14 @@ public actor IrohExchange: HTTPExchange {
 
     /// Close the connection and the endpoint.
     public func close() async {
+        epoch &+= 1
         making?.cancel()
         making = nil
         try? connection?.close(errorCode: 0, reason: Data("done".utf8))
         connection = nil
-        try? await endpoint?.close()
+        let closing = endpoint
         endpoint = nil
+        try? await closing?.close()
     }
 }
 
