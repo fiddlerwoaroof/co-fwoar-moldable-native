@@ -63,24 +63,26 @@ public struct RevalidatingExchange: HTTPExchange {
         return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func files(_ key: String) -> (etag: URL, body: URL) {
-        (directory.appendingPathComponent(key + ".etag"), directory.appendingPathComponent(key + ".body"))
+    private func file(_ key: String) -> URL {
+        directory.appendingPathComponent(key + ".entry")
     }
 
     private func load(_ key: String) -> (etag: String, body: Data)? {
-        let (etagFile, bodyFile) = files(key)
-        guard let etag = try? String(contentsOf: etagFile, encoding: .utf8), !etag.isEmpty,
-            let body = try? Data(contentsOf: bodyFile)
+        guard let raw = try? Data(contentsOf: file(key)),
+            let newline = raw.firstIndex(of: UInt8(ascii: "\n")),
+            newline > raw.startIndex,
+            let etag = String(data: raw[raw.startIndex..<newline], encoding: .utf8)
         else { return nil }
-        return (etag, body)
+        return (etag, Data(raw[raw.index(after: newline)...]))
     }
 
-    /// The body written first, its version after: a version on disk always has its body.
+    /// Version and body written together as one atomic file (`etag + "\n" + body`):
+    /// concurrent answers for the same key can never pair one answer's ETag with another's body.
     private func store(_ key: String, etag: String, body: Data) {
-        let (etagFile, bodyFile) = files(key)
-        try? FileManager.default.removeItem(at: etagFile)
-        guard (try? body.write(to: bodyFile, options: OfflineCache.writing)) != nil else { return }
-        try? Data(etag.utf8).write(to: etagFile, options: OfflineCache.writing)
+        guard !etag.isEmpty, !etag.contains("\n"), !etag.contains("\r") else { return }
+        var entry = Data((etag + "\n").utf8)
+        entry.append(body)
+        guard (try? entry.write(to: file(key), options: OfflineCache.writing)) != nil else { return }
         if Self.storing.withLock({ n -> Bool in
             n += 1
             return n % 32 == 0
@@ -91,21 +93,23 @@ public struct RevalidatingExchange: HTTPExchange {
 
     private static let storing = Locked(0)
 
-    /// Down to `capacity` answers, the least lately written let go.
+    /// Down to `capacity` answers, the least lately written let go (and any legacy split files removed).
     func prune() {
         let fm = FileManager.default
         guard
             let names = try? fm.contentsOfDirectory(
                 at: directory, includingPropertiesForKeys: [.contentModificationDateKey])
         else { return }
-        let etags = names.filter { $0.pathExtension == "etag" }
-        guard etags.count > Self.capacity else { return }
-        let dated = etags.map { url in
+        for legacy in names where legacy.pathExtension == "etag" || legacy.pathExtension == "body" {
+            try? fm.removeItem(at: legacy)
+        }
+        let entries = names.filter { $0.pathExtension == "entry" }
+        guard entries.count > Self.capacity else { return }
+        let dated = entries.map { url in
             (url, (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
         }
-        for (url, _) in dated.sorted(by: { $0.1 < $1.1 }).prefix(etags.count - Self.capacity) {
+        for (url, _) in dated.sorted(by: { $0.1 < $1.1 }).prefix(entries.count - Self.capacity) {
             try? fm.removeItem(at: url)
-            try? fm.removeItem(at: url.deletingPathExtension().appendingPathExtension("body"))
         }
     }
 }

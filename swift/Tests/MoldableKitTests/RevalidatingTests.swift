@@ -111,4 +111,68 @@ final class RevalidatingTests: XCTestCase {
         XCTAssertNotEqual(RevalidatingExchange.key(url, "Bearer a"), RevalidatingExchange.key(url, "Bearer b"))
         XCTAssertEqual(RevalidatingExchange.key(url, nil), RevalidatingExchange.key(url, nil))
     }
+
+    func testConcurrentAnswersNeverPairOneETagWithAnothersBody() async throws {
+        final class AlternatingServer: HTTPExchange, @unchecked Sendable {
+            let versions: [(etag: String, body: Data)] = [
+                ("\"v-alpha\"", Data(repeating: UInt8(ascii: "A"), count: 4096)),
+                ("\"v-beta\"", Data(repeating: UInt8(ascii: "B"), count: 8192)),
+            ]
+            let counter = Locked(0)
+            let revalidate = Locked(false)
+            let seenIfNoneMatch = Locked<String?>(nil)
+
+            func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+                let a = try await respond(request)
+                return (a.status, a.body)
+            }
+
+            func respond(_ request: URLRequest) async throws -> HTTPAnswer {
+                if revalidate.withLock({ $0 }), let held = request.value(forHTTPHeaderField: "If-None-Match") {
+                    seenIfNoneMatch.withLock { $0 = held }
+                    return HTTPAnswer(status: 304, headers: ["etag": held], body: Data())
+                }
+                let index = counter.withLock { n -> Int in
+                    defer { n += 1 }
+                    return n % 2
+                }
+                try? await Task.sleep(nanoseconds: UInt64((index + 1) * 50_000))
+                let v = versions[index]
+                return HTTPAnswer(status: 200, headers: ["etag": v.etag], body: v.body)
+            }
+        }
+
+        let server = AlternatingServer()
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let exchange = RevalidatingExchange(inner: server, directory: dir)
+        let request = URLRequest(url: URL(string: "http://iroh/api/ui/page?format=panes")!)
+
+        for _ in 0..<8 {
+            server.revalidate.withLock { $0 = false }
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0..<16 {
+                    group.addTask { _ = try await exchange.respond(request) }
+                }
+                try await group.waitForAll()
+            }
+            server.revalidate.withLock { $0 = true }
+            let revalidated = try await exchange.respond(request)
+            let held = server.seenIfNoneMatch.withLock { $0 }
+            let expected = server.versions.first { $0.etag == held }?.body
+            XCTAssertNotNil(expected, "a 304 must ask with one of the stored ETags (\(String(describing: held)))")
+            XCTAssertEqual(revalidated.body, expected, "stored body must match the stored ETag")
+        }
+    }
+
+    func testPruneRemovesLegacySplitFiles() throws {
+        let server = Server()
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let exchange = RevalidatingExchange(inner: server, directory: dir)
+        try Data("\"old\"".utf8).write(to: dir.appendingPathComponent("deadbeef.etag"))
+        try Data("old".utf8).write(to: dir.appendingPathComponent("deadbeef.body"))
+        exchange.prune()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [])
+    }
 }
