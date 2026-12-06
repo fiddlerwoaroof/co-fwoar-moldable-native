@@ -336,6 +336,16 @@ public actor IrohExchange: HTTPExchange {
         try? await closing?.close()
     }
 
+    /// An Iroh `readToEnd` error caused by a response exceeding `limit` is a malformed
+    /// response, not a broken connection.
+    static func oversized(_ error: any Error, limit: UInt32) -> HTTP1.Malformed? {
+        guard let iroh = error as? any IrohErrorProtocol,
+            iroh.kind() == .stream,
+            iroh.message().localizedCaseInsensitiveContains("too long")
+        else { return nil }
+        return HTTP1.Malformed(description: "response exceeds size limit (\(limit) bytes)")
+    }
+
     private func exchange(_ asked: URLRequest) async throws -> HTTPAnswer {
         var request = asked
         // answers come compressed (the server's bridge gzips what is asked for so) — but
@@ -358,7 +368,17 @@ public actor IrohExchange: HTTPExchange {
             sent = true
             try await stream.send().writeAll(buf: HTTP1.encode(request))
             try await stream.send().finish()
-            answer = try await stream.recv().readToEnd(sizeLimit: limit)
+            do {
+                answer = try await stream.recv().readToEnd(sizeLimit: limit)
+            } catch {
+                if let malformed = Self.oversized(error, limit: limit) {
+                    try? await stream.recv().stop(errorCode: 0)
+                    throw malformed
+                }
+                throw error
+            }
+        } catch let malformed as HTTP1.Malformed {
+            throw malformed
         } catch {
             throw Failed(epoch: seen, sent: sent, error: error)
         }

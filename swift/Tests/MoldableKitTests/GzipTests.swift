@@ -30,5 +30,22 @@ final class GzipTests: XCTestCase {
         var short = Data(base64Encoded: plain)!
         short.removeLast(3)
         XCTAssertThrowsError(try Gzip.decompress(short))
+
+        // standard IEEE 802.3 CRC-32 check value ("123456789" -> 0xcbf43926)
+        XCTAssertEqual(Gzip.crc32(Data("123456789".utf8)), 0xcbf4_3926)
+
+        // corrupt CRC32 trailer with valid ISIZE is refused
+        var badCRC = Data(base64Encoded: plain)!
+        badCRC[badCRC.count - 8] ^= 0x01
+        XCTAssertThrowsError(try Gzip.decompress(badCRC)) { error in
+            XCTAssertTrue(error is Gzip.Malformed)
+        }
+
+        // corrupt DEFLATE payload throws Gzip.Malformed
+        var badDeflate = Data(base64Encoded: plain)!
+        badDeflate[12] ^= 0xff
+        XCTAssertThrowsError(try Gzip.decompress(badDeflate)) { error in
+            XCTAssertTrue(error is Gzip.Malformed)
+        }
     }
 }

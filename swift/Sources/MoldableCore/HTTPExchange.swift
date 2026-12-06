@@ -104,6 +104,7 @@ public struct URLSessionExchange: HTTPExchange {
 public enum HTTP1 {
     public struct Malformed: Error, CustomStringConvertible {
         public var description: String
+        public init(description: String) { self.description = description }
     }
 
     /// A request's bytes: its path and query only (the host is the carrier's), its
@@ -146,7 +147,13 @@ public enum HTTP1 {
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
         var body = data[end.upperBound...]
-        if let length = headers["content-length"].flatMap(Int.init), length <= body.count {
+        if let rawLength = headers["content-length"] {
+            guard let length = Int(rawLength), length >= 0 else {
+                throw Malformed(description: "invalid Content-Length (\(rawLength))")
+            }
+            guard body.count >= length else {
+                throw Malformed(description: "truncated HTTP/1.1 body (\(body.count) of \(length) bytes)")
+            }
             body = body.prefix(length)
         }
         if headers["content-encoding"]?.lowercased() == "gzip" {

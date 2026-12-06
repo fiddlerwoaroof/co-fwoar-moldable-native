@@ -7,6 +7,24 @@ import Foundation
 public enum Gzip {
     public struct Malformed: Error, CustomStringConvertible {
         public var description: String
+        public init(description: String) { self.description = description }
+    }
+
+    private static let crcTable: [UInt32] = (0..<256).map { index in
+        var crc = UInt32(index)
+        for _ in 0..<8 {
+            crc = (crc & 1 != 0) ? (0xedb8_8320 ^ (crc >> 1)) : (crc >> 1)
+        }
+        return crc
+    }
+
+    /// IEEE 802.3 CRC-32 (RFC 1952 section 8.1.1.6.2).
+    static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xffff_ffff
+        for byte in data {
+            crc = crcTable[Int((crc ^ UInt32(byte)) & 0xff)] ^ (crc >> 8)
+        }
+        return crc ^ 0xffff_ffff
     }
 
     /// The data a gzip member holds.
@@ -39,8 +57,17 @@ public enum Gzip {
             at += 2
         }
         let deflated = Data(bytes[at..<(bytes.count - 8)])
-        let inflated = try (deflated as NSData).decompressed(using: .zlib) as Data
+        let inflated: Data
+        do {
+            inflated = try (deflated as NSData).decompressed(using: .zlib) as Data
+        } catch {
+            throw Malformed(description: "gzip's deflate stream is corrupt (\(error.localizedDescription))")
+        }
         let n = bytes.count
+        let crc = UInt32(bytes[n - 8]) | UInt32(bytes[n - 7]) << 8 | UInt32(bytes[n - 6]) << 16 | UInt32(bytes[n - 5]) << 24
+        guard crc32(inflated) == crc else {
+            throw Malformed(description: "gzip's CRC32 is not what it held")
+        }
         let size = UInt32(bytes[n - 4]) | UInt32(bytes[n - 3]) << 8 | UInt32(bytes[n - 2]) << 16 | UInt32(bytes[n - 1]) << 24
         guard UInt32(truncatingIfNeeded: inflated.count) == size else {
             throw Malformed(description: "gzip's length is not what it held")

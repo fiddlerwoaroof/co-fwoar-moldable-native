@@ -39,6 +39,24 @@ final class IrohTests: XCTestCase {
         XCTAssertEqual(
             IrohExchange.next(after: timedOut, current: false, repeatable: true, counted: 0, tries: 1), .fail,
             "no second wait for a connection that did not come")
+
+        final class FakeIrohError: IrohErrorProtocol, Error, @unchecked Sendable {
+            let errKind: IrohErrorKind
+            let text: String
+            init(errKind: IrohErrorKind, text: String) {
+                self.errKind = errKind
+                self.text = text
+            }
+            func kind() -> IrohErrorKind { errKind }
+            func isKind(kind: IrohErrorKind) -> Bool { errKind == kind }
+            func message() -> String { text }
+            func debugMessage() -> String { text }
+        }
+        XCTAssertNotNil(
+            IrohExchange.oversized(FakeIrohError(errKind: .stream, text: "buffer too long"), limit: 64),
+            "an oversized answer is a decode/limit error, not a dead connection")
+        XCTAssertNil(IrohExchange.oversized(FakeIrohError(errKind: .stream, text: "reset by peer"), limit: 64))
+        XCTAssertNil(IrohExchange.oversized(FakeIrohError(errKind: .connection, text: "too long"), limit: 64))
     }
 
     func testAServerIsNamedByItsTicketOrItsID() throws {

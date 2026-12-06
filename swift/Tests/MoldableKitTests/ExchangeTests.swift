@@ -42,6 +42,13 @@ final class ExchangeTests: XCTestCase {
         XCTAssertEqual(String(decoding: body, as: UTF8.self), "{}")
         XCTAssertThrowsError(try HTTP1.decode(Data("nonsense".utf8)))
         XCTAssertThrowsError(try HTTP1.decode(Data("SPDY 200\r\n\r\n".utf8)))
+        XCTAssertThrowsError(
+            try HTTP1.decode(Data("HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: 10\r\n\r\nshort".utf8)),
+            "a body shorter than Content-Length is refused so RevalidatingExchange never caches a truncated answer")
+        XCTAssertThrowsError(
+            try HTTP1.decode(Data("HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n".utf8)))
+        XCTAssertThrowsError(
+            try HTTP1.decode(Data("HTTP/1.1 200 OK\r\nContent-Length: abc\r\n\r\n".utf8)))
     }
 
     func testATransportGoesThroughItsExchange() async throws {
