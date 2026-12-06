@@ -86,6 +86,11 @@ final class PortTests: XCTestCase {
         // a gadget that holds its value keeps what is typed in the session, runs nothing
         let field = Gadget(["class": "text-field", "live": "word-field/value"])
         XCTAssertNil(field.changed(to: "x"))
+        // any typed gadget tags its text (even without `plain`), keeping a leading '='
+        let searchGadget = Gadget(["class": "text-field", "value-changed": ["search"]])
+        XCTAssertEqual(searchGadget.changed(to: "=foo"), ["search", .value("=foo")])
+        let menuGadget = Gadget(["class": "option-pane", "value-changed": ["set-slot", "word"]])
+        XCTAssertEqual(menuGadget.changed(to: "=egg"), ["set-slot", "word", .string("=egg")])
         s.setLive("word-field/value", "engine")
         await s.acceptSheet()
         XCTAssertNil(s.asking)

@@ -103,7 +103,7 @@
 (def ^:private state-effects #{"set" "clear" "assign" "unassign" "drill"})
 
 (defn- plain [x] (if (map? x) (:object x) x))
-(defn- stored [x] (if (map? x) (interact/object-key x) (not-empty x)))
+(defn- stored [x] (if (map? x) (when (seq (str (:object x))) (interact/object-key x)) (not-empty x)))
 
 (defn- bound-arg
   "Turn a supplied command argument `v` for spec `type` into the interaction
@@ -118,11 +118,11 @@
     (and (string? v) (contains? given v))
     (presentation (get given v))
 
-    (and (map? v) (contains? v "value"))
-    {:object (str (get v "value")) :value? true :eid nil}
-
     (and (map? v) (contains? v "object"))
     (presentation (cond-> v (and (nil? (get v "type")) (some? type) (not= "any" type)) (assoc "type" type)))
+
+    (and (map? v) (contains? v "value"))
+    {:object (str (get v "value")) :value? true :eid nil}
 
     (and (string? v) (str/starts-with? v "="))
     {:object (subs v 1) :value? true :eid nil}

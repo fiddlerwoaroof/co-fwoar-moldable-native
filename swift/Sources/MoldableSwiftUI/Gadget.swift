@@ -57,11 +57,13 @@ public struct Gadget {
     /// The name it provides what it holds under, where it holds its value itself.
     public var live: String? { spec["live"]?.string }
 
-    /// The command a new value runs: `value-changed` with the value last, tagged as
-    /// a plain value where the gadget says `plain`.
+    /// The command a new value runs: `value-changed` with the value last — tagged as a
+    /// plain value whenever a person typed it (`text-field`, `text-area`) or `plain` says so
+    /// (whereas an `option-pane`'s choices carry their own marks).
     public func changed(to value: String) -> JSON? {
         guard let base = spec["value-changed"]?.array else { return nil }
-        let arg: JSON = spec["plain"]?.bool == true && !value.isEmpty ? .value(value) : .string(value)
+        let typed = kind == "text-field" || kind == "text-area" || spec["plain"]?.bool == true
+        let arg: JSON = typed ? .value(value) : .string(value)
         return .array(base + [arg])
     }
 }
