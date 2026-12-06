@@ -56,6 +56,8 @@ public struct RevalidatingExchange: HTTPExchange {
 
     public func warm() async { await inner.warm() }
 
+    public func close() async { await inner.close() }
+
     // MARK: - What is kept
 
     static func key(_ url: URL, _ authorization: String?) -> String {

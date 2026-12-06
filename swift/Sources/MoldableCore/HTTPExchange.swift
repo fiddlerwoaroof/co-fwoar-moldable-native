@@ -25,6 +25,8 @@ public protocol HTTPExchange: Sendable {
     func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>)
     /// Ready whatever a first request would wait on (a connection to make), so it does not.
     func warm() async
+    /// Let go of any connection, endpoint or port mapping held by the carrier.
+    func close() async
 }
 
 extension HTTPExchange {
@@ -36,6 +38,9 @@ extension HTTPExchange {
 
     /// A carrier with nothing to ready (the network's own: URLSession) does nothing.
     public func warm() async {}
+
+    /// A carrier with nothing of its own to close does nothing.
+    public func close() async {}
 
     /// A carrier that cannot hand over a body as it arrives hands it over whole: its
     /// lines all at once, at the end.
