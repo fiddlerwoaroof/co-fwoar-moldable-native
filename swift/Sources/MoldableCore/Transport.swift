@@ -9,6 +9,9 @@ public protocol Transport: Sendable {
     func panes(name: String, state: JSON) async throws -> PaneTree
     /// The graph snapshot, as JSON text ({db, schema, …}): what the core draws from offline.
     func snapshot() async throws -> String
+    /// The snapshot unless the version held is still the server's -> its text (nil:
+    /// unchanged) and its version (nil: the server gives none).
+    func snapshot(holding version: String?) async throws -> (text: String?, version: String?)
     /// The composite components: tag -> EDN text.
     func library() async throws -> [String: String]
     /// The view that :accepts a command, as a pane tree for a sheet (with "title" and
@@ -39,6 +42,9 @@ public struct NotWritable: Error, CustomStringConvertible {
 
 extension Transport {
     public func warm() async {}
+    public func snapshot(holding version: String?) async throws -> (text: String?, version: String?) {
+        (try await snapshot(), nil)
+    }
     public func sources() async throws -> [String: String]? { nil }
     /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
     public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? { nil }
@@ -85,6 +91,9 @@ public struct HTTPTransport: Transport {
     /// What the application asks to come with every pane tree, beyond the tree (the
     /// wiki's `texts=1`); it arrives in the tree's `extras`.
     public var panesQuery: [URLQueryItem] = []
+    /// What the application asks to come with one tree in particular, given its UI's name
+    /// and state (the wiki's: the version of a page's text it holds already).
+    public var panesQueryFor: (@Sendable (String, JSON) -> [URLQueryItem])?
 
     public init(base: URL, token: String? = nil, exchange: any HTTPExchange = URLSessionExchange()) {
         self.base = base
@@ -166,6 +175,23 @@ public struct HTTPTransport: Transport {
         String(decoding: try await fetch("/graph.json"), as: UTF8.self)
     }
 
+    /// `GET /graph.json` with If-None-Match: the copy is the one place it is kept, so it
+    /// is not kept again by a carrier that keeps answers (`RevalidatingExchange`).
+    public func snapshot(holding version: String?) async throws -> (text: String?, version: String?) {
+        var asked = try request("/graph.json", [], method: "GET", body: nil, token: nil)
+        asked.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let version { asked.setValue(version, forHTTPHeaderField: "If-None-Match") }
+        let answer = try await exchange.respond(asked)
+        if answer.status == 304, version != nil { return (nil, version) }
+        guard answer.status == 200 else {
+            let json = (try? JSON.parse(answer.body)) ?? .null
+            throw Refused(
+                status: answer.status,
+                message: json["error"]?.string ?? String(decoding: answer.body.prefix(200), as: UTF8.self))
+        }
+        return (String(decoding: answer.body, as: UTF8.self), answer.headers["etag"])
+    }
+
     public func library() async throws -> [String: String] {
         (try await get("/api/ui")["library"]?.object ?? [:]).compactMapValues(\.string)
     }
@@ -200,7 +226,7 @@ public struct HTTPTransport: Transport {
                 [
                     URLQueryItem(name: "format", value: "panes"),
                     URLQueryItem(name: "state", value: state.serialized),
-                ] + panesQuery))
+                ] + panesQuery + (panesQueryFor?(name, state) ?? [])))
     }
 }
 
