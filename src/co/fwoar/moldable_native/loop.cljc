@@ -169,7 +169,7 @@
           missing (first (keep-indexed (fn [i [arg type]] (when (nil? (nth supplied i nil)) {"arg" arg "type" type "index" i}))
                                        specs))]
       (cond
-        (and (not (get given accepted-key)) (or lacks-value? (get cmd "sheet")))
+        (and (seq specs) (not (get given accepted-key)) (or lacks-value? (get cmd "sheet")))
         {"asking" {"command" name "doc" doc
                    "args" (vec (for [[i [arg type]] (map-indexed vector specs)
                                      :let [v (shown-value given (nth supplied i nil))]]

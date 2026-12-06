@@ -37,6 +37,40 @@ final class CommandsTests: XCTestCase {
         XCTAssertNil(command("cmd+hyper+x").shortcut, "a modifier it does not know is no shortcut")
         XCTAssertNil(command("cmd+tab").shortcut, "nor a key named by a word")
     }
+
+    func testToolbarGroupsAndZeroArgSheetEllipsesComeFromTheTable() {
+        let richTable: JSON = [
+            "commands": [
+                "edit-current": [
+                    "doc": "Edit this page", "args": [], "sheet": true,
+                    "menu": "Page", "toolbar": "page", "label": "Edit Page",
+                    "symbol": "square.and.pencil", "keys": "cmd+e", "order": 10,
+                ],
+                "share-current": [
+                    "doc": "Share this page", "args": [], "sheet": true,
+                    "menu": "Page", "toolbar": "page", "label": "Share Page",
+                    "symbol": "square.and.arrow.up", "order": 20,
+                ],
+                "annotate": [
+                    "doc": "Annotate a passage", "args": [["page", "entity"]], "sheet": true,
+                    "toolbar": "annotate", "label": "Annotate a Passage",
+                    "symbol": "pencil.and.scribble", "keys": "cmd+shift+m", "order": 10,
+                ],
+            ]
+        ]
+        let menus = TableCommand.menus(in: richTable)
+        XCTAssertEqual(menus.map(\.menu), ["Page"])
+        XCTAssertEqual(menus[0].items.map(\.menuTitle), ["Edit Page…", "Share Page…"], ":sheet true adds ellipsis on 0-arg commands")
+
+        let pageGroup = TableCommand.toolbarGroup("page", in: richTable)
+        XCTAssertEqual(pageGroup.map(\.name), ["edit-current", "share-current"])
+        XCTAssertEqual(pageGroup.first?.symbol, "square.and.pencil")
+        XCTAssertEqual(pageGroup.first?.barShortcut, BarShortcut("e", modifiers: .command))
+
+        let annotateGroup = TableCommand.toolbarGroup("annotate", in: richTable)
+        XCTAssertEqual(annotateGroup.map(\.menuTitle), ["Annotate a Passage…"])
+        XCTAssertEqual(annotateGroup.first?.barShortcut, BarShortcut("m", modifiers: [.command, .shift]))
+    }
 }
 
 final class FormTests: XCTestCase {

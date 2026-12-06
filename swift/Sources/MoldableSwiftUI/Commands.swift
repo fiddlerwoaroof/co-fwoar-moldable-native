@@ -1,50 +1,106 @@
 import MoldableCore
 import SwiftUI
 
-// The command table as the menu bar. A command that says which menu it belongs in
-// (`:menu`; what the item says, `:label`, else its doc; a key that runs it, `:keys`:
-// "cmd+opt+i") is an item there, as a
-// CLIM command table's menu is: chosen, it runs through the session like any other
-// command, and asks for what it lacks — an object pointed at, a value in a sheet. What
-// the menus hold is the focused window's table, so it changes with what is shown.
+// The command table as the menu bar and toolbar. A command that declares `:menu`
+// or `:toolbar` (`:label`, else its doc; `:symbol` SF Symbol; `:keys` e.g.
+// "cmd+opt+i"; `:sheet` true when it opens a sheet; `:order` sort key) becomes an
+// item in `MoldableCommands` or `TableCommand.toolbarGroup(_:in:)`: chosen, it runs
+// through the session like any other command, and asks for what it lacks.
 
 extension FocusedValues {
     /// The session of the window in front: what the menu bar's commands run in.
     @Entry public var moldableSession: Session?
 }
 
-/// A command of the table that is in a menu.
-struct MenuCommand: Identifiable {
-    let name: String
-    let title: String
-    let menu: String
-    let keys: String?
-    /// Whether it asks for something before it runs (its title then ends in an ellipsis).
-    let asks: Bool
-    var id: String { name }
+/// A command of `session.commandTable` with UI chrome metadata (`:menu`, `:toolbar`,
+/// `:label`, `:symbol`, `:keys`, `:sheet`, `:order`).
+public struct TableCommand: Identifiable, Equatable, Sendable {
+    public let name: String
+    public let title: String
+    public let menu: String?
+    public let toolbar: String?
+    public let symbol: String?
+    public let keys: String?
+    public let order: Double
+    /// Whether it asks for arguments or opens a sheet (its menu item title then ends in `…`).
+    public let asks: Bool
+    public var id: String { name }
+
+    public init(
+        name: String,
+        title: String,
+        menu: String? = nil,
+        toolbar: String? = nil,
+        symbol: String? = nil,
+        keys: String? = nil,
+        order: Double = 50,
+        asks: Bool = false
+    ) {
+        self.name = name
+        self.title = title
+        self.menu = menu
+        self.toolbar = toolbar
+        self.symbol = symbol
+        self.keys = keys
+        self.order = order
+        self.asks = asks
+    }
+
+    init?(name: String, json c: JSON) {
+        let menu = c["menu"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        let toolbar = c["toolbar"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        guard menu != nil || toolbar != nil else { return nil }
+        self.init(
+            name: name,
+            title: c["label"]?.string ?? c["doc"]?.string ?? name,
+            menu: menu,
+            toolbar: toolbar,
+            symbol: c["symbol"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+            keys: c["keys"]?.string,
+            order: c["order"]?.number ?? 50,
+            asks: !(c["args"]?.array ?? []).isEmpty || c["sheet"]?.bool == true
+        )
+    }
+
+    /// Title formatted with a trailing ellipsis when `asks` is true.
+    public var menuTitle: String {
+        asks && !title.hasSuffix("…") ? title + "…" : title
+    }
+
+    private static func ordered(_ a: TableCommand, _ b: TableCommand) -> Bool {
+        a.order != b.order ? a.order < b.order : a.title < b.title
+    }
 
     /// The table's commands that name a menu, by menu (in order of name) and, in each, by
-    /// title.
-    static func menus(in table: JSON?) -> [(menu: String, items: [MenuCommand])] {
+    /// `:order` then title.
+    public static func menus(in table: JSON?) -> [(menu: String, items: [TableCommand])] {
         guard case .object(let commands)? = table?["commands"] else { return [] }
-        let items = commands.compactMap { name, c -> MenuCommand? in
-            guard let menu = c["menu"]?.string, !menu.isEmpty else { return nil }
-            return MenuCommand(
-                name: name, title: c["label"]?.string ?? c["doc"]?.string ?? name, menu: menu, keys: c["keys"]?.string,
-                asks: !(c["args"]?.array ?? []).isEmpty)
+        let items = commands.compactMap { name, c -> TableCommand? in
+            guard let cmd = TableCommand(name: name, json: c), cmd.menu != nil else { return nil }
+            return cmd
         }
-        return Dictionary(grouping: items, by: \.menu)
-            .map { (menu: $0.key, items: $0.value.sorted { $0.title < $1.title }) }
+        return Dictionary(grouping: items, by: { $0.menu ?? "" })
+            .map { (menu: $0.key, items: $0.value.sorted(by: ordered)) }
             .sorted { $0.menu < $1.menu }
     }
 
-    /// Its key as the platform says one: "cmd+shift+h" -> ⇧⌘H. Nil where it names none,
-    /// or names it in a way this does not read.
-    var shortcut: KeyboardShortcut? {
+    /// The table's commands belonging to `group` (`:toolbar`), sorted by `:order` then title.
+    public static func toolbarGroup(_ group: String, in table: JSON?) -> [TableCommand] {
+        guard case .object(let commands)? = table?["commands"] else { return [] }
+        return commands.compactMap { name, c -> TableCommand? in
+            guard let cmd = TableCommand(name: name, json: c), cmd.toolbar == group else { return nil }
+            return cmd
+        }
+        .sorted(by: ordered)
+    }
+
+    /// Its key parsed into `BarShortcut` (`"cmd+shift+l"` -> `⇧⌘L`), or nil where none is
+    /// named or it cannot be read.
+    public var barShortcut: BarShortcut? {
         guard let keys else { return nil }
         let parts = keys.lowercased().split(separator: "+").map(String.init)
-        guard let last = parts.last, last.count == 1, let char = last.first else { return nil }
-        var modifiers: EventModifiers = []
+        guard parts.count >= 2, let last = parts.last, last.count == 1, let char = last.first else { return nil }
+        var modifiers: BarShortcut.Modifiers = []
         for part in parts.dropLast() {
             switch part {
             case "cmd", "command": modifiers.insert(.command)
@@ -54,9 +110,22 @@ struct MenuCommand: Identifiable {
             default: return nil
             }
         }
-        return KeyboardShortcut(KeyEquivalent(char), modifiers: modifiers)
+        return BarShortcut(char, modifiers: modifiers)
+    }
+
+    /// Its key as SwiftUI's `KeyboardShortcut`: derived from `barShortcut`.
+    public var shortcut: KeyboardShortcut? {
+        guard let bar = barShortcut else { return nil }
+        var modifiers: EventModifiers = []
+        if bar.modifiers.contains(.command) { modifiers.insert(.command) }
+        if bar.modifiers.contains(.shift) { modifiers.insert(.shift) }
+        if bar.modifiers.contains(.option) { modifiers.insert(.option) }
+        if bar.modifiers.contains(.control) { modifiers.insert(.control) }
+        return KeyboardShortcut(KeyEquivalent(bar.key), modifiers: modifiers)
     }
 }
+
+public typealias MenuCommand = TableCommand
 
 /// The menu bar's menus made from the focused window's command table. Put it in an
 /// app's scene: `.commands { MoldableCommands() }`. There is room for four menus of
@@ -67,7 +136,7 @@ public struct MoldableCommands: Commands {
     public init() {}
 
     public var body: some Commands {
-        let menus = MenuCommand.menus(in: session?.commandTable)
+        let menus = TableCommand.menus(in: session?.commandTable)
         // a slot with no menu of the table's is no menu at all
         if menus.count > 0 { CommandMenu(menus[0].menu) { items(menus, 0) } }
         if menus.count > 1 { CommandMenu(menus[1].menu) { items(menus, 1) } }
@@ -76,13 +145,20 @@ public struct MoldableCommands: Commands {
     }
 
     @ViewBuilder
-    private func items(_ menus: [(menu: String, items: [MenuCommand])], _ i: Int) -> some View {
+    private func items(_ menus: [(menu: String, items: [TableCommand])], _ i: Int) -> some View {
         if menus.indices.contains(i), let session {
             ForEach(menus[i].items) { c in
-                Button(c.asks ? c.title + "…" : c.title) {
-                    Task { await session.run([.string(c.name)]) }
+                if let symbol = c.symbol {
+                    Button(c.menuTitle, systemImage: symbol) {
+                        Task { await session.run([.string(c.name)]) }
+                    }
+                    .keyboardShortcut(c.shortcut)
+                } else {
+                    Button(c.menuTitle) {
+                        Task { await session.run([.string(c.name)]) }
+                    }
+                    .keyboardShortcut(c.shortcut)
                 }
-                .keyboardShortcut(c.shortcut)
             }
         }
     }
