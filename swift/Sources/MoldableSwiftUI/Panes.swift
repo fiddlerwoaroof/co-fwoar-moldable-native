@@ -15,9 +15,19 @@ extension FrameManager {
         // text
         register("heading") { p, _ in AnyView(HeadingPane(pane: p)) }
         register("text") { p, _ in
+            // a paragraph per string, as the web draws it
+            AnyView(
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array((p["text"]?.array ?? []).enumerated()), id: \.offset) { _, s in
+                        Text(s.text).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                })
+        }
+        register("label") { p, _ in
             AnyView(
                 Text(p["text"]?.array?.map(\.text).joined(separator: " ") ?? "")
-                    .frame(maxWidth: .infinity, alignment: .leading))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary))
         }
         // views: one panel anatomy
         register("table") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { TablePane(pane: p, ctx: c) }) }
