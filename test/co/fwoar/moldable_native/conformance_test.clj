@@ -72,7 +72,12 @@
                   [:input {:slot :word :label "Look for" :placeholder "a word"}]
                   [:input {:slot :word :rows 4}]
                   [:inspector {:slot :who :title "Who"}]
-                  [:columns {:slot :path}]]]}))
+                  [:columns {:slot :path}]
+                  ;; text read from a source: an entity as its title, a plain value as itself
+                  [:label {:source :known} "knows"]
+                  [:heading {:level 3 :source :known}]
+                  [:text {:source :years}]
+                  [:markdown {:source :years}]]]}))
 
 (defn- documents []
   (concat (for [[n text] (merge (builtin/documents) (builtin/guide))] {"name" n "source" text "state" {}})
@@ -183,8 +188,13 @@
         (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region"]
                (map #(get % "tag") (get root "children"))))
         (is (= ["aside"] (get-in there ["own" "regions"])))
-        (is (= ["input" "input" "inspector" "columns"]
+        (is (= ["input" "input" "inspector" "columns" "label" "heading" "text" "markdown"]
                (map #(get % "tag") (get-in root ["children" 8 "children"]))))
+        (let [[lbl hd txt] (drop 4 (get-in root ["children" 8 "children"]))]
+          (is (= "knows" (first (get lbl "text"))))
+          (is (< 1 (count (get lbl "text"))) "and whom, from the source")
+          (is (= (rest (get lbl "text")) (get hd "text")))
+          (is (every? string? (get txt "text"))))
         (is (not-any? #(contains? % "html") (get-in root ["children" 8 "children"])) "all drawn natively")
         (is (= "Ada Lovelace" (get-in root ["children" 8 "children" 2 "inspecting" "object" "title"])))
         (is (= ["ada" "london"] (map #(get % "ref") (get-in root ["children" 8 "children" 3 "panes"]))))

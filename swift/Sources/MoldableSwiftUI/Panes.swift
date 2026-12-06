@@ -16,9 +16,19 @@ extension FrameManager {
         // text
         register("heading") { p, _ in AnyView(HeadingPane(pane: p)) }
         register("text") { p, _ in
+            // a paragraph per string, as the web draws it
+            AnyView(
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array((p["text"]?.array ?? []).enumerated()), id: \.offset) { _, s in
+                        Text(s.text).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                })
+        }
+        register("label") { p, _ in
             AnyView(
                 Text(p["text"]?.array?.map(\.text).joined(separator: " ") ?? "")
-                    .frame(maxWidth: .infinity, alignment: .leading))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary))
         }
         // views: one panel anatomy
         register("table") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { TablePane(pane: p, ctx: c) }) }
@@ -78,47 +88,8 @@ struct RowPane: View {
     let ctx: PaneContext
     var body: some View {
         let weights = (pane["ratio"]?.array ?? []).compactMap(\.number)
-        let children = Array(pane.children.enumerated())
-        ViewThatFits(in: .horizontal) {
-            RatioRow(weights: weights, spacing: 14, top: pane["align"]?.string != "stretch") {
-                ForEach(children, id: \.offset) { _, child in ctx.draw(child) }
-            }
-            .frame(minWidth: CGFloat(children.count) * 220)
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(children, id: \.offset) { _, child in ctx.draw(child) }
-            }
-        }
-    }
-}
-
-/// Children side by side, each given a share of the width by its weight.
-struct RatioRow: Layout {
-    var weights: [Double]
-    var spacing: CGFloat
-    var top: Bool
-
-    private func widths(_ total: CGFloat, _ n: Int) -> [CGFloat] {
-        let w = (0..<n).map { $0 < weights.count && weights[$0] > 0 ? weights[$0] : 1 }
-        let sum = w.reduce(0, +)
-        let room = max(0, total - spacing * CGFloat(max(0, n - 1)))
-        return w.map { room * CGFloat($0 / sum) }
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let total = proposal.width ?? 800
-        let ws = widths(total, subviews.count)
-        let h = zip(subviews, ws).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }.max() ?? 0
-        return CGSize(width: total, height: h)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let ws = widths(bounds.width, subviews.count)
-        var x = bounds.minX
-        for (view, w) in zip(subviews, ws) {
-            view.place(
-                at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
-                proposal: ProposedViewSize(width: w, height: top ? nil : bounds.height))
-            x += w + spacing
+        RatioRow(weights: weights, spacing: 14, top: pane["align"]?.string != "stretch") {
+            ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
         }
     }
 }
