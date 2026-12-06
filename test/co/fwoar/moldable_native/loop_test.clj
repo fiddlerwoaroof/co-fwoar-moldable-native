@@ -59,31 +59,42 @@
     (testing "a translator's command, given the presentation it fired on"
       (is (= {"state" {"who" "grace"} "changed" true "effects" []}
              (loop/run t ["pick" "object"] {"object" grace} {"who" "ada"}))))
-    (testing "a gadget's: a value typed keeps its mark; clearing empties the slot"
-      (is (= {"word" "=lace"} (get (loop/run t ["set-slot" "word" "=lace"] {} {}) "state")))
+    (testing "a gadget's: a value typed is tagged or marked; clearing empties the slot"
+      (is (= {"word" "=lace"} (get (loop/run t ["set-slot" "word" {"value" "lace"}] {} {}) "state")))
+      (is (= {"word" "==lace"} (get (loop/run t ["set-slot" "word" {"value" "=lace"}] {} {}) "state"))
+          "a value beginning with '=' keeps its leading '=' once stored in a slot")
+      (is (= {"who" "grace"} (get (loop/run t ["set-slot" "who" "grace"] {} {}) "state"))
+          "an entity ref chosen for a slot stays an object ref")
       (is (= {"who" nil} (get (loop/run t ["clear-slot" "who"] {} {"who" "ada"}) "state")))
       (is (false? (get (loop/run t ["clear-slot" "who"] {} {"who" nil}) "changed"))))
-    (testing "effects that are not the state's are handed to the host, bound"
+    (testing "effects that are not the state's are handed to the host, tagged"
       (is (= {"state" {} "changed" false "effects" [["navigate" london]]}
              (loop/run t ["open" "object"] {"object" london} {})))
-      (is (= [["show-ui" "browse"]] (get (loop/run t ["show-ui" "browse"] {} {}) "effects"))))
+      (is (= [["show-ui" {"value" "browse"}]] (get (loop/run t ["show-ui" "browse"] {} {}) "effects")))
+      (is (= [["show-ui" {"value" "=draft"}]] (get (loop/run t ["show-ui" {"value" "=draft"}] {} {}) "effects"))
+          "a tagged plain value beginning with '=' reaches the host intact")
+      (is (= [["inspect" {"type" "entity" "object" "grace"}]]
+             (get (loop/run t ["inspect" "grace"] {} {}) "effects"))))
     (testing "a missing argument is asked for, not guessed: a value in a sheet of all of
               them, holding what the command has; an object pointed at"
       (is (= {"asking" {"command" "set-slot" "doc" "Put a value in a slot"
                         "args" [{"arg" "slot" "type" "slot" "value" "word"} {"arg" "value" "type" "any"}]}}
              (loop/run t ["set-slot" "word"] {} {})))
+      (is (= "lace" (get-in (loop/run t ["note" {"value" "lace"}] {} {}) ["asking" "args" 0 "value"])))
+      (is (= "=lace" (get-in (loop/run t ["note" {"value" "=lace"}] {} {}) ["asking" "args" 0 "value"])))
       (is (= {"arg" "who" "type" "person" "index" 0 "doc" "Show whom they know"}
              (get (loop/run t ["pick"] {} {}) "wanting"))))
-    (testing "what the sheet gave is the command again: a value marked, asked once"
+    (testing "what the sheet gave is the command again: a value tagged, asked once"
       (let [again (loop/accepted t ["set-slot" "word"] {"slot" "word" "value" "lace"})]
-        (is (= ["set-slot" "word" "=lace"] again) "a slot named is not a value: it is kept as typed")
+        (is (= ["set-slot" "word" {"value" "lace"}] again) "a slot named is not a value: it is kept as typed")
         (is (= {"word" "=lace"} (get (loop/run t again {loop/accepted-key true} {"word" nil}) "state"))))
-      (is (= ["note" "=" "="] (loop/accepted t ["note"] {})) "what the sheet left empty is the empty value"))
+      (is (= ["note" {"value" ""} {"value" ""}] (loop/accepted t ["note"] {}))
+          "what the sheet left empty is the empty value"))
     (testing "an object the sheet left empty keeps what the command had, else is pointed at"
       (let [t (assoc-in t ["commands" "meet"] {"args" [["who" "person"] ["word" "any"]] "do" [["set" "who" "who"]]})]
-        (is (= ["meet" "grace" "=hi"] (loop/accepted t ["meet" "grace"] {"who" " " "word" "hi"})))
-        (is (= ["meet" "london" "=hi"] (loop/accepted t ["meet" "grace"] {"who" " london " "word" "hi"})))
-        (is (= "who" (get-in (loop/run t ["meet" nil "=hi"] {loop/accepted-key true} {}) ["wanting" "arg"])))))
+        (is (= ["meet" "grace" {"value" "hi"}] (loop/accepted t ["meet" "grace"] {"who" " " "word" "hi"})))
+        (is (= ["meet" "london" {"value" "hi"}] (loop/accepted t ["meet" "grace"] {"who" " london " "word" "hi"})))
+        (is (= "who" (get-in (loop/run t ["meet" nil {"value" "hi"}] {loop/accepted-key true} {}) ["wanting" "arg"])))))
     (testing "a command that says what to confirm asks it, of what it was given, before anything"
       (is (= {"confirming" {"question" "Forget whom they know?" "doc" "Forget who" "values" []}}
              (loop/run t ["forget"] {} {"who" "ada"})))
@@ -160,4 +171,47 @@
     (is (= (assoc frame "translators" (get frame "translators")) (loop/inherit frame nil)) "a view with no table: the frame's")
     (is (= ["show-page" "x"] (loop/address (loop/inherit frame {}) [["/{page*}" "show-page"]] "/x"))
         "an address followed from a view with no table of its own")))
+
+(deftest session-sheet-address-and-history-transitions-live-in-the-loop
+  (g/adapt! objects/adapter)
+  (let [snap   {:db @#'conformance/db :schema @#'conformance/schema}
+        lib    (#'conformance/library)
+        t      (table)
+        asking (get (loop/run t ["note" {"value" "=lace"}] {} {}) "asking")
+        view   (-> (ui/accept-panes snap lib "note" {"word" {"value" "=lace"}} {}) json/write-str json/read-str)
+        sheet  (loop/prepare-sheet asking view)
+        plain  (loop/prepare-sheet (get (loop/run t ["set-slot" "word"] {} {}) "asking") nil)]
+    (testing "prepare-sheet walks accepting views and populates fallback sheets without stripping user '='"
+      (is (= "Note" (get sheet "title")))
+      (is (= {"word" "word-field/value" "year" "year-menu/value"} (get sheet "reads")))
+      (is (= "=lace" (get-in sheet ["live" "word-field/value"])))
+      (is (seq (get-in sheet ["live" "year-menu/value"])))
+      (is (= {"title" "Put a value in a slot"
+              "reads" {"slot" "slot" "value" "value"}
+              "live"  {"slot" "word" "value" ""}}
+             plain)))
+    (testing "give splices a pointed-at argument into the command at its 0-based index"
+      (is (= ["meet" nil "accepted:word"] (loop/give ["meet"] 1 "accepted:word"))))
+    (testing "parse-address and state-query handle anchors, external schemes, queries, and fragments"
+      (is (= {"anchor" "ann:x"} (loop/parse-address "#ann%3Ax")))
+      (is (= {"external" true} (loop/parse-address "https://example.org/x")))
+      (is (= {"path" "/ui/browse" "shown" "/ui/browse?entity=x#here" "query" {"entity" "x"} "fragment" "here"}
+             (loop/parse-address "/ui/browse?entity=x#here")))
+      (is (= {"q" "[:find ?e]" "in" "c"}
+             (get (loop/parse-address "/graph?q=%5B%3Afind+%3Fe%5D&in=a%20b&in=c") "query")))
+      (is (= "path=ada%7Clondon&word=%3Dlace"
+             (loop/state-query {"word" "=lace" "who" nil "path" "ada|london"}))))
+    (testing "history-step manages visit, replace, back, and forward transitions"
+      (let [s0 {"address" nil "back" [] "forward" []}
+            s1 (loop/history-step s0 {"op" "visit" "to" "/a"})
+            s2 (loop/history-step s1 {"op" "visit" "to" "/b"})
+            s2r (loop/history-step s2 {"op" "visit" "to" "/noted#ann:x" "history" "replace"})
+            b1 (loop/history-step s2r {"op" "back"})
+            f1 (loop/history-step b1 {"op" "forward"})]
+        (is (= {"address" "/a" "back" [] "forward" []} s1))
+        (is (= {"address" "/b" "back" ["/a"] "forward" []} s2))
+        (is (= {"address" "/noted#ann:x" "back" ["/a"] "forward" []} s2r))
+        (is (= {"target" "/a" "address" "/a" "back" [] "forward" ["/noted#ann:x"]} b1))
+        (is (= {"target" "/noted#ann:x" "address" "/noted#ann:x" "back" ["/a"] "forward" []} f1))
+        (is (nil? (loop/history-step s0 {"op" "back"})))))))
 

@@ -73,7 +73,7 @@ final class PortTests: XCTestCase {
     func testTheViewThatAcceptsACommandIsItsSheet() async throws {
         let s = try await session()
         await s.show("own")
-        await s.run(["note", "=lace"])
+        await s.run(["note", .value("lace")])
         let asking = try XCTUnwrap(s.asking)
         XCTAssertEqual(asking.title, "Note")
         XCTAssertEqual(asking.doc, "Note a word and a year")

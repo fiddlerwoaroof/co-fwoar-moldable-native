@@ -188,40 +188,22 @@ extension Session {
             Asking.Field(arg: $0["arg"]?.string ?? "", type: $0["type"]?.string ?? "any", value: $0["value"]?.string)
         }
         let supplied = JSON.object(
-            Dictionary(fields.compactMap { f in f.value.map { (f.arg, JSON.string($0)) } }, uniquingKeysWith: { a, _ in a }))
+            Dictionary(
+                fields.compactMap { f in
+                    f.value.map { (f.arg, f.type == "any" ? JSON.value($0) : JSON.string($0)) }
+                },
+                uniquingKeysWith: { a, _ in a }))
         var view: JSON?
         do {
             view = try await transport.acceptPanes(command: name, supplied: supplied)
         } catch {
             if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied) }
         }
-        var held: [String: String] = [:]
-        let reads: [String: String]
-        if let view {
-            reads = (view["args"]?.object ?? [:]).compactMapValues(\.string)
-            // each gadget that provides what it holds begins with what it shows
-            func walk(_ x: JSON) {
-                switch x {
-                case .object(let o):
-                    if let gadget = o["gadget"], let live = gadget["live"]?.string {
-                        held[live] = gadget["value"]?.text ?? ""
-                    }
-                    o.values.forEach(walk)
-                case .array(let a): a.forEach(walk)
-                default: break
-                }
-            }
-            if let root = view["root"] { walk(root) }
-        } else {
-            reads = Dictionary(fields.map { ($0.arg, $0.arg) }, uniquingKeysWith: { a, _ in a })
-            for f in fields {
-                let v = f.value ?? ""
-                held[f.arg] = v.hasPrefix("=") ? String(v.dropFirst()) : v
-            }
-        }
-        live = held
+        let prepared = (try? core.prepareSheet(asking: asking, view: view)) ?? [:]
+        let reads = (prepared["reads"]?.object ?? [:]).compactMapValues(\.string)
+        live = (prepared["live"]?.object ?? [:]).compactMapValues(\.string)
         self.asking = Asking(
-            command: command, given: given, doc: doc, title: view?["title"]?.string ?? doc, fields: fields,
+            command: command, given: given, doc: doc, title: prepared["title"]?.string ?? doc, fields: fields,
             tree: view.map(PaneTree.init), reads: reads, fromAddress: fromAddress)
         notice = nil
     }
@@ -275,11 +257,9 @@ extension Session {
 
     private func give(_ value: JSON, given: [String: JSON]) async {
         guard let wanted, let table = commandTable else { return }
-        var parts = wanted.command.array ?? []
-        while parts.count <= wanted.index + 1 { parts.append(.null) }
-        parts[wanted.index + 1] = value
+        let next = (try? core.give(command: wanted.command, index: wanted.index, value: value)) ?? wanted.command
         self.wanted = nil
         answers = [:]
-        await run(.array(parts), given: given, table: table, fromAddress: wanted.fromAddress)
+        await run(next, given: given, table: table, fromAddress: wanted.fromAddress)
     }
 }

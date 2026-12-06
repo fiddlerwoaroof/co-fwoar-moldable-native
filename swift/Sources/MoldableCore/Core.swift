@@ -204,6 +204,34 @@ public final class Core {
         try json("accepted", [table.serialized, command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
     }
 
+    /// Prepare a sheet's title, `reads` ({arg live-name}), and initial `live` gadget state.
+    public func prepareSheet(asking: JSON, view: JSON?) throws -> JSON {
+        try json("prepareSheet", [asking.serialized, view.map { $0.serialized as Any } ?? NSNull()])
+    }
+
+    /// Splice `value` into `command` at 0-based argument `index`.
+    public func give(command: JSON, index: Int, value: JSON) throws -> JSON {
+        try json("give", [command.serialized, index, value.serialized])
+    }
+
+    /// Classify and parse an `href` for session navigation -> `{"anchor"}` | `{"external"}` |
+    /// `{"path", "shown", "query", ["fragment"]}`, or nil.
+    public func parseAddress(_ href: String) throws -> JSON? {
+        let parsed = try json("parseAddress", [href])
+        return parsed.isNull ? nil : parsed
+    }
+
+    /// Encode non-nil state slots as a canonical query string.
+    public func stateQuery(_ state: JSON) throws -> String {
+        try string("stateQuery", [state.serialized]) ?? ""
+    }
+
+    /// Pure reducer step over navigation history `{"address", "back", "forward"}`.
+    public func historyStep(state: JSON, op: JSON) throws -> JSON? {
+        let next = try json("historyStep", [state.serialized, op.serialized])
+        return next.isNull ? nil : next
+    }
+
     /// The view that :accepts a command, drawn over the graph loaded here: its pane tree
     /// with "title" and "args" ({argument live-name}), or nil where no view accepts it.
     public func acceptPanes(command: String, supplied: JSON) throws -> JSON? {

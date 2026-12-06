@@ -105,6 +105,32 @@
 (defn- plain [x] (if (map? x) (:object x) x))
 (defn- stored [x] (if (map? x) (interact/object-key x) (not-empty x)))
 
+(defn- bound-arg
+  "Turn a supplied command argument `v` for spec `type` into the interaction
+  model's representation:
+  - a name in `given` -> the presentation stored under that key
+  - a tagged value `{\"value\" text}` -> `{:object text :value? true :eid nil}`
+  - an object/presentation map `{\"object\" ref ...}` -> `(presentation ...)`
+  - a marked string `\"=text\"` -> `{:object \"text\" :value? true :eid nil}`
+  - any other string -> `{:object v :type (when (not= \"any\" type) type) :eid nil}`"
+  [given type v]
+  (cond
+    (and (string? v) (contains? given v))
+    (presentation (get given v))
+
+    (and (map? v) (contains? v "value"))
+    {:object (str (get v "value")) :value? true :eid nil}
+
+    (and (map? v) (contains? v "object"))
+    (presentation (cond-> v (and (nil? (get v "type")) (some? type) (not= "any" type)) (assoc "type" type)))
+
+    (and (string? v) (str/starts-with? v "="))
+    {:object (subs v 1) :value? true :eid nil}
+
+    :else
+    (cond-> {:object v :eid nil}
+      (and (some? type) (not= "any" type)) (assoc :type type))))
+
 (defn- apply-effect
   "One state effect on the state (as the browser's command loop does it)."
   [state [effect a b] depth]
@@ -115,14 +141,18 @@
     "unassign" (assoc state (plain a) nil)
     "drill"    (if-let [v (interact/drill (get state a) depth (plain b))] (assoc state a v) state)))
 
+(defn- host-arg [x]
+  (cond
+    (not (map? x)) x
+    (:type x)      (json-presentation x)
+    :else          {"value" (str (:object x))}))
+
 (defn- host-effect
-  "An effect the host does, its arguments as data: a presentation as itself, a
-  literal (an argument with no type) as the text it is."
-  [effect]
-  (mapv (fn [x] (cond (and (map? x) (:type x)) (json-presentation x)
-                      (map? x)                 (:object x)
-                      :else                    x))
-        effect))
+  "An effect the host does, its bound arguments tagged as data: an object or
+  value presentation as `{\"object\" \"type\" ...}`, a plain value as
+  `{\"value\" text}`, and an unbound literal in `:do` as itself."
+  [[effect & xs]]
+  (into [effect] (map host-arg) xs))
 
 (def accepted-key
   "The key of `given` saying a command's sheet was answered: it is not asked again."
@@ -133,11 +163,10 @@
   "moldable/confirmed")
 
 (defn- shown-value
-  "An argument as the command has it, as a sheet shows it: a name in `given`
-  (a presentation) as its object, a literal as it is."
-  [given v]
-  (cond (and (string? v) (contains? given v)) (:object (presentation (get given v)))
-        (string? v) v))
+  "An argument as the command has it, as a sheet or confirmation shows it: a name
+  in `given` as its presentation's object, a tagged or marked value as its plain text."
+  [given type v]
+  (when (some? v) (:object (bound-arg given type v))))
 
 (defn run
   "Run a command `[name arg ...]` from `table` on `state`, as the browser's command
@@ -172,7 +201,7 @@
         (and (seq specs) (not (get given accepted-key)) (or lacks-value? (get cmd "sheet")))
         {"asking" {"command" name "doc" doc
                    "args" (vec (for [[i [arg type]] (map-indexed vector specs)
-                                     :let [v (shown-value given (nth supplied i nil))]]
+                                     :let [v (shown-value given type (nth supplied i nil))]]
                                  (cond-> {"arg" arg "type" type} (some? v) (assoc "value" v))))}}
 
         missing
@@ -180,15 +209,12 @@
 
         (and (get cmd "confirm") (not (get given confirmed-key)))
         {"confirming" {"question" (get cmd "confirm") "doc" doc
-                       "values" (vec (for [i (range (count specs))]
-                                       (str (shown-value given (nth supplied i nil)))))}}
+                       "values" (vec (for [[i [_ type]] (map-indexed vector specs)]
+                                       (str (shown-value given type (nth supplied i nil)))))}}
 
         :else
-        (let [args (into {} (map-indexed (fn [i [arg _]]
-                                           (let [v (nth supplied i)]
-                                             [arg (if (and (string? v) (contains? given v))
-                                                    (presentation (get given v))
-                                                    {:object v :eid nil})]))
+        (let [args (into {} (map-indexed (fn [i [arg type]]
+                                           [arg (bound-arg given type (nth supplied i))])
                                          specs))
               depth (get given "depth")
               [state' effects]
@@ -204,10 +230,9 @@
 
 (defn accepted
   "What a command's sheet gave (`values`: {argument text}, what each of its fields
-  holds) -> the command to run again, with `accepted-key` in what it is given, as
-  the browser's command loop runs it: a value (type \"any\") is what was typed,
-  marked as one; an object is the ref typed, and one left empty keeps what the
-  command had, else is pointed at."
+  holds) -> the command to run again, with `accepted-key` in what it is given:
+  a value (type \"any\") is tagged `{\"value\" text}`; an object is the ref typed,
+  and one left empty keeps what the command had, else is pointed at."
   [table [name & supplied] values]
   (let [specs (vec (get-in table ["commands" name "args"]))]
     (into [name]
@@ -216,10 +241,53 @@
                            (if (contains? values arg)
                              (let [v (str (get values arg))]
                                (if (= "any" type)
-                                 (str "=" v)
+                                 {"value" v}
                                  (or (not-empty (str/trim v)) had)))
-                             (or had (when (= "any" type) "=")))))
+                             (or had (when (= "any" type) {"value" ""})))))
                        specs))))
+
+(defn prepare-sheet
+  "Prepare a sheet's title, argument->live-source map (`reads`), and initial
+  gadget live values (`live`) from `asking` ({\"command\" \"doc\" \"args\"}) and
+  the accepting view pane tree `view` (or nil when no view accepts the command)."
+  [asking view]
+  (let [doc    (or (get asking "doc") (get asking "command") "")
+        fields (get asking "args")
+        as-text (fn [v]
+                  (cond (nil? v)     ""
+                        (boolean? v) (if v "true" "false")
+                        (number? v)  (let [d (double v)]
+                                       (if (and (== d (Math/floor d)) (< (Math/abs d) 1e15))
+                                         (str (long d))
+                                         (str v)))
+                        (string? v)  v
+                        :else        (str v)))]
+    (if (map? view)
+      (let [held (reduce (fn [acc x]
+                           (if-let [g (and (map? x) (get x "gadget"))]
+                             (if-let [live (get g "live")]
+                               (assoc acc live (as-text (get g "value")))
+                               acc)
+                             acc))
+                         {}
+                         (tree-seq coll? #(if (map? %) (vals %) %) (get view "root")))]
+        {"title" (or (get view "title") doc)
+         "reads" (into {} (for [[k v] (get view "args") :when (string? v)] [(str k) v]))
+         "live"  held})
+      {"title" doc
+       "reads" (into {} (for [{:strs [arg]} fields :when (string? arg)] [arg arg]))
+       "live"  (into {} (for [{:strs [arg value]} fields :when (string? arg)] [arg (or value "")]))})))
+
+(defn give
+  "Fill argument `index` (0-based) of `command` (`[name arg ...]`) with `value`,
+  padding intermediate missing arguments with nil."
+  [command index value]
+  (let [parts  (vec command)
+        need   (+ (long index) 2)
+        padded (if (< (count parts) need)
+                 (into parts (repeat (- need (count parts)) nil))
+                 parts)]
+    (assoc padded (inc (long index)) value)))
 
 (defn inherit
   "A command table that inherits from another (CLIM's :inherit-from): what a view
@@ -261,12 +329,125 @@
   route says so), or nil where no route is for it or an argument is missing."
   [table route-rows [name & supplied] given]
   (when-let [specs (get-in table ["commands" name "args"])]
-    (let [args (into {} (map-indexed (fn [i [arg _]]
+    (let [args (into {} (map-indexed (fn [i [arg type]]
                                        (let [v (nth supplied i nil)]
-                                         [arg (if (and (string? v) (contains? given v))
-                                                (:object (presentation (get given v)))
-                                                v)]))
+                                         [arg (when (some? v) (:object (bound-arg given type v)))]))
                                      specs))]
       (when (every? some? (vals args))
         (when-let [{:keys [path history]} (routes/path-for (routes/compile-routes route-rows) name args)]
           {"path" path "history" history})))))
+
+(defn- decode-component [s]
+  (try
+    #?(:cljs (js/decodeURIComponent s)
+       :clj  (java.net.URLDecoder/decode (str/replace (str s) "+" "%2B") "UTF-8"))
+    (catch #?(:clj Exception :cljs :default) _ s)))
+
+(defn- encode-query-component [s]
+  #?(:cljs (js/encodeURIComponent (str s))
+     :clj  (-> (java.net.URLEncoder/encode (str s) "UTF-8")
+               (str/replace "+" "%20") (str/replace "%21" "!") (str/replace "%27" "'")
+               (str/replace "%28" "(") (str/replace "%29" ")") (str/replace "%7E" "~"))))
+
+(defn parse-query
+  "Decode a URL query string (`a=1&b=two+words`, without leading `?`) into
+  `{name value}`, matching `URLSearchParams` (`+` or `%20` as space; last value wins)."
+  [raw]
+  (if (str/blank? raw)
+    {}
+    (let [spaced (fn [s] (decode-component (str/replace s "+" " ")))]
+      (reduce (fn [acc pair]
+                (if (str/blank? pair)
+                  acc
+                  (let [eq (str/index-of pair "=")
+                        k  (if eq (subs pair 0 eq) pair)
+                        v  (if eq (subs pair (inc eq)) "")]
+                    (assoc acc (spaced k) (spaced v)))))
+              {}
+              (str/split raw #"&")))))
+
+(defn state-query
+  "Encode non-nil state slots (`{slot value}`) as a canonical query string sorted
+  by slot name, or `\"\"` when empty."
+  [state]
+  (->> (sort-by (comp str key) state)
+       (keep (fn [[k v]]
+               (when (some? v)
+                 (str (encode-query-component (if (keyword? k) (name k) (str k)))
+                      "="
+                      (encode-query-component v)))))
+       (str/join "&")))
+
+(defn parse-address
+  "Classify and parse an `href` for session navigation:
+  - same-document fragment (`#id`) -> `{\"anchor\" decoded-id}`
+  - external URL (`https://…`, `mailto:…`) -> `{\"external\" true}`
+  - internal address -> `{\"path\" decoded-path \"shown\" normalized-href
+    \"query\" {k v} [\"fragment\" decoded-fragment]}`."
+  [href]
+  (when (string? href)
+    (cond
+      (str/starts-with? href "#")
+      {"anchor" (decode-component (subs href 1))}
+
+      (let [[_ scheme] (when-not (str/starts-with? href "/")
+                         (re-matches #"(?i)([a-z][a-z0-9+.-]*):.*" href))]
+        (and scheme (not= "app" (str/lower-case scheme))))
+      {"external" true}
+
+      :else
+      (let [rest      (if (re-matches #"(?i)app:.*" href) (subs href 4) href)
+            fi        (str/index-of rest "#")
+            raw-frag  (when fi (subs rest (inc fi)))
+            pre-frag  (if fi (subs rest 0 fi) rest)
+            qi        (str/index-of pre-frag "?")
+            raw-query (when qi (subs pre-frag (inc qi)))
+            raw-path  (if qi (subs pre-frag 0 qi) pre-frag)
+            norm-path (cond (empty? raw-path) "/"
+                            (str/starts-with? raw-path "/") raw-path
+                            :else (str "/" raw-path))
+            dec-path  (decode-component norm-path)
+            shown     (str norm-path
+                           (when (some? raw-query) (str "?" raw-query))
+                           (when (some? raw-frag) (str "#" raw-frag)))]
+        (cond-> {"path"  dec-path
+                 "shown" shown
+                 "query" (parse-query raw-query)}
+          (some? raw-frag) (assoc "fragment" (decode-component raw-frag)))))))
+
+(defn history-step
+  "Pure reducer over session navigation history `{\"address\" current \"back\" [...] \"forward\" [...]}`:
+  - `{\"op\" \"visit\" \"to\" address [\"history\" \"replace\"]}` -> `{address, back, forward}`
+  - `{\"op\" \"back\"}` -> `{\"target\" prev \"address\" prev \"back\" [...] \"forward\" [...]}` (or nil)
+  - `{\"op\" \"forward\"}` -> `{\"target\" next \"address\" next \"back\" [...] \"forward\" [...]}` (or nil)"
+  [state op]
+  (let [current (get state "address")
+        back    (vec (get state "back"))
+        forward (vec (get state "forward"))]
+    (case (get op "op")
+      "visit"
+      (let [to      (get op "to")
+            replace (= "replace" (get op "history"))]
+        (if (or (nil? to) (= to current))
+          {"address" current "back" back "forward" forward}
+          (if (or replace (nil? current))
+            {"address" to "back" back "forward" forward}
+            {"address" to "back" (conj back current) "forward" []})))
+
+      "back"
+      (when (seq back)
+        (let [target (peek back)]
+          {"target"  target
+           "address" target
+           "back"    (pop back)
+           "forward" (cond-> forward (some? current) (conj current))}))
+
+      "forward"
+      (when (seq forward)
+        (let [target (peek forward)]
+          {"target"  target
+           "address" target
+           "back"    (cond-> back (some? current) (conj current))
+           "forward" (pop forward)}))
+
+      nil)))

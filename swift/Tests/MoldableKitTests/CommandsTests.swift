@@ -86,9 +86,9 @@ final class FormTests: XCTestCase {
         let held = ["form:s/ident": ":person/born", "form:s/many": "true"]
         let command = try XCTUnwrap(send.sending { held[$0] }?.array)
         XCTAssertEqual(command.first, "schema-set")
-        let last = try XCTUnwrap(command.last?.string)
-        XCTAssertTrue(last.hasPrefix("="), "a plain value, as the browser marks it")
-        let fields = try JSON.parse(String(last.dropFirst()))
+        let last = try XCTUnwrap(BoundArg(json: command.last))
+        guard case .value(let raw) = last else { return XCTFail("expected tagged .value argument") }
+        let fields = try JSON.parse(raw)
         XCTAssertEqual(fields["ident"], ":person/born", "what the field holds")
         XCTAssertEqual(fields["kind"], "value", "else what it was drawn with")
         XCTAssertEqual(fields["many"], .bool(true), "a switch is true or false")
@@ -99,10 +99,10 @@ final class FormTests: XCTestCase {
             "activate": ["reply", "review:1"],
             "submit": "form:reply:review:1/text",
         ])
-        XCTAssertEqual(submit.sending { _ in nil }, ["reply", "review:1", "="])
+        XCTAssertEqual(submit.sending { _ in nil }, ["reply", "review:1", .value("")])
         XCTAssertEqual(
-            submit.sending { $0 == "form:reply:review:1/text" ? "settled" : nil },
-            ["reply", "review:1", "=settled"]
+            submit.sending { $0 == "form:reply:review:1/text" ? "=settled" : nil },
+            ["reply", "review:1", .value("=settled")]
         )
     }
 }

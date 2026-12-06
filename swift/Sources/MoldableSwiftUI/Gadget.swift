@@ -38,7 +38,7 @@ public struct Gadget {
     public func sending(_ held: (String) -> String?) -> JSON? {
         if let live = spec["submit"]?.string, let base = activation?.array {
             let text = held(live) ?? spec["value"]?.string ?? ""
-            return .array(base + [.string("=" + text)])
+            return .array(base + [.value(text)])
         }
         guard let base = activation?.array, let fields = spec["form"]?.array else { return nil }
         var values: [String: JSON] = [:]
@@ -51,18 +51,18 @@ public struct Gadget {
                 values[name] = .string(given ?? f["value"]?.text ?? "")
             }
         }
-        return .array(base + [.string("=" + JSON.object(values).serialized)])
+        return .array(base + [.value(JSON.object(values).serialized)])
     }
 
     /// The name it provides what it holds under, where it holds its value itself.
     public var live: String? { spec["live"]?.string }
 
-    /// The command a new value runs: `value-changed` with the value last, marked as
-    /// the browser's command loop marks it.
+    /// The command a new value runs: `value-changed` with the value last, tagged as
+    /// a plain value where the gadget says `plain`.
     public func changed(to value: String) -> JSON? {
         guard let base = spec["value-changed"]?.array else { return nil }
-        let marked = spec["plain"]?.bool == true && !value.isEmpty && !value.hasPrefix("=") ? "=" + value : value
-        return .array(base + [.string(marked)])
+        let arg: JSON = spec["plain"]?.bool == true && !value.isEmpty ? .value(value) : .string(value)
+        return .array(base + [arg])
     }
 }
 

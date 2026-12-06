@@ -102,3 +102,63 @@ extension JSON: ExpressibleByStringLiteral, ExpressibleByArrayLiteral, Expressib
     public init(integerLiteral value: Int) { self = .number(Double(value)) }
     public init(booleanLiteral value: Bool) { self = .bool(value) }
 }
+
+public extension JSON {
+    /// A tagged plain-value command argument (`{"value": text}`) for `Session.run`.
+    static func value(_ text: String) -> JSON { ["value": .string(text)] }
+
+    /// A plain value encoded for a UI state slot (`"=" + text`, matching `co.fwoar.moldable.ui/value-mark`).
+    static func slotValue(_ text: String) -> JSON { .string("=" + text) }
+}
+
+/// A bound argument crossing the command-loop boundary: either a plain value
+/// (`{"value": "…"}`) or an object presentation (`{"object": "…", "type": "…", …}`).
+public enum BoundArg: Hashable, Sendable {
+    case value(String)
+    case object(ref: String, type: String, presentation: JSON)
+
+    public init?(json: JSON?) {
+        guard let json, !json.isNull else { return nil }
+        if let v = json["value"]?.string {
+            self = .value(v)
+        } else if json["value"]?.bool == true, let v = json["object"]?.string {
+            self = .value(v)
+        } else if let ref = json["object"]?.string {
+            self = .object(ref: ref, type: json["type"]?.string ?? "entity", presentation: json)
+        } else {
+            self = .value(json.text)
+        }
+    }
+
+    public var json: JSON {
+        switch self {
+        case .value(let text):
+            return .value(text)
+        case .object(let ref, let type, let presentation):
+            return presentation.isPresentation ? presentation : ["object": .string(ref), "type": .string(type)]
+        }
+    }
+
+    /// Plain value text (for `.value`) or the object's ref (for `.object`), with no `'='` mark.
+    public var text: String {
+        switch self {
+        case .value(let s): return s
+        case .object(let ref, _, _): return ref
+        }
+    }
+
+    /// The object's ref when this is an `.object` presentation, else nil.
+    public var objectRef: String? {
+        if case .object(let ref, _, _) = self { return ref }
+        return nil
+    }
+
+    /// The full presentation JSON when this is an `.object`, else nil.
+    public var presentation: JSON? {
+        if case .object(_, _, let p) = self { return p }
+        return nil
+    }
+
+    public var title: String? { presentation?["title"]?.string }
+    public var href: String? { presentation?["href"]?.string }
+}

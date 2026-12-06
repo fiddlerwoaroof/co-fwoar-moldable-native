@@ -3,6 +3,25 @@ import Foundation
 // MARK: - Addresses: following them, back and forward
 
 extension Session {
+    private static let addressCore = try? Core()
+
+    var historyState: JSON {
+        [
+            "address": address.map(JSON.string) ?? .null,
+            "back": .array(backList.map(JSON.string)),
+            "forward": .array(forwardList.map(JSON.string)),
+        ]
+    }
+
+    @discardableResult
+    func applyHistory(from base: JSON, op: JSON) -> JSON? {
+        guard let next = try? core.historyStep(state: base, op: op) else { return nil }
+        address = next["address"]?.string
+        backList = (next["back"]?.array ?? []).compactMap(\.string)
+        forwardList = (next["forward"]?.array ?? []).compactMap(\.string)
+        return next
+    }
+
     /// Follow a link in what is drawn: an address inside the application goes through
     /// its route table to the command it runs, through the one loop (as the browser's
     /// router does), and becomes the address shown, the one before it kept to go back
@@ -10,22 +29,16 @@ extension Session {
     /// -> false for an address outside the application (the host opens it).
     @discardableResult
     public func follow(_ href: String) async -> Bool {
-        if href.hasPrefix("#") {
-            point(at: String(href.dropFirst()).removingPercentEncoding ?? String(href.dropFirst()))
+        guard let parsed = try? core.parseAddress(href) else { return false }
+        if parsed["external"]?.bool == true { return false }
+        if let anchor = parsed["anchor"]?.string {
+            point(at: anchor)
             return true
         }
-        guard let url = URL(string: href, relativeTo: URL(string: "app:/")) else { return false }
-        if let scheme = URL(string: href)?.scheme, scheme != "app" { return false }
-        let path = url.path.isEmpty ? "/" : url.path
-        let shownAt = path + (url.query.map { "?" + $0 } ?? "") + (url.fragment.map { "#" + $0 } ?? "")
-        let previous = address
-        guard await go(to: shownAt) else { return true }
-        // a step from the address shown before to the one shown now (which an effect may
-        // have put in place of the one followed)
-        if let previous, previous != address {
-            backList.append(previous)
-            forwardList = []
-        }
+        guard let shownAt = parsed["shown"]?.string else { return false }
+        let before = historyState
+        guard let shown = await go(to: shownAt) else { return true }
+        applyHistory(from: before, op: ["op": "visit", "to": .string(shown)])
         return true
     }
 
@@ -47,72 +60,83 @@ extension Session {
     /// The state the address being followed carries in its query, for a UI shown by it.
     public var queryState: JSON { .object(query.mapValues { .string($0) }) }
 
-    /// An address's query as {name: value}, decoded as the browser's URLSearchParams
-    /// writes it (a space as `+`, or as `%20`); a name given twice, its last value.
-    static func queryItems(of address: String) -> [String: String] {
-        func decoded(_ s: String) -> String {
-            let spaced = s.replacingOccurrences(of: "+", with: " ")
-            return spaced.removingPercentEncoding ?? spaced
-        }
-        return Dictionary(
-            (URLComponents(string: address)?.percentEncodedQueryItems ?? []).map { (decoded($0.name), decoded($0.value ?? "")) },
-            uniquingKeysWith: { _, last in last })
+    /// Encode a state map as a canonical query string via the portable core.
+    public func stateQuery(_ state: JSON? = nil) -> String {
+        (try? core.stateQuery(state ?? self.state)) ?? ""
+    }
+
+    /// An address's query as {name: value}, decoded by `co.fwoar.moldable-native.loop/parse-address`.
+    static func queryItems(of address: String, using core: Core? = nil) -> [String: String] {
+        guard let active = core ?? addressCore,
+            let query = (try? active.parseAddress(address))?["query"]?.object
+        else { return [:] }
+        return query.compactMapValues(\.string)
     }
 
     /// Back to the address shown before this one -> whether there was one.
     @discardableResult
     public func goBack() async -> Bool {
-        guard let previous = backList.popLast() else { return false }
-        if let address { forwardList.append(address) }
-        await go(to: previous)
+        guard let step = try? core.historyStep(state: historyState, op: ["op": "back"]),
+            let previous = step["target"]?.string
+        else { return false }
+        backList = (step["back"]?.array ?? []).compactMap(\.string)
+        forwardList = (step["forward"]?.array ?? []).compactMap(\.string)
+        if let shown = await go(to: previous) { address = shown }
         return true
     }
 
     /// Forward to the address gone back from -> whether there was one.
     @discardableResult
     public func goForward() async -> Bool {
-        guard let next = forwardList.popLast() else { return false }
-        if let address { backList.append(address) }
-        await go(to: next)
+        guard let step = try? core.historyStep(state: historyState, op: ["op": "forward"]),
+            let next = step["target"]?.string
+        else { return false }
+        backList = (step["back"]?.array ?? []).compactMap(\.string)
+        forwardList = (step["forward"]?.array ?? []).compactMap(\.string)
+        if let shown = await go(to: next) { address = shown }
         return true
     }
 
     /// Show what an address shows (a path, and a fragment to point at), by the route
-    /// table: it becomes the address shown. -> whether something was run.
+    /// table: it becomes the address shown. -> the final address shown, or nil when
+    /// nothing was run or a later navigation overtook this one.
     @discardableResult
-    private func go(to shownAt: String) async -> Bool {
+    private func go(to shownAt: String) async -> String? {
         if frame == nil, let frameName { await loadFrame(frameName) }
-        guard let url = URL(string: shownAt, relativeTo: URL(string: "app:/")) else { return false }
-        let path = (url.path.isEmpty ? "/" : url.path)
+        guard let parsed = try? core.parseAddress(shownAt),
+            parsed["external"]?.bool != true,
+            let path = parsed["path"]?.string
+        else { return nil }
         // before any UI is shown, the frame's own command table (its router's commands)
         guard let frame, let table = commandTable else {
             notice = "no route table to follow \(shownAt) by"
-            return false
+            return nil
         }
         do {
             guard let command = try core.address(table: table, frame: frame, path: path) else {
                 notice = "nothing is at \(path)"
-                return false
+                return nil
             }
             navigation += 1
             let mine = navigation
             visit = Visit(
                 id: mine,
-                query: Session.queryItems(of: shownAt))
+                query: (parsed["query"]?.object ?? [:]).compactMapValues(\.string))
             await run(command, table: table, fromAddress: true)
             let replaced = visit?.id == mine ? visit?.replaced : nil
             if visit?.id == mine { visit = nil }
-            guard mine == navigation else { return false }
+            guard mine == navigation else { return nil }
             let shown = replaced ?? shownAt
             address = shown
             // a fragment is kept as written (encoded) in the address, and pointed at decoded
-            if let fragment = URL(string: shown, relativeTo: URL(string: "app:/"))?.fragment {
-                point(at: fragment.removingPercentEncoding ?? fragment)
+            let finalParsed = replaced == nil ? parsed : (try? core.parseAddress(shown))
+            if let fragment = finalParsed?["fragment"]?.string {
+                point(at: fragment)
             }
-            return true
+            return shown
         } catch {
             notice = plainly(error)
-            return false
+            return nil
         }
     }
 }

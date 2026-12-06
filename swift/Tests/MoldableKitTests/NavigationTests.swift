@@ -18,7 +18,7 @@ final class NavigationTests: XCTestCase {
             """
         var shown: [String] = []
         s.handle("show-page") { _, arg in
-            shown.append(arg?.string ?? "?"); return true
+            shown.append(arg?.text ?? "?"); return true
         }
 
         await s.follow("/ui/browse")
@@ -43,7 +43,7 @@ final class NavigationTests: XCTestCase {
             """
         var release: CheckedContinuation<Void, Never>?
         s.handle("show-page") { _, arg in
-            if arg?.string == "slow" { await withCheckedContinuation { release = $0 } }
+            if arg?.text == "slow" { await withCheckedContinuation { release = $0 } }
             return true
         }
         let slow = Task { await s.follow("/slow") }
@@ -92,7 +92,7 @@ final class NavigationTests: XCTestCase {
             {:ui/title "Frame" :ui/layout [:router {:routes [["/{page*}" "show-page"]]}]}
             """
         s.handle("show-page") { s, arg in
-            let ref = arg?.string ?? ""
+            let ref = arg?.text ?? ""
             if ref.hasPrefix("ann:") { s.shown(at: "/noted#" + ref) }
             return true
         }
@@ -137,7 +137,7 @@ final class NavigationTests: XCTestCase {
         s.frame = """
             {:ui/title "Frame" :ui/layout [:router {:routes [["/{page*}" "show-page"]]}]}
             """
-        await s.run(["show-ui", "=own"])
+        await s.run(["show-ui", .value("own")])
         XCTAssertEqual(s.navigation, at, "a command with no row in the table is not routing")
         XCTAssertEqual(s.address, "/a")
         await s.run(["show-page", "b"])
@@ -167,7 +167,7 @@ final class NavigationTests: XCTestCase {
         var slowQuery: [String: String]?
         var fastQuery: [String: String]?
         s.handle("show-page") { s, arg in
-            if arg?.string == "slow" {
+            if arg?.text == "slow" {
                 s.shown(at: "/elsewhere")
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 slowQuery = s.query
@@ -199,7 +199,7 @@ final class NavigationTests: XCTestCase {
             {:ui/title "Frame" :ui/layout [:router {:routes [["/{page*}" "show-page"]]}]}
             """
         s.handle("show-page") { s, arg in
-            if arg?.string == "ann:x" { s.shown(at: "/p#ann:x") }
+            if arg?.text == "ann:x" { s.shown(at: "/p#ann:x") }
             return true
         }
         await s.follow("/o")

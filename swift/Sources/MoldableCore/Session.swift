@@ -113,8 +113,8 @@ public final class Session {
     @ObservationIgnored var answers: [String: JSON] = [:]
     /// Effects of the application's own, done by the app: name -> (argument) ->
     /// whether it drew a tree. Consulted before the session's own.
-    public typealias Effect = @MainActor (Session, JSON?) async -> Bool
-    public typealias Effects = @MainActor (Session, [JSON]) async -> Bool
+    public typealias Effect = @MainActor (Session, BoundArg?) async -> Bool
+    public typealias Effects = @MainActor (Session, [BoundArg]) async -> Bool
     var effects: [String: Effects] = [:]
 
     /// Do an effect of the application's own (`show-page`, say) when a command leaves it.
@@ -310,16 +310,17 @@ public final class Session {
     private func perform(_ effect: JSON) async -> Bool {
         let parts = effect.array ?? []
         let what = parts.first?.string ?? ""
-        let arg: JSON? = parts.count > 1 ? parts[1] : nil
-        if let perform = effects[what] { return await perform(self, Array(parts.dropFirst())) }
+        let args = parts.dropFirst().map { BoundArg(json: $0) ?? .value("") }
+        let arg = args.first
+        if let perform = effects[what] { return await perform(self, args) }
         switch what {
         case "show-ui":
             if let name = arg?.text, !name.isEmpty {
-                await show(name.hasPrefix("=") ? String(name.dropFirst()) : name, state: queryState)
+                await show(name, state: queryState)
                 return true
             }
         case "inspect":
-            if let object = arg?["object"]?.string, uis.contains(where: { $0.name == "inspect" }) || uis.isEmpty {
+            if let object = arg?.objectRef, uis.contains(where: { $0.name == "inspect" }) || uis.isEmpty {
                 // not routed: the inspector shown, the address and the history as they are
                 await show("inspect", state: ["path": .string(object)])
                 return true
@@ -327,45 +328,45 @@ public final class Session {
         case "navigate":
             // its page: where a link that presents it goes (a section of it), else its
             // address by the route table
-            if let object = arg?["object"]?.string, frame != nil {
-                return await follow(arg?["href"]?.string ?? "/" + object)
+            if let object = arg?.objectRef, frame != nil {
+                return await follow(arg?.href ?? "/" + object)
             }
         case "open-window":
             // its page in a window of its own; with one window, here
-            if let object = arg?["object"]?.string, frame != nil {
-                let target = arg?["href"]?.string ?? "/" + object
+            if let object = arg?.objectRef, frame != nil {
+                let target = arg?.href ?? "/" + object
                 guard let openWindow else { return await follow(target) }
                 openWindow(target)
                 return false
             }
         case "scroll-to":
-            if let target = arg?["object"]?.string ?? arg?.string {
-                point(at: target.hasPrefix("=") ? String(target.dropFirst()) : target)
+            if let target = arg?.text {
+                point(at: target)
                 return false
             }
         case "copy":
-            if let text = arg?["object"]?.string ?? arg?.string {
-                Self.copy(text.hasPrefix("=") && arg?["object"] == nil ? String(text.dropFirst()) : text)
+            if let text = arg?.text {
+                Self.copy(text)
                 notice = "copied"
                 return false
             }
         case "copy-link":
             // the address shown, at that place on the page
-            if let id = arg?["object"]?.string ?? arg?.string {
+            if let id = arg?.text {
                 let page = (address ?? "").split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
                 Self.copy(page + "#" + id)
                 notice = "link copied"
                 return false
             }
         case "open-url":
-            if let address = arg?["object"]?.string ?? arg?.string, let url = URL(string: address), url.scheme != nil {
+            if let address = arg?.text, let url = URL(string: address), url.scheme != nil {
                 Self.open(url)
                 return false
             }
         default:
             break
         }
-        notice = "not done here yet: \(what)\(arg.map { " " + ($0["title"]?.string ?? $0["object"]?.string ?? $0.text) } ?? "")"
+        notice = "not done here yet: \(what)\(arg.map { " " + ($0.title ?? $0.text) } ?? "")"
         return false
     }
 }
@@ -491,11 +492,8 @@ extension Session {
     /// A routed command's address written, as the browser's location is: a step in the
     /// history unless its row says to replace.
     fileprivate func addressed(_ path: String, history: String?) {
-        guard path != address else { return }
-        if history != "replace", let address {
-            backList.append(address)
-            forwardList = []
-        }
-        address = path
+        _ = applyHistory(
+            from: historyState,
+            op: ["op": "visit", "to": .string(path), "history": history.map(JSON.string) ?? .null])
     }
 }

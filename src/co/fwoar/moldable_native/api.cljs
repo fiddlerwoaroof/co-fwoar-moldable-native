@@ -42,9 +42,9 @@
   nothing answers, a component that needs one draws as it does wherever the
   capability is missing."
   (:require [co.fwoar.moldable-native.loop :as loop]
+            [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.routes :as routes]
-            [co.fwoar.moldable.ui :as ui]
-            [datascript.core :as d]))
+            [co.fwoar.moldable.ui :as ui]))
 
 (defonce ^:private loaded (atom {:snapshot nil :library {}}))
 
@@ -82,24 +82,14 @@
 (defn ^:export load
   "Take the graph to draw over (see the namespace's doc)."
   [snapshot]
-  (let [^js snap (as-js snapshot)]
-    (swap! loaded assoc :snapshot {:db     (d/from-serializable (.-db snap))
-                                   :built  (.-built snap)
-                                   :stats  (js->clj (.-stats snap))
-                                   :schema (js->clj (or (.-schema snap) #js {}))})
-    nil))
+  (swap! loaded assoc :snapshot (g/load-snapshot snapshot))
+  nil)
 
 (defn ^:export set-library
   "Take the composite components to draw with: {tag: EDN text}. One that does not
   read or check is left out, as the server's store leaves it out."
   [sources]
-  (swap! loaded assoc :library
-         (into {}
-               (for [[n text] (js->clj (as-js sources))
-                     :let [tag (keyword n)
-                           c   (try (ui/parse text) (catch :default _ nil))]
-                     :when (and c (empty? (ui/check-composite [:ui/components tag] tag c)))]
-                 [tag c])))
+  (swap! loaded assoc :library (ui/load-library sources))
   nil)
 
 (defn- tree [source state]
@@ -168,6 +158,16 @@
   [table command values]
   (out (loop/accepted (in table) (in command) (in values))))
 
+(defn ^:export prepare-sheet
+  "JSON strings in, JSON out: sheet title, reads, and initial live gadget state."
+  [asking view]
+  (out (loop/prepare-sheet (in asking) (when (some? view) (in view)))))
+
+(defn ^:export give
+  "JSON strings in, JSON out: splice `value` into `command` at 0-based `index`."
+  [command index value]
+  (out (loop/give (in command) index (in value))))
+
 (defn ^:export accept-panes
   "The view that :accepts a command, drawn over the graph loaded here as a pane
   tree for a sheet -> JSON ({...the tree \"title\" \"args\"}), or null where no view
@@ -204,6 +204,21 @@
   [table frame command given]
   (out (loop/executed (in table) (routes/of-document (ui/parse frame)) (in command) (in given))))
 
+(defn ^:export parse-address
+  "Classify and parse an href for session navigation -> JSON, or null."
+  [href]
+  (out (loop/parse-address href)))
+
+(defn ^:export state-query
+  "Encode non-nil state slots (JSON) as a canonical query string."
+  [state]
+  (loop/state-query (in (or state "{}"))))
+
+(defn ^:export history-step
+  "Pure reducer step over navigation history (JSON strings in, JSON out)."
+  [state op]
+  (out (loop/history-step (in (or state "{}")) (in op))))
+
 (defonce ^:private offers (atom {}))
 
 (defn offer!
@@ -235,11 +250,16 @@
              :menu       menu
              :pointerDoc pointer-doc
              :acceptPrompt accept-prompt
-             :run        run
-             :accepted   accepted
-             :acceptPanes accept-panes
-             :applicable applicable
-             :inherit    inherit
-             :address    address
-             :executed   executed
-             :offered    offered}))
+             :run          run
+             :accepted     accepted
+             :prepareSheet prepare-sheet
+             :give         give
+             :acceptPanes  accept-panes
+             :applicable   applicable
+             :inherit      inherit
+             :address      address
+             :executed     executed
+             :parseAddress parse-address
+             :stateQuery   state-query
+             :historyStep  history-step
+             :offered      offered}))

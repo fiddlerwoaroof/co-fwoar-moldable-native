@@ -108,10 +108,7 @@
   []
   (merge (builtin/components) own-components))
 
-(defn- library []
-  (into {} (for [[n text] (components)
-                 :let [c (ui/parse text)] :when (empty? (ui/check-composite [:ui/components (keyword n)] (keyword n) c))]
-             [(keyword n) c])))
+(defn- library [] (ui/load-library (components)))
 
 (defn- on-the-jvm [{:strs [source state]}]
   (-> (ui/panes {:db db :schema schema} (ui/parse source)

@@ -60,7 +60,7 @@ final class MarkdownTests: XCTestCase {
             """
         var shown: [String] = []
         s.handle("show-page") { _, arg in
-            shown.append(arg?.string ?? "?"); return true
+            shown.append(arg?.text ?? "?"); return true
         }
         var windows: [String] = []
         s.openWindow = { windows.append($0) }
@@ -85,7 +85,7 @@ final class MarkdownTests: XCTestCase {
         s.frameTree = s.tree
         var shown: [String] = []
         s.handle("show-page") { _, arg in
-            shown.append(arg?.string ?? "?"); return true
+            shown.append(arg?.text ?? "?"); return true
         }
         s.present(PaneTree(["title": "Made", "root": ["tag": "made", "kind": "control"]]))
         XCTAssertEqual(s.tree?.table, [:])

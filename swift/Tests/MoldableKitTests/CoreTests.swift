@@ -59,10 +59,29 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(asking?["args"]?[1]?["arg"], "value")
         XCTAssertEqual(
             try core.accepted(table: table, command: ["set-slot", "word"], values: ["value": "lace"]),
-            ["set-slot", "word", "=lace"])
+            ["set-slot", "word", .value("lace")])
         XCTAssertNotNil(try core.acceptPanes(command: "note", supplied: [:])?["root"])
         XCTAssertNil(try core.acceptPanes(command: "pick", supplied: [:]))
         XCTAssertEqual(try core.menu(table: table, on: grace).first?["label"], "Show whom they know")
+    }
+
+    func testBoundArgAndSessionTransitionsAreTypedAndLossless() throws {
+        let core = try Fixtures.core()
+        XCTAssertEqual(BoundArg(json: .value("=x + 1")), .value("=x + 1"))
+        XCTAssertEqual(BoundArg(json: .value("=x + 1"))?.text, "=x + 1")
+        let person: JSON = ["object": "grace", "type": "person", "title": "Grace Hopper"]
+        let bound = try XCTUnwrap(BoundArg(json: person))
+        XCTAssertEqual(bound.objectRef, "grace")
+        XCTAssertEqual(bound.title, "Grace Hopper")
+        let code: JSON = ["object": "(+ 1 2)", "type": "code-block", "value": true]
+        XCTAssertNil(BoundArg(json: code)?.objectRef, "a value presentation is not an entity ref")
+        XCTAssertEqual(BoundArg(json: code)?.text, "(+ 1 2)")
+
+        XCTAssertEqual(try core.stateQuery(["word": "=lace", "who": .null, "path": "ada|london"]), "path=ada%7Clondon&word=%3Dlace")
+        let parsed = try XCTUnwrap(try core.parseAddress("/ui/browse?entity=x#ann%3Ay"))
+        XCTAssertEqual(parsed["path"], "/ui/browse")
+        XCTAssertEqual(parsed["query"], ["entity": "x"])
+        XCTAssertEqual(parsed["fragment"], "ann:y")
     }
 
     func testJSONReadsAndWritesItself() throws {
