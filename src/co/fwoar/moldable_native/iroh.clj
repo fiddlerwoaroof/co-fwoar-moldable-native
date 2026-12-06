@@ -217,19 +217,30 @@
 (defn- refusal [status text]
   {:status status :headers {"content-type" "text/plain; charset=utf-8"} :body text})
 
+(defn- timed
+  "A response with how long handling its request took (since `t0`, nanoseconds) at the
+  head of its Server-Timing, as `handle`: what a client tells from the network's share
+  of its wait, and, beside a handler's own entries, from the handler's overhead."
+  [resp t0]
+  (let [ms (String/format java.util.Locale/ROOT "%.1f" (object-array [(/ (- (System/nanoTime) t0) 1e6)]))
+        k  (or (some #(when (= "server-timing" (str/lower-case (name %))) %) (keys (:headers resp)))
+               "Server-Timing")]
+    (update-in resp [:headers k] #(str "handle;dur=" ms (when % (str ", " %))))))
+
 (defn respond
   "One request's bytes from `endpoint`, answered -> the response's bytes."
   [{:keys [handler authorize open]} endpoint ^bytes bs]
   (response-bytes
    (try
-     (let [request (parse-request bs)
+     (let [t0      (System/nanoTime)
+           request (parse-request bs)
            known   (authorize endpoint)]
        (cond
          (nil? request) (refusal 400 "not an HTTP/1.1 request")
          ;; an open path (pairing) is asked with the client's own token, paired or not:
          ;; a device paired already pairs again with a new code (its token replaced)
-         (contains? (set open) (:path request)) (handler (ring-request request endpoint nil true))
-         known (handler (ring-request request endpoint (:token known) false))
+         (contains? (set open) (:path request)) (timed (handler (ring-request request endpoint nil true)) t0)
+         known (timed (handler (ring-request request endpoint (:token known) false)) t0)
          :else (refusal 403 "this device is not paired with this server")))
      (catch Throwable t
        (refusal (or (:status (ex-data t)) 500) (or (ex-message t) "error"))))))

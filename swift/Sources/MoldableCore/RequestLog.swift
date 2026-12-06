@@ -21,10 +21,17 @@ public struct RequestTiming: Sendable, Equatable {
     public var route: String?
     /// The connection's round-trip time, in milliseconds, where the carrier knows.
     public var rtt: Double?
+    /// The connection's congestion window, in bytes, where the carrier knows: how much
+    /// may be in flight unacknowledged (small on a new connection, so a large answer
+    /// on it waits on round trips).
+    public var window: Int?
+    /// What was asked for, beyond the path (a UI's state), shortened.
+    public var detail: String?
 
     public init(
         method: String, path: String, status: Int, bytes: Int, total: Double, connecting: Double? = nil,
-        server: [String: Double] = [:], route: String? = nil, rtt: Double? = nil
+        server: [String: Double] = [:], route: String? = nil, rtt: Double? = nil, window: Int? = nil,
+        detail: String? = nil
     ) {
         self.method = method
         self.path = path
@@ -35,15 +42,18 @@ public struct RequestTiming: Sendable, Equatable {
         self.server = server
         self.route = route
         self.rtt = rtt
+        self.window = window
+        self.detail = detail
     }
 
     /// The line logged for it.
     public var line: String {
-        var parts = ["\(method) \(path) \(status) \(bytes)B \(Self.ms(total))"]
+        var parts = ["\(method) \(path)\(detail.map { " \($0)" } ?? "") \(status) \(bytes)B \(Self.ms(total))"]
         if let connecting { parts.append("connecting \(Self.ms(connecting))") }
         for (name, ms) in server.sorted(by: { $0.key < $1.key }) { parts.append("server \(name) \(Self.ms(ms))") }
         if let route { parts.append(route) }
         if let rtt { parts.append("rtt \(Self.ms(rtt))") }
+        if let window { parts.append("window \(window)B") }
         return parts.joined(separator: " · ")
     }
 
@@ -67,6 +77,22 @@ public enum RequestLog {
         logger.info("\(timing.line, privacy: .public)")
     }
 
+    static let drawings = Logger(subsystem: "co.fwoar.moldable", category: "drawing")
+
+    /// A tree drawn and shown (category drawing): how long asking for it took — the request
+    /// (its own line, category requests) and decoding the answer; nil: drawn from the
+    /// offline copy, the server not answering — how long until it was shown (the rest is
+    /// keeping what came with it and answering its translators),
+    /// and, where a tap or an address began it, how long since. Laying it out on screen
+    /// comes after, and is not in it.
+    public static func drawn(_ name: String, state: JSON, fetch: Double?, total: Double, sinceTap: Double?) {
+        var parts = ["drawn \(name) \(state.serialized.prefix(80))"]
+        parts.append(fetch.map { "fetch \(RequestTiming.ms($0))" } ?? "from the copy")
+        parts.append("shown \(RequestTiming.ms(total))")
+        if let sinceTap { parts.append("since the tap \(RequestTiming.ms(sinceTap))") }
+        drawings.info("\(parts.joined(separator: " · "), privacy: .public)")
+    }
+
     /// The requests kept, the oldest first.
     public static var recent: [RequestTiming] { lock.withLock { kept } }
 
@@ -83,6 +109,16 @@ public enum RequestLog {
             }
         }
         return out
+    }
+
+    /// What a request asked for beyond its path, for its line: the UI state it names (a
+    /// pane tree's `state`), shortened; nil where it names none.
+    public static func detail(of request: URLRequest) -> String? {
+        guard let url = request.url,
+            let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "state" })?.value,
+            state != "{}"
+        else { return nil }
+        return state.count > 80 ? String(state.prefix(79)) + "…" : state
     }
 
     /// Milliseconds since `start`.

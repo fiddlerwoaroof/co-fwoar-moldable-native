@@ -109,3 +109,14 @@
         ((:stop server))
         (.close ^java.lang.AutoCloseable phone)
         (.close ^java.lang.AutoCloseable stranger))))))
+
+(deftest handling-is-timed
+  (let [opts   {:open [] :authorize (constantly {:token "t"})}
+        timing (fn [handler]
+                 (get-in (iroh/parse-response (iroh/respond (assoc opts :handler handler) "phone" (http "GET" "/" [] nil)))
+                         [:headers "server-timing"]))]
+    (testing "the handler's whole time, as `handle`, before its own entries"
+      (is (re-matches #"handle;dur=\d+\.\d, draw;dur=1\.0"
+                      (timing (fn [_] {:status 200 :headers {"Server-Timing" "draw;dur=1.0"} :body "x"})))))
+    (testing "alone, where the handler says nothing"
+      (is (re-matches #"handle;dur=\d+\.\d" (timing (fn [_] {:status 200 :body "x"})))))))

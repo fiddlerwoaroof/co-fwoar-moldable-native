@@ -210,13 +210,18 @@ public final class Session {
         let state = self.state
         loading = true
         defer { if mine == generation { loading = false } }
+        let start = ContinuousClock.now
         do {
             let tree = try await transport.panes(name: name, state: state)
             guard mine == generation else { return }
+            let fetched = RequestLog.since(start)
             if let source = tree.source { try? cache?.saveSource(name, source) }
             received?(name, tree)
             offline = false
             shown(tree)
+            RequestLog.drawn(
+                name, state: state, fetch: fetched, total: RequestLog.since(start),
+                sinceTap: visit.map { RequestLog.since($0.started) })
         } catch {
             guard mine == generation else { return }
             if hasGraph, let source = cache?.source(name) {
@@ -225,6 +230,9 @@ public final class Session {
                     tree.source = source
                     offline = true
                     shown(tree)
+                    RequestLog.drawn(
+                        name, state: state, fetch: nil, total: RequestLog.since(start),
+                        sinceTap: visit.map { RequestLog.since($0.started) })
                     notice = offlineNotice(error)
                 } catch {
                     notice = "Couldn't draw this from the offline copy. \(plainly(error))"

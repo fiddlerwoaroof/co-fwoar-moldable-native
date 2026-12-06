@@ -38,7 +38,8 @@ public struct URLSessionExchange: HTTPExchange {
             RequestTiming(
                 method: request.httpMethod ?? "GET", path: request.url?.path ?? "", status: status, bytes: data.count,
                 total: RequestLog.since(start),
-                server: RequestLog.serverTiming(http?.value(forHTTPHeaderField: "Server-Timing"))))
+                server: RequestLog.serverTiming(http?.value(forHTTPHeaderField: "Server-Timing")),
+                detail: RequestLog.detail(of: request)))
         return (status, data)
     }
 

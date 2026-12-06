@@ -261,7 +261,9 @@ public actor IrohExchange: HTTPExchange {
                 bytes: answer.count, total: RequestLog.since(start), connecting: connecting,
                 server: RequestLog.serverTiming(headers["server-timing"]),
                 route: path.map { $0.isRelay ? "relay" : $0.isIp ? "direct" : "other" },
-                rtt: conn.rtt().map(Double.init)))
+                // the selected path's own estimate: the connection's rtt() says 0 on any network
+                rtt: path.map { Double(max($0.rttMs, $0.stats.rttMs)) },
+                window: path.map { Int($0.stats.cwnd) }, detail: RequestLog.detail(of: request)))
         return (status, body)
     }
 

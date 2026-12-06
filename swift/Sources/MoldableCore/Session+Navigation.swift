@@ -123,4 +123,6 @@ struct Visit {
     let id: Int
     let query: [String: String]
     var replaced: String?
+    /// When it began: what a drawing it ends with is timed from (`RequestLog.drawn`).
+    let started = ContinuousClock.now
 }

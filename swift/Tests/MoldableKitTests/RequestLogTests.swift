@@ -21,6 +21,16 @@ final class RequestLogTests: XCTestCase {
             "GET /api/ui/page 200 5090B 182.2ms · connecting 120.0ms · server draw 6.5ms · server encode 0.7ms · relay · rtt 48.0ms")
     }
 
+    func testALineNamesTheStateItAskedFor() {
+        let asked = URLRequest(url: URL(string: "http://iroh/api/ui/page?format=panes&state=%7B%22page%22%3A%22iroh%22%7D")!)
+        XCTAssertEqual(RequestLog.detail(of: asked), "{\"page\":\"iroh\"}")
+        XCTAssertNil(RequestLog.detail(of: URLRequest(url: URL(string: "http://iroh/api/ui/shell?format=panes&state=%7B%7D")!)))
+        XCTAssertNil(RequestLog.detail(of: URLRequest(url: URL(string: "http://iroh/api/ui")!)))
+        let timing = RequestTiming(
+            method: "GET", path: "/api/ui/page", status: 200, bytes: 1, total: 2, window: 12000, detail: "{\"page\":\"iroh\"}")
+        XCTAssertEqual(timing.line, "GET /api/ui/page {\"page\":\"iroh\"} 200 1B 2.0ms · window 12000B")
+    }
+
     func testTheLogKeepsTheLatest() {
         for i in 0..<(RequestLog.capacity + 5) {
             RequestLog.record(RequestTiming(method: "GET", path: "/\(i)", status: 200, bytes: 0, total: 1))
