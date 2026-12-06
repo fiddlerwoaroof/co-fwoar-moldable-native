@@ -10,6 +10,7 @@ extension FrameManager {
         register("stack") { p, c in AnyView(StackPane(pane: p, ctx: c)) }
         register("region") { p, c in AnyView(StackPane(pane: p, ctx: c)) }
         register("row") { p, c in AnyView(RowPane(pane: p, ctx: c)) }
+        register("measure") { p, c in AnyView(MeasurePane(pane: p, ctx: c)) }
         register("markdown") { p, c in AnyView(MarkdownPane(pane: p, ctx: c)) }
         register("section") { p, c in AnyView(SectionPane(pane: p, ctx: c)) }
         register("dialog") { p, c in AnyView(DialogPane(pane: p, ctx: c)) }
@@ -78,6 +79,35 @@ struct StackPane: View {
             ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Its children no wider than the width the document gives (a page's measure), and
+/// narrower where the box is: the core gives the length taken apart (`amount`, `unit`);
+/// a rem or an em is the body text's size, grown with it.
+struct MeasurePane: View {
+    let pane: JSON
+    let ctx: PaneContext
+    @ScaledMetric(relativeTo: .body) private var em: CGFloat = 16
+    var body: some View {
+        let stack = StackPane(pane: pane, ctx: ctx)
+        let amount = pane["amount"]?.string.flatMap { Double($0) }.map { CGFloat($0) }
+        switch (amount, pane["unit"]?.string) {
+        case (let n?, "%"):
+            stack.containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in width * n / 100 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case (let n?, let unit?):
+            let points: CGFloat =
+                switch unit {
+                case "rem", "em": n * em
+                case "ch": n * em / 2
+                default: n  // px
+                }
+            stack.frame(maxWidth: points, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        default:
+            stack
+        }
     }
 }
 
