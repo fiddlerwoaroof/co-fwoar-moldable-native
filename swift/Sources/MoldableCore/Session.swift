@@ -248,6 +248,7 @@ public final class Session {
     private func shown(_ tree: PaneTree, offline: Bool) {
         guard case .document(var d) = displayed else { return }
         answers = [:]
+        if asking == nil { live = live.filter { !$0.key.hasPrefix("form:") } }
         var nextTested: JSON = [:]
         let asks = (tree.table["translators"]?.array ?? []).contains { $0["tested"]?.bool == true }
         if asks, hasGraph, let source = tree.source {

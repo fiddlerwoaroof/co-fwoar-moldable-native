@@ -67,11 +67,16 @@ struct EditTablePane: View {
 
 /// A form: its fields, each a gadget holding what is put in it, and the button that
 /// sends them.
-struct FormView: View {
+public struct FormView: View {
     let form: JSON
     let ctx: PaneContext
 
-    var body: some View {
+    public init(form: JSON, ctx: PaneContext) {
+        self.form = form
+        self.ctx = ctx
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let title = form["title"]?.string { Text(title).font(.headline) }
             ForEach(Array((form["fields"]?.array ?? []).enumerated()), id: \.offset) { _, field in
@@ -118,5 +123,39 @@ struct QueryPane: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A sheet over the UI (`:dialog`), open while its slot holds a value; dismissing it
+/// runs its `close` gadget.
+struct DialogPane: View {
+    let pane: JSON
+    let ctx: PaneContext
+
+    var body: some View {
+        let presented = Binding<Bool>(
+            get: { pane["open"]?.bool == true },
+            set: { isOpen in
+                if !isOpen, let close = pane["close"] { ctx.activate(Gadget(close)) }
+            }
+        )
+        Color.clear.frame(width: 0, height: 0)
+            .sheet(isPresented: presented) {
+                NavigationStack {
+                    ScrollView {
+                        StackPane(pane: pane, ctx: ctx)
+                            .padding(16)
+                    }
+                    .navigationTitle(pane["title"]?.string ?? "")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") {
+                                if let close = pane["close"] { ctx.activate(Gadget(close)) }
+                            }
+                        }
+                    }
+                }
+                .frame(minWidth: 420, minHeight: 280)
+            }
     }
 }

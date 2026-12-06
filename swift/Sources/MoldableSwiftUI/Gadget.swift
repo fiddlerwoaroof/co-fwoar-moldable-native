@@ -36,6 +36,10 @@ public struct Gadget {
     /// fields' values last, read through `held` (a field's live name -> what the
     /// session holds); nil where it sends no form.
     public func sending(_ held: (String) -> String?) -> JSON? {
+        if let live = spec["submit"]?.string, let base = activation?.array {
+            let text = held(live) ?? spec["value"]?.string ?? ""
+            return .array(base + [.string("=" + text)])
+        }
         guard let base = activation?.array, let fields = spec["form"]?.array else { return nil }
         var values: [String: JSON] = [:]
         for f in fields {

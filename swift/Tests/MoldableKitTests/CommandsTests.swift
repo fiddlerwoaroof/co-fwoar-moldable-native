@@ -93,6 +93,17 @@ final class FormTests: XCTestCase {
         XCTAssertEqual(fields["kind"], "value", "else what it was drawn with")
         XCTAssertEqual(fields["many"], .bool(true), "a switch is true or false")
         XCTAssertNil(Gadget(["class": "push-button", "activate": ["x"]]).sending { _ in nil }, "a button with no form sends none")
+
+        let submit = Gadget([
+            "class": "push-button", "label": "Reply",
+            "activate": ["reply", "review:1"],
+            "submit": "form:reply:review:1/text",
+        ])
+        XCTAssertEqual(submit.sending { _ in nil }, ["reply", "review:1", "="])
+        XCTAssertEqual(
+            submit.sending { $0 == "form:reply:review:1/text" ? "settled" : nil },
+            ["reply", "review:1", "=settled"]
+        )
     }
 }
 

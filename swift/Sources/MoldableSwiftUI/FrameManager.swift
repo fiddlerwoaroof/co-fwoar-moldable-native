@@ -168,13 +168,15 @@ public final class FrameManager {
     public func view(for pane: JSON, in ctx: PaneContext) -> AnyView {
         // a behaviour asks the browser's script for what it adds: a port has no script,
         // and draws what the behaviour stands for, if anything, itself
-        if pane.kind == "behaviour" { return AnyView(EmptyView()) }
+        if pane.kind == "behaviour" || pane["hidden"]?.bool == true { return AnyView(EmptyView()) }
         if let html = pane.html {
             // nothing to read: nothing drawn (a view with no rows, a place left empty)
             if Island.plain(html).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return AnyView(EmptyView()) }
             return AnyView(Island(html: html, ctx: ctx))
         }
         if let make = makers[pane.tag] { return make(pane, ctx) }
+        if let gadget = pane["gadget"] { return AnyView(GadgetView(gadget, label: pane["label"]?.string, ctx: ctx)) }
+        if let form = pane["form"] { return AnyView(FormView(form: form, ctx: ctx)) }
         if !pane.children.isEmpty { return AnyView(StackPane(pane: pane, ctx: ctx)) }
         return AnyView(Text("‹\(pane.tag)›").foregroundStyle(.secondary).font(.caption.monospaced()))
     }
