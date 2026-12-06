@@ -344,7 +344,6 @@ private struct PageMainColumn: View {
     let manager: FrameManager
     let rest: JSON
     let hasContent: Bool
-    @State private var wholeWidth = false
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var horizontalMargin: CGFloat { sizeClass == .compact ? 16 : 24 }
@@ -369,10 +368,9 @@ private struct PageMainColumn: View {
                 }
                 .padding(.horizontal, horizontalMargin)
                 .padding(.vertical, 20)
-                // a page's measure, unless what is drawn wants the whole width (a column browser)
-                .frame(maxWidth: wholeWidth ? .infinity : 840, alignment: .leading)
-                .frame(maxWidth: .infinity)
-                .onPreferenceChange(WantsWholeWidth.self) { wholeWidth = $0 }
+                // the whole width: a measure, where one is wanted, is the document's or its
+                // components' (prose keeps its own), never the frame's
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }

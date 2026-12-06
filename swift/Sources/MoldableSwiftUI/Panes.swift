@@ -483,7 +483,6 @@ struct ColumnsPane: View {
         // as tall as the window shows: the columns scroll, not the page
         .containerRelativeFrame(.vertical) { height, _ in max(420, height - 40) }
         .id(Self.place)
-        .preference(key: WantsWholeWidth.self, value: true)
         // (a turn later: a position set before the columns are laid out is not kept)
         .task {
             shown = panes.count - 1
@@ -519,13 +518,6 @@ private struct OpensAtTrailingEdge: ViewModifier {
             content
         }
     }
-}
-
-/// Whether what is drawn wants the whole width of the window, not a page's measure (a
-/// column browser does).
-public struct WantsWholeWidth: PreferenceKey {
-    public static let defaultValue = false
-    public static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 extension View {
