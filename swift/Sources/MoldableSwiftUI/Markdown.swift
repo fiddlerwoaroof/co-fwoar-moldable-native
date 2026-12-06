@@ -369,7 +369,8 @@ struct MarkdownPane: View {
                     }
                 }
             }
-            .frame(maxWidth: 720, alignment: .leading)
+            // the whole width of its container: a measure or a margin is the structure's
+            // that holds it, never the component's
             .frame(maxWidth: .infinity, alignment: .leading)
             // a link: through the context (a presentation's is the select gesture on it)
             .environment(\.openURL, OpenURLAction { url in ctx.open(url) })
