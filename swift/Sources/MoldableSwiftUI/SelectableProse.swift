@@ -171,7 +171,7 @@ extension SelectableProse {
         init(prose: SelectableProse) { self.prose = prose }
 
         func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-            let actions = prose.ctx.manager.selectionActions
+            let actions = prose.ctx.manager.selectionActions.filter { $0.isEnabled(prose.ctx) }
             guard prose.allowsSelectionActions, !actions.isEmpty, range.length > 0 else { return nil }
             let passage = ProseSource.passage(in: view.attributedText, range: range)
             guard !passage.isEmpty else { return nil }

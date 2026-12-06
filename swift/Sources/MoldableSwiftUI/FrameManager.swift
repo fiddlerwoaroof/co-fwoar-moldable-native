@@ -61,14 +61,21 @@ public struct PaneContext {
 }
 
 /// Something done with a passage of text selected: its title and symbol in the
-/// selection's menu, and what it runs, given the passage.
+/// selection's menu, when it applies, and what it runs, given the passage.
 public struct SelectionAction: Sendable {
     public var title: String
     public var systemImage: String
+    public var isEnabled: @MainActor @Sendable (PaneContext) -> Bool
     public var run: @MainActor @Sendable (String, PaneContext) -> Void
-    public init(_ title: String, systemImage: String, run: @escaping @MainActor @Sendable (String, PaneContext) -> Void) {
+    public init(
+        _ title: String,
+        systemImage: String,
+        isEnabled: @escaping @MainActor @Sendable (PaneContext) -> Bool = { _ in true },
+        run: @escaping @MainActor @Sendable (String, PaneContext) -> Void
+    ) {
         self.title = title
         self.systemImage = systemImage
+        self.isEnabled = isEnabled
         self.run = run
     }
 }

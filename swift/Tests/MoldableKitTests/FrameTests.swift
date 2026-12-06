@@ -123,4 +123,30 @@ final class FrameTests: XCTestCase {
             XCTAssertEqual(size.height, 10, "\(pane.tag) draws nothing")
         }
     }
+
+    func testPaneTreeFindsBehaviourNodesAndResolvesStateProps() {
+        let tree = PaneTree([
+            "title": "Page",
+            "state": ["page": "example-concept"],
+            "root": [
+                "tag": "stack", "kind": "container",
+                "children": [
+                    [
+                        "tag": "region", "kind": "container", "props": ["name": "page-behaviours"],
+                        "children": [
+                            [
+                                "tag": "annotate-selection", "kind": "behaviour",
+                                "props": ["object": ["state", "page"]],
+                                "object": "example-concept",
+                            ]
+                        ],
+                    ]
+                ],
+            ],
+        ])
+        let pane = try? XCTUnwrap(tree.behaviour("annotate-selection"))
+        XCTAssertEqual(pane?["object"]?.string, "example-concept")
+        XCTAssertEqual(pane.flatMap { tree.resolvedProp("object", in: $0)?.string }, "example-concept")
+        XCTAssertNil(tree.behaviour("no-such-behaviour"))
+    }
 }

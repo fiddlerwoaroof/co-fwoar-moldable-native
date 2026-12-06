@@ -50,6 +50,26 @@ public struct PaneTree: Hashable, Sendable {
         if let root { walk(root) }
         return out
     }
+
+    /// A behaviour pane (`:kind :behaviour`) in the tree by tag -> the first matching pane,
+    /// or nil where the document did not ask for that behaviour.
+    public func behaviour(_ tag: String) -> JSON? {
+        func walk(_ pane: JSON) -> JSON? {
+            if pane.kind == "behaviour", pane.tag == tag { return pane }
+            return pane.children.lazy.compactMap(walk).first
+        }
+        return root.flatMap(walk)
+    }
+
+    /// Resolve a pane's prop against this tree's `state` (`["state", slot]` -> `state[slot]`,
+    /// or a literal prop value as written).
+    public func resolvedProp(_ name: String, in pane: JSON) -> JSON? {
+        let prop = pane.props[name]
+        if let arr = prop?.array, arr.count == 2, arr[0].string == "state", let slot = arr[1].string {
+            return state[slot]
+        }
+        return prop
+    }
 }
 
 public extension PaneTree {
