@@ -30,8 +30,16 @@ extension HTTPExchange {
 public struct URLSessionExchange: HTTPExchange {
     public init() {}
     public func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+        let start = ContinuousClock.now
         let (data, response) = try await URLSession.shared.data(for: request)
-        return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        RequestLog.record(
+            RequestTiming(
+                method: request.httpMethod ?? "GET", path: request.url?.path ?? "", status: status, bytes: data.count,
+                total: RequestLog.since(start),
+                server: RequestLog.serverTiming(http?.value(forHTTPHeaderField: "Server-Timing"))))
+        return (status, data)
     }
 
     public func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>) {

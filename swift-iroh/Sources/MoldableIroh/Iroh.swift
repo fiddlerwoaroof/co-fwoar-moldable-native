@@ -245,10 +245,23 @@ public actor IrohExchange: HTTPExchange {
     }
 
     private func exchange(_ request: URLRequest) async throws -> (status: Int, body: Data) {
-        let stream = try await connected().openBi()
+        let start = ContinuousClock.now
+        let had = connection.map { $0.closeReason() == nil } ?? false
+        let conn = try await connected()
+        let connecting = had ? nil : RequestLog.since(start)
+        let stream = try await conn.openBi()
         try await stream.send().writeAll(buf: HTTP1.encode(request))
         try await stream.send().finish()
-        let (status, _, body) = try HTTP1.decode(try await stream.recv().readToEnd(sizeLimit: limit))
+        let answer = try await stream.recv().readToEnd(sizeLimit: limit)
+        let (status, headers, body) = try HTTP1.decode(answer)
+        let path = conn.paths().first(where: \.isSelected)
+        RequestLog.record(
+            RequestTiming(
+                method: request.httpMethod ?? "GET", path: request.url?.path ?? "", status: status,
+                bytes: answer.count, total: RequestLog.since(start), connecting: connecting,
+                server: RequestLog.serverTiming(headers["server-timing"]),
+                route: path.map { $0.isRelay ? "relay" : $0.isIp ? "direct" : "other" },
+                rtt: conn.rtt().map(Double.init)))
         return (status, body)
     }
 

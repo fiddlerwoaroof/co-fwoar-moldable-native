@@ -1,5 +1,6 @@
 import Foundation
 import JavaScriptCore
+import os
 
 /// The core, in JavaScriptCore: the framework's portable code compiled into one
 /// script (co.fwoar.moldable-native.core), so what a pane tree is and what a gesture
@@ -30,7 +31,10 @@ public final class Core {
         self.context = context
         var failure: String?
         context.exceptionHandler = { _, exception in failure = exception?.toString() }
-        context.evaluateScript(try script ?? Core.bundledScript())
+        let script = try script ?? Core.bundledScript()
+        let interval = Core.signposter.beginInterval("evaluate", id: Core.signposter.makeSignpostID())
+        context.evaluateScript(script)
+        Core.signposter.endInterval("evaluate", interval)
         if let failure { throw Failure(description: "the core's script failed: \(failure)") }
         guard let api = context.objectForKeyedSubscript("moldableCore"), api.isObject, !api.isUndefined else {
             throw Failure(description: "the core's script left no moldableCore")
@@ -39,9 +43,16 @@ public final class Core {
         context.exceptionHandler = { [weak self] _, exception in self?.thrown = exception?.toString() ?? "an exception" }
     }
 
+    /// Each call into the core is an interval (subsystem co.fwoar.moldable, category core;
+    /// Instruments' os_signpost track), named by the call: what loading the graph, drawing
+    /// a tree or answering a gesture costs on the device.
+    static let signposter = OSSignposter(subsystem: "co.fwoar.moldable", category: "core")
+
     private func call(_ name: String, _ args: [Any]) throws -> JSValue {
         thrown = nil
+        let interval = Core.signposter.beginInterval("call", id: Core.signposter.makeSignpostID(), "\(name, privacy: .public)")
         let result = api.invokeMethod(name, withArguments: args)
+        Core.signposter.endInterval("call", interval)
         if let thrown { throw Failure(description: "\(name): \(thrown)") }
         guard let result else { throw Failure(description: "\(name): no answer") }
         return result
