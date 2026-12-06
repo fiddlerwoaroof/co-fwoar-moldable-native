@@ -66,10 +66,13 @@ final class CommandsTests: XCTestCase {
         XCTAssertEqual(pageGroup.map(\.name), ["edit-current", "share-current"])
         XCTAssertEqual(pageGroup.first?.symbol, "square.and.pencil")
         XCTAssertEqual(pageGroup.first?.barShortcut, BarShortcut("e", modifiers: .command))
+        XCTAssertNil(pageGroup.first?.toolbarShortcut, "a command in a menu has its key there, not on the toolbar too")
 
         let annotateGroup = TableCommand.toolbarGroup("annotate", in: richTable)
         XCTAssertEqual(annotateGroup.map(\.menuTitle), ["Annotate a Passage…"])
         XCTAssertEqual(annotateGroup.first?.barShortcut, BarShortcut("m", modifiers: [.command, .shift]))
+        XCTAssertEqual(
+            annotateGroup.first?.toolbarShortcut, BarShortcut("m", modifiers: [.command, .shift]), "in no menu: the toolbar binds it")
     }
 }
 

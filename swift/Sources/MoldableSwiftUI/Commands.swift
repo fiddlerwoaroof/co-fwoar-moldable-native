@@ -113,6 +113,13 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
         return BarShortcut(char, modifiers: modifiers)
     }
 
+    /// Its key where it is a toolbar item: none for a command that is in a menu too, whose
+    /// key the menu bar binds (`MoldableCommands`) — a chord bound by both would be listed
+    /// twice on an iPad, and on a Mac taken by the toolbar before the menu.
+    public var toolbarShortcut: BarShortcut? {
+        menu == nil ? barShortcut : nil
+    }
+
     /// Its key as SwiftUI's `KeyboardShortcut`: derived from `barShortcut`.
     public var shortcut: KeyboardShortcut? {
         guard let bar = barShortcut else { return nil }
