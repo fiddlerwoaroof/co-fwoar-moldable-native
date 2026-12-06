@@ -227,6 +227,29 @@
                "Server-Timing")]
     (update-in resp [:headers k] #(str "handle;dur=" ms (when % (str ", " %))))))
 
+(defn- gzip ^bytes [^bytes bs]
+  (let [out (ByteArrayOutputStream.)]
+    (with-open [z (java.util.zip.GZIPOutputStream. out)] (.write z bs))
+    (.toByteArray out)))
+
+(defn compressed
+  "A response gzipped where its request asked (Accept-Encoding: gzip) and it is worth
+  it: a body of a kilobyte or more, not already encoded, not a stream of events (read
+  as it comes). Its body is bytes either way. Over a relay, or a phone's network, an
+  answer's size is most of its wait, and the wiki's JSON shrinks about fourfold."
+  [request resp]
+  (let [header (fn [n] (some (fn [[k v]] (when (= n (str/lower-case (name k))) v)) (:headers resp)))
+        body   (body-bytes (:body resp))]
+    (if (and (some-> (get-in request [:headers "accept-encoding"]) (str/includes? "gzip"))
+             (nil? (header "content-encoding"))
+             (not (some-> (header "content-type") str (str/includes? "event-stream")))
+             (>= (alength body) 1024))
+      (-> resp
+          (assoc :body (gzip body))
+          (assoc-in [:headers "Content-Encoding"] "gzip")
+          (assoc-in [:headers "Vary"] "Accept-Encoding"))
+      (assoc resp :body body))))
+
 (defn respond
   "One request's bytes from `endpoint`, answered -> the response's bytes."
   [{:keys [handler authorize open]} endpoint ^bytes bs]
@@ -239,8 +262,8 @@
          (nil? request) (refusal 400 "not an HTTP/1.1 request")
          ;; an open path (pairing) is asked with the client's own token, paired or not:
          ;; a device paired already pairs again with a new code (its token replaced)
-         (contains? (set open) (:path request)) (timed (handler (ring-request request endpoint nil true)) t0)
-         known (timed (handler (ring-request request endpoint (:token known) false)) t0)
+         (contains? (set open) (:path request)) (timed (compressed request (handler (ring-request request endpoint nil true))) t0)
+         known (timed (compressed request (handler (ring-request request endpoint (:token known) false))) t0)
          :else (refusal 403 "this device is not paired with this server")))
      (catch Throwable t
        (refusal (or (:status (ex-data t)) 500) (or (ex-message t) "error"))))))

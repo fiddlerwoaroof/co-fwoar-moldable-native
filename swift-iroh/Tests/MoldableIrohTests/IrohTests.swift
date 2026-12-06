@@ -7,6 +7,19 @@ import XCTest
 final class IrohTests: XCTestCase {
     // (none of these binds an endpoint: nothing is asked of the network)
 
+    func testOnlyARequestThatReadsIsSentTwice() {
+        func asking(_ method: String?) -> URLRequest {
+            var request = URLRequest(url: URL(string: "http://iroh/api/x")!)
+            request.httpMethod = method
+            return request
+        }
+        XCTAssertTrue(IrohExchange.repeatable(asking(nil)))
+        XCTAssertTrue(IrohExchange.repeatable(asking("GET")))
+        XCTAssertTrue(IrohExchange.repeatable(asking("head")))
+        XCTAssertFalse(IrohExchange.repeatable(asking("POST")), "a note filed once, not twice")
+        XCTAssertFalse(IrohExchange.repeatable(asking("PUT")))
+    }
+
     func testAServerIsNamedByItsTicketOrItsID() throws {
         let key = SecretKey.generate()
         let id = key.public().description

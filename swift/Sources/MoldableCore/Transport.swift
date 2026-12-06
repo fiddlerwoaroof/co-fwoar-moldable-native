@@ -25,6 +25,8 @@ public protocol Transport: Sendable {
     /// Post a JSON body to a route that answers with Server-Sent Events -> each event's
     /// data as it arrives (a question's answer, streamed).
     func stream(_ path: String, _ body: JSON) async throws -> AsyncThrowingStream<JSON, Error>
+    /// Ready what the next request would otherwise wait on (a connection), now.
+    func warm() async
 }
 
 /// What a transport with nowhere to write answers a write.
@@ -33,6 +35,7 @@ public struct NotWritable: Error, CustomStringConvertible {
 }
 
 extension Transport {
+    public func warm() async {}
     /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
     public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? { nil }
     public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
@@ -145,6 +148,8 @@ public struct HTTPTransport: Transport {
     public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON {
         try JSON.parse(try await fetch(path, query, method: "POST", body: bytes, type: "application/octet-stream"))
     }
+
+    public func warm() async { await exchange.warm() }
 
     /// `GET /graph.json`: served to a token that may read the whole graph.
     public func snapshot() async throws -> String {

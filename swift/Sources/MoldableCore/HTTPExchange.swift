@@ -8,9 +8,14 @@ public protocol HTTPExchange: Sendable {
     func send(_ request: URLRequest) async throws -> (status: Int, body: Data)
     /// Send one request -> (status, its body's lines as they arrive): a stream of events.
     func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>)
+    /// Ready whatever a first request would wait on (a connection to make), so it does not.
+    func warm() async
 }
 
 extension HTTPExchange {
+    /// A carrier with nothing to ready (the network's own: URLSession) does nothing.
+    public func warm() async {}
+
     /// A carrier that cannot hand over a body as it arrives hands it over whole: its
     /// lines all at once, at the end.
     public func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>) {
@@ -113,6 +118,9 @@ public enum HTTP1 {
         var body = data[end.upperBound...]
         if let length = headers["content-length"].flatMap(Int.init), length <= body.count {
             body = body.prefix(length)
+        }
+        if headers["content-encoding"]?.lowercased() == "gzip" {
+            return (status, headers, try Gzip.decompress(Data(body)))
         }
         return (status, headers, Data(body))
     }

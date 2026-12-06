@@ -120,3 +120,23 @@
                       (timing (fn [_] {:status 200 :headers {"Server-Timing" "draw;dur=1.0"} :body "x"})))))
     (testing "alone, where the handler says nothing"
       (is (re-matches #"handle;dur=\d+\.\d" (timing (fn [_] {:status 200 :body "x"})))))))
+
+(deftest an-answer-is-gzipped-when-asked
+  (let [big    (apply str (repeat 200 "the wiki, compressed: "))
+        gunzip (fn [^bytes bs] (String. (.readAllBytes (java.util.zip.GZIPInputStream. (java.io.ByteArrayInputStream. bs))) "UTF-8"))
+        ask    (fn [accept body & [type]]
+                 (iroh/compressed {:headers (cond-> {} accept (assoc "accept-encoding" accept))}
+                                  {:status 200 :headers {"Content-Type" (or type "application/json")} :body body}))]
+    (testing "asked, and worth it: gzipped, and said so"
+      (let [r (ask "gzip, deflate" big)]
+        (is (= "gzip" (get-in r [:headers "Content-Encoding"])))
+        (is (< (alength ^bytes (:body r)) (count big)))
+        (is (= big (gunzip (:body r))))))
+    (testing "not asked, too small, or a stream of events: as it was, as bytes"
+      (doseq [r [(ask nil big) (ask "gzip" "small") (ask "gzip" big "text/event-stream; charset=utf-8")]]
+        (is (nil? (get-in r [:headers "Content-Encoding"])))
+        (is (bytes? (:body r)))))
+    (testing "already encoded: left alone"
+      (is (= "br" (get-in (iroh/compressed {:headers {"accept-encoding" "gzip"}}
+                                           {:status 200 :headers {"content-encoding" "br"} :body big})
+                          [:headers "content-encoding"]))))))

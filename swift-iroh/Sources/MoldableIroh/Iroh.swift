@@ -166,8 +166,29 @@ public actor IrohExchange: HTTPExchange {
         self.onRelay = onRelay
     }
 
+    /// The connection being made, which every request that needs one meanwhile waits on:
+    /// requests asked at once (a launch asks several) share one connection, not one each.
+    private var making: Task<Connection, Error>?
+
     func connected() async throws -> Connection {
         if let connection, connection.closeReason() == nil { return connection }
+        if let making { return try await making.value }
+        let task = Task { try await self.connect() }
+        making = task
+        defer { if making == task { making = nil } }
+        let made = try await task.value
+        connection = made
+        return made
+    }
+
+    /// Make the connection now, if there is none, so the first request does not wait on
+    /// it (the app calls it as a reader opens and as it comes back to the foreground). A
+    /// failure is left for that request to meet.
+    public func warm() async {
+        _ = try? await connected()
+    }
+
+    private func connect() async throws -> Connection {
         let ep: Endpoint
         if let endpoint {
             ep = endpoint
@@ -196,7 +217,6 @@ public actor IrohExchange: HTTPExchange {
             guard let first = try await group.next() else { throw CancellationError() }
             return first
         }
-        connection = made
         if let onRelay {
             let named = address.relayUrl()
             let id = address.id()
@@ -216,14 +236,28 @@ public actor IrohExchange: HTTPExchange {
         public let description: String
     }
 
+    /// Whether a request may be sent again when its answer did not come back: one that
+    /// only reads. A write may have reached the server, and is never sent twice.
+    static func repeatable(_ request: URLRequest) -> Bool {
+        ["GET", "HEAD"].contains((request.httpMethod ?? "GET").uppercased())
+    }
+
     public func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
         do {
             return try await exchange(request)
+        } catch let unreachable as Unreachable {
+            // making the connection ran out of time: asking again would only double the
+            // wait before the offline copy is drawn
+            await reset()
+            throw unreachable
         } catch {
             // the connection or the endpoint itself gone stale (the server restarted; the
             // network changed under it, or iOS suspended the app and closed its sockets):
-            // a new endpoint, and once more
+            // a new endpoint, and — for a request that only reads — once more
             await reset()
+            guard Self.repeatable(request) else {
+                throw Unreachable(description: "the server couldn't be reached over Iroh (\(error))")
+            }
             do {
                 return try await exchange(request)
             } catch let unreachable as Unreachable {
@@ -238,13 +272,23 @@ public actor IrohExchange: HTTPExchange {
 
     /// The connection and the endpoint let go: the next request makes both again.
     private func reset() async {
+        making?.cancel()
+        making = nil
         try? connection?.close(errorCode: 0, reason: Data("again".utf8))
         connection = nil
         try? await endpoint?.close()
         endpoint = nil
     }
 
-    private func exchange(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+    private func exchange(_ asked: URLRequest) async throws -> (status: Int, body: Data) {
+        var request = asked
+        // answers come compressed (the server's bridge gzips what is asked for so) — but
+        // not a stream of events, which is read as it comes
+        if request.value(forHTTPHeaderField: "Accept-Encoding") == nil,
+            request.value(forHTTPHeaderField: "Accept")?.contains("text/event-stream") != true
+        {
+            request.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
+        }
         let start = ContinuousClock.now
         let had = connection.map { $0.closeReason() == nil } ?? false
         let conn = try await connected()
@@ -269,6 +313,8 @@ public actor IrohExchange: HTTPExchange {
 
     /// Close the connection and the endpoint.
     public func close() async {
+        making?.cancel()
+        making = nil
         try? connection?.close(errorCode: 0, reason: Data("done".utf8))
         connection = nil
         try? await endpoint?.close()
