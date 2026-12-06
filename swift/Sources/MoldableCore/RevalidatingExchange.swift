@@ -26,13 +26,18 @@ public struct RevalidatingExchange: HTTPExchange {
     }
 
     public func respond(_ request: URLRequest) async throws -> HTTPAnswer {
-        guard (request.httpMethod ?? "GET").uppercased() == "GET", let url = request.url else {
+        // a write; or a request that names its own version, or asks for its answer not to
+        // be kept (what the asker keeps itself: the graph snapshot, in the copy)
+        guard (request.httpMethod ?? "GET").uppercased() == "GET", let url = request.url,
+            request.value(forHTTPHeaderField: "If-None-Match") == nil,
+            request.value(forHTTPHeaderField: "Cache-Control")?.contains("no-store") != true
+        else {
             return try await inner.respond(request)
         }
         let key = Self.key(url, request.value(forHTTPHeaderField: "Authorization"))
         let kept = load(key)
         var asked = request
-        if let kept, asked.value(forHTTPHeaderField: "If-None-Match") == nil {
+        if let kept {
             asked.setValue(kept.etag, forHTTPHeaderField: "If-None-Match")
         }
         let answer = try await inner.respond(asked)
@@ -74,8 +79,8 @@ public struct RevalidatingExchange: HTTPExchange {
     private func store(_ key: String, etag: String, body: Data) {
         let (etagFile, bodyFile) = files(key)
         try? FileManager.default.removeItem(at: etagFile)
-        guard (try? body.write(to: bodyFile, options: .atomic)) != nil else { return }
-        try? Data(etag.utf8).write(to: etagFile, options: .atomic)
+        guard (try? body.write(to: bodyFile, options: OfflineCache.writing)) != nil else { return }
+        try? Data(etag.utf8).write(to: etagFile, options: OfflineCache.writing)
         if Self.storing.withLock({ n -> Bool in
             n += 1
             return n % 32 == 0

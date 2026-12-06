@@ -70,6 +70,42 @@ final class RevalidatingTests: XCTestCase {
         XCTAssertEqual(server.asked, [nil, nil])
     }
 
+    func testWhatTheAskerKeepsItselfIsNotKeptAgain() async throws {
+        let server = Server()
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let exchange = RevalidatingExchange(inner: server, directory: dir)
+        var request = URLRequest(url: URL(string: "http://iroh/graph.json")!)
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        _ = try await exchange.respond(request)
+        _ = try await exchange.respond(request)
+        XCTAssertEqual(server.asked, [nil, nil])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [])
+    }
+
+    /// The snapshot asked for by the version the copy holds: unchanged, not sent again.
+    func testTheSnapshotIsAskedForByItsVersion() async throws {
+        let server = Server()
+        let transport = HTTPTransport(base: URL(string: "http://iroh")!, exchange: server)
+        let first = try await transport.snapshot(holding: nil)
+        XCTAssertEqual(first.text, "{\"a\":1}")
+        XCTAssertEqual(first.version, server.etag)
+        let again = try await transport.snapshot(holding: first.version)
+        XCTAssertNil(again.text, "unchanged")
+        XCTAssertEqual(again.version, first.version)
+        server.body = Data("{\"a\":2}".utf8)
+        let changed = try await transport.snapshot(holding: first.version)
+        XCTAssertEqual(changed.text, "{\"a\":2}")
+
+        let dir = directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = OfflineCache(directory: dir)
+        try cache.saveSnapshot("{}", version: "\"v1\"")
+        XCTAssertEqual(cache.snapshotVersion, "\"v1\"")
+        try cache.saveSnapshot("{}", version: nil)
+        XCTAssertNil(cache.snapshotVersion, "a snapshot given no version keeps none")
+    }
+
     func testAnotherAuthorizationIsAnotherAnswer() {
         let url = URL(string: "http://example/api/ui")!
         XCTAssertNotEqual(RevalidatingExchange.key(url, "Bearer a"), RevalidatingExchange.key(url, "Bearer b"))

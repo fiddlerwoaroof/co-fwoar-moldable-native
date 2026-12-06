@@ -149,10 +149,15 @@ public final class Session {
     public func sync() async -> Int {
         guard let cache else { return 0 }
         do {
-            let snapshot = try await transport.snapshot()
+            // asked for by the version kept: unchanged, it is not sent again
+            let snapshot = try await transport.snapshot(holding: cache.snapshot == nil ? nil : cache.snapshotVersion)
             let library = try await transport.library()
             let listing = try await transport.listing()
-            try cache.saveSnapshot(snapshot)
+            if let text = snapshot.text {
+                try cache.saveSnapshot(text, version: snapshot.version)
+            } else {
+                cache.snapshotIsCurrent()
+            }
             try cache.saveLibrary(library)
             try cache.saveListing(listing)
             uis = listing

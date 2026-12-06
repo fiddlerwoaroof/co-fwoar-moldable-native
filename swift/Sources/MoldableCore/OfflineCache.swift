@@ -70,6 +70,25 @@ public final class OfflineCache: @unchecked Sendable {
     public var snapshot: String? { read("graph.json").map { String(decoding: $0, as: UTF8.self) } }
     public func saveSnapshot(_ text: String) throws { try write("graph.json", Data(text.utf8)) }
 
+    /// The version of the snapshot kept (its ETag), to ask the server for it by: nil when
+    /// none was given with it.
+    public var snapshotVersion: String? {
+        read("graph.version").map { String(decoding: $0, as: UTF8.self) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+    /// The snapshot and its version kept: the version cleared first, so one on disk is
+    /// always the kept snapshot's.
+    public func saveSnapshot(_ text: String, version: String?) throws {
+        try write("graph.version", Data())
+        try saveSnapshot(text)
+        if let version { try write("graph.version", Data(version.utf8)) }
+    }
+    /// The snapshot kept is still the server's: copied now, as far as its age goes.
+    public func snapshotIsCurrent() {
+        lock.withLock {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url("graph.json").path)
+        }
+    }
+
     public var library: [String: String]? {
         read("library.json").flatMap { try? JSON.parse($0) }?.object?.compactMapValues(\.string)
     }
