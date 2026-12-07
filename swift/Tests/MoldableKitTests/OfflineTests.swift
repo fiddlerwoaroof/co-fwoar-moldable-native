@@ -66,7 +66,8 @@ final class OfflineTests: XCTestCase {
         await session.gesture("select", on: ada)
         XCTAssertEqual(session.state["who"], "ada")
         XCTAssertTrue(session.offline)
-        XCTAssertEqual(session.tree?.root?.children.last?.children.first { $0.tag == "inspector" }?["inspecting"]?["ref"], "ada")
+        let region = session.tree?.root?.children.first { $0.tag == "region" }
+        XCTAssertEqual(region?.children.first { $0.tag == "inspector" }?["inspecting"]?["ref"], "ada")
     }
 
     func testANewSessionReadsTheCopyKeptBefore() async throws {

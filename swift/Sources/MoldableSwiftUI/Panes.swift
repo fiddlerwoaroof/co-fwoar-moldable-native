@@ -66,6 +66,7 @@ extension FrameManager {
         register("inspector") { p, c in AnyView(InspectorPane(pane: p, ctx: c)) }
         register("columns") { p, c in AnyView(ColumnsPane(pane: p, ctx: c)) }
         registerFramePanes()
+        registerLayoutPanes()
     }
 }
 

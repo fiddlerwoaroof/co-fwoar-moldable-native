@@ -44,7 +44,7 @@ final class PortTests: XCTestCase {
         XCTAssertEqual(s.state["who"], "grace")
         XCTAssertNil(s.notice)
         // the inspector follows the slot: the tree was made again
-        let inspector = s.tree?.root?.children.last?.children.first { $0.tag == "inspector" }
+        let inspector = s.tree?.root?.children.first { $0.tag == "region" }?.children.first { $0.tag == "inspector" }
         XCTAssertEqual(inspector?["inspecting"]?["ref"], "grace")
         // a gadget: a ✕ empties the slot
         await s.run(["clear-slot", "who"])

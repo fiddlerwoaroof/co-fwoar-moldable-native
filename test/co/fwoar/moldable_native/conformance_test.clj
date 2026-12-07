@@ -77,7 +77,13 @@
                   [:label {:source :known} "knows"]
                   [:heading {:level 3 :source :known}]
                   [:text {:source :years}]
-                  [:markdown {:source :years}]]]}))
+                  [:markdown {:source :years}]]
+                 ;; more ways to lay out, and what every component takes
+                 [:tabs {:titles ["Known" "Years"] :slot :word :id "tabs" :class "wide"}
+                  [:panel {:title "Known"} [:list {:source :known}]]
+                  [:tiles {:size "small"} [:stat {:source :count :label "people"}] [:text "a tile"]]]
+                 [:details {:summary "More" :open true} [:divider] [:link {:to "/ui/browse" :label "Browse"}]]
+                 [:object-view {:object [:state :who] :empty "nobody"}]]}))
 
 (defn- documents []
   (concat (for [[n text] (merge (builtin/documents) (builtin/guide))] {"name" n "source" text "state" {}})
@@ -182,7 +188,7 @@
             (is (= here (get there name)))))))
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
-        (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region"]
+        (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region" "tabs" "details" "object-view"]
                (map #(get % "tag") (get root "children"))))
         (is (= ["aside"] (get-in there ["own" "regions"])))
         (is (= ["input" "input" "inspector" "columns" "label" "heading" "text" "markdown"]
