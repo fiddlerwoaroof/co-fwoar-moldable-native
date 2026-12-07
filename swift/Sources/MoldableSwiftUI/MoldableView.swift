@@ -27,6 +27,7 @@ public struct MoldableView: View {
                     if let id = session.fragment { proxy.scrollTo(id, anchor: .top) }
                 }
             }
+            .loadingVeil(session, hasContent: session.tree != nil)
             if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }
         .inputContext(session, manager: manager)

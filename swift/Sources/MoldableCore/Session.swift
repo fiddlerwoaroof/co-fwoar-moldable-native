@@ -53,6 +53,9 @@ public final class Session {
     public internal(set) var retry: (@MainActor () async -> Void)?
     /// Whether a tree is being fetched.
     public private(set) var loading = false
+    /// Whether the tree being fetched is another screen's (`show`), not the one shown
+    /// drawn again (`redraw`): what is shown meanwhile is the screen being left.
+    public private(set) var arriving = false
     /// The application's frame (its shell document's EDN text), whose route table
     /// says what an address shows; set by the app. With none, an address inside the
     /// application is not followed.
@@ -199,7 +202,7 @@ public final class Session {
     /// screen and its model intact until the new tree arrives.
     public func show(_ name: String, state: JSON = [:]) async {
         notice = nil
-        await fetchDocument(name: name, state: state, scroll: ScreenScrollState()) { [weak self] in
+        await fetchDocument(name: name, state: state, scroll: ScreenScrollState(), arriving: true) { [weak self] in
             await self?.show(name, state: state)
         }
     }
@@ -409,12 +412,19 @@ extension Session {
         name: String,
         state: JSON,
         scroll: ScreenScrollState,
+        arriving: Bool = false,
         onRetry: @escaping @MainActor () async -> Void
     ) async {
         generation += 1
         let mine = generation
         loading = true
-        defer { if mine == generation { loading = false } }
+        self.arriving = arriving
+        defer {
+            if mine == generation {
+                loading = false
+                self.arriving = false
+            }
+        }
         let start = ContinuousClock.now
         do {
             let tree = try await transport.panes(name: name, state: state)

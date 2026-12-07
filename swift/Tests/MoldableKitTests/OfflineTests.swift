@@ -15,6 +15,20 @@ final class Flaky: Transport, @unchecked Sendable {
     func library() async throws -> [String: String] { try check(); return try await inner.library() }
 }
 
+/// A transport that says when a tree is asked of it, while the answer is still awaited.
+final class Watched: Transport, @unchecked Sendable {
+    let inner: Transport
+    var asked: (@MainActor () -> Void)?
+    init(_ inner: Transport) { self.inner = inner }
+    func listing() async throws -> [UIEntry] { try await inner.listing() }
+    func panes(name: String, state: JSON) async throws -> PaneTree {
+        if let asked { await MainActor.run { asked() } }
+        return try await inner.panes(name: name, state: state)
+    }
+    func snapshot() async throws -> String { try await inner.snapshot() }
+    func library() async throws -> [String: String] { try await inner.library() }
+}
+
 /// Phase 3: reading without the server. The "server" here is the core over the
 /// fixtures (LocalTransport); the session under test keeps its own copy and its own
 /// core, which starts with no graph at all.
@@ -39,6 +53,22 @@ final class OfflineTests: XCTestCase {
                 core: try Fixtures.core(), documents: docs,
                 snapshot: try XCTUnwrap(inputs["snapshot"]).serialized,
                 library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string)))
+    }
+
+    func testAnotherScreenOnItsWayIsToldFromTheSameOneDrawnAgain() async throws {
+        let server = Watched(try server())
+        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        var seen: [[Bool]] = []
+        server.asked = { seen.append([session.loading, session.arriving]) }
+
+        await session.show("own", state: ["who": "grace"])
+        XCTAssertEqual(seen, [[true, true]], "another screen is arriving: what is shown is veiled at once")
+        XCTAssertFalse(session.loading)
+        XCTAssertFalse(session.arriving)
+
+        await session.redraw()
+        XCTAssertEqual(seen.last, [true, false], "the same screen drawn again is not another arriving")
+        XCTAssertFalse(session.arriving)
     }
 
     func testAUIIsReadFromTheCopyWhenTheServerIsOutOfReach() async throws {

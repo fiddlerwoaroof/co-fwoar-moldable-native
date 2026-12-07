@@ -416,6 +416,7 @@ private struct PageMainColumn: View {
                 // components' (prose keeps its own), never the frame's
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .loadingVeil(session, hasContent: hasContent)
             if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }
     }
