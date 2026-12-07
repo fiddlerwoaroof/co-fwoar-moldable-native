@@ -6,6 +6,7 @@ extension Session {
     public func refreshListing() async {
         do {
             uis = try await transport.listing()
+            markOnline()
             try? cache?.saveListing(uis)
         } catch {
             if let kept = cache?.listing {

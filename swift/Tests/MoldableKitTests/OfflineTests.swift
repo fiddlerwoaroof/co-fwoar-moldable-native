@@ -119,7 +119,7 @@ final class OfflineTests: XCTestCase {
             session.present(PaneTree(["title": "Custom", "root": ["tag": "made", "kind": "control"]]), model: box)
             XCTAssertNil(session.name)
             XCTAssertEqual(session.state, [:])
-            XCTAssertFalse(session.offline, "custom screens do not inherit stale offline status")
+            XCTAssertTrue(session.offline, "custom screens preserve offline status while server is unreachable")
             XCTAssertEqual(session.tested, [:], "custom screens do not inherit stale tested translators")
             XCTAssertNil(session.fragment)
             XCTAssertNil(session.reading)
@@ -127,6 +127,7 @@ final class OfflineTests: XCTestCase {
         }
         server.down = false
         await session.show("own")
+        XCTAssertFalse(session.offline)
         XCTAssertNil(session.customModel(as: CustomBox.self))
         XCTAssertNil(weakBox, "custom screen model is released when another screen replaces it")
     }

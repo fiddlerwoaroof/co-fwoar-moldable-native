@@ -34,7 +34,7 @@ public final class Session {
     @ObservationIgnored public var received: ((String, PaneTree) -> Void)?
 
     public internal(set) var uis: [UIEntry] = []
-    public internal(set) var displayed: DisplayedScreen = .empty() {
+    public internal(set) var displayed: DisplayedScreen = .empty(DisplayedScreen.Empty()) {
         didSet {
             if oldValue.tree != displayed.tree { inheritTable() }
         }
@@ -161,6 +161,7 @@ public final class Session {
             try cache.saveLibrary(library)
             try cache.saveListing(listing)
             uis = listing
+            markOnline()
             var kept = 0
             if let sources = try? await transport.sources() {
                 // every source in one answer
@@ -194,72 +195,22 @@ public final class Session {
         }
     }
 
-    /// Show a UI, in its initial state (or `state` over it).
+    /// Show a UI, in its initial state (or `state` over it). Keeps any displayed `.custom`
+    /// screen and its model intact until the new tree arrives.
     public func show(_ name: String, state: JSON = [:]) async {
-        displayed = .document(Displayed.Document(name: name, state: state, tree: self.tree))
         notice = nil
-        await redraw()
+        await fetchDocument(name: name, state: state, scroll: ScreenScrollState()) { [weak self] in
+            await self?.show(name, state: state)
+        }
     }
 
     /// Ask for the tree again, in the state the session holds. Only the latest redraw's
     /// answer is shown: one that comes after a later redraw began is dropped.
     public func redraw() async {
         guard case .document(let current) = displayed else { return }
-        let name = current.name
-        let state = current.state
-        generation += 1
-        let mine = generation
-        loading = true
-        defer { if mine == generation { loading = false } }
-        let start = ContinuousClock.now
-        do {
-            let tree = try await transport.panes(name: name, state: state)
-            guard mine == generation else { return }
-            let fetched = RequestLog.since(start)
-            if let source = tree.source { try? cache?.saveSource(name, source) }
-            received?(name, tree)
-            shown(tree, offline: false)
-            RequestLog.drawn(
-                name, state: state, fetch: fetched, total: RequestLog.since(start),
-                sinceTap: visit.map { RequestLog.since($0.started) })
-        } catch {
-            guard mine == generation else { return }
-            if hasGraph, let source = cache?.source(name) {
-                do {
-                    var tree = try core.panes(source: source, state: state)
-                    tree.source = source
-                    shown(tree, offline: true)
-                    RequestLog.drawn(
-                        name, state: state, fetch: nil, total: RequestLog.since(start),
-                        sinceTap: visit.map { RequestLog.since($0.started) })
-                    notice = offlineNotice(error)
-                } catch {
-                    notice = "Couldn't draw this from the offline copy. \(plainly(error))"
-                }
-            } else {
-                notice = "Couldn't show this. \(plainly(error))"
-            }
-            retry = { [weak self] in await self?.redraw() }
+        await fetchDocument(name: current.name, state: current.state, scroll: current.scroll) { [weak self] in
+            await self?.redraw()
         }
-    }
-
-    /// A tree to show: its state taken, and its tested translators answered for the
-    /// objects in it (by the core, over the copy of the graph, where there is one).
-    private func shown(_ tree: PaneTree, offline: Bool) {
-        guard case .document(var d) = displayed else { return }
-        answers = [:]
-        if asking == nil { live = live.filter { !$0.key.hasPrefix("form:") } }
-        var nextTested: JSON = [:]
-        let asks = (tree.table["translators"]?.array ?? []).contains { $0["tested"]?.bool == true }
-        if asks, hasGraph, let source = tree.source {
-            let objects = tree.objects
-            if !objects.isEmpty, let answer = try? core.applicable(source: source, objects: objects) { nextTested = answer }
-        }
-        d.tree = tree
-        d.state = tree.state
-        d.offline = offline
-        d.tested = nextTested
-        displayed = .document(d)
     }
 
     /// Run a command `[name arg ...]`; an argument naming a key of `given` is what
@@ -433,6 +384,71 @@ extension Session {
 }
 
 extension Session {
+    fileprivate func fetchDocument(
+        name: String,
+        state: JSON,
+        scroll: ScreenScrollState,
+        onRetry: @escaping @MainActor () async -> Void
+    ) async {
+        generation += 1
+        let mine = generation
+        loading = true
+        defer { if mine == generation { loading = false } }
+        let start = ContinuousClock.now
+        do {
+            let tree = try await transport.panes(name: name, state: state)
+            guard mine == generation else { return }
+            let fetched = RequestLog.since(start)
+            if let source = tree.source { try? cache?.saveSource(name, source) }
+            received?(name, tree)
+            shown(name: name, tree, offline: false, scroll: scroll)
+            RequestLog.drawn(
+                name, state: state, fetch: fetched, total: RequestLog.since(start),
+                sinceTap: visit.map { RequestLog.since($0.started) })
+        } catch {
+            guard mine == generation else { return }
+            if hasGraph, let source = cache?.source(name) {
+                do {
+                    var tree = try core.panes(source: source, state: state)
+                    tree.source = source
+                    shown(name: name, tree, offline: true, scroll: scroll)
+                    RequestLog.drawn(
+                        name, state: state, fetch: nil, total: RequestLog.since(start),
+                        sinceTap: visit.map { RequestLog.since($0.started) })
+                    notice = offlineNotice(error)
+                } catch {
+                    notice = "Couldn't draw this from the offline copy. \(plainly(error))"
+                }
+            } else {
+                notice = "Couldn't show this. \(plainly(error))"
+            }
+            retry = onRetry
+        }
+    }
+
+    /// A tree to show: its state taken, and its tested translators answered for the
+    /// objects in it (by the core, over the copy of the graph, where there is one).
+    private func shown(name: String, _ tree: PaneTree, offline: Bool, scroll: ScreenScrollState) {
+        answers = [:]
+        if asking == nil { live = live.filter { !$0.key.hasPrefix("form:") } }
+        var nextTested: JSON = [:]
+        let asks = (tree.table["translators"]?.array ?? []).contains { $0["tested"]?.bool == true }
+        if asks, hasGraph, let source = tree.source {
+            let objects = tree.objects
+            if !objects.isEmpty, let answer = try? core.applicable(source: source, objects: objects) { nextTested = answer }
+        }
+        displayed = .document(
+            Displayed.Document(
+                name: name,
+                state: tree.state,
+                tree: tree,
+                offline: offline,
+                tested: nextTested,
+                scroll: scroll
+            )
+        )
+    }
+
     /// The command table again, the view's over the frame's, when either changes.
     fileprivate func inheritTable() {
         guard tree != nil || frameTree != nil else {

@@ -12,20 +12,45 @@ public final class HeadingMap {
     }
 }
 
+/// Observed scroll state owned by one displayed screen so scrolling updates
+/// `reading` or `fragment` without reassigning `Session.displayed`.
+@MainActor
+@Observable
+public final class ScreenScrollState {
+    public var fragment: String?
+    public var reading: String?
+    @ObservationIgnored let headingMap = HeadingMap()
+
+    public init(fragment: String? = nil, reading: String? = nil) {
+        self.fragment = fragment
+        self.reading = reading
+    }
+}
+
 /// What a `Session` currently displays: one sum type so screen transitions atomically
-/// replace all per-screen state (`offline`, `tested`, `fragment`, `reading`, and custom
+/// replace all per-screen state (`offline`, `tested`, `scroll`, and custom
 /// screen models) without parallel fields or static side-tables.
 public enum DisplayedScreen {
+    public struct Empty {
+        public var offline: Bool
+        public let scroll: ScreenScrollState
+
+        @MainActor
+        public init(fragment: String? = nil, offline: Bool = false) {
+            self.offline = offline
+            self.scroll = ScreenScrollState(fragment: fragment)
+        }
+    }
+
     public struct Document {
         public var name: String
         public var state: JSON
         public var tree: PaneTree?
         public var offline: Bool
         public var tested: JSON
-        public var fragment: String?
-        public var reading: String?
-        let headingMap = HeadingMap()
+        public let scroll: ScreenScrollState
 
+        @MainActor
         public init(
             name: String,
             state: JSON = [:],
@@ -33,34 +58,41 @@ public enum DisplayedScreen {
             offline: Bool = false,
             tested: JSON = [:],
             fragment: String? = nil,
-            reading: String? = nil
+            reading: String? = nil,
+            scroll: ScreenScrollState? = nil
         ) {
             self.name = name
             self.state = state
             self.tree = tree
             self.offline = offline
             self.tested = tested
-            self.fragment = fragment
-            self.reading = reading
+            self.scroll = scroll ?? ScreenScrollState(fragment: fragment, reading: reading)
         }
     }
 
     public struct Custom {
         public var tree: PaneTree
         public var model: AnyObject?
-        public var fragment: String?
-        public var reading: String?
-        let headingMap = HeadingMap()
+        public var offline: Bool
+        public let scroll: ScreenScrollState
 
-        public init(tree: PaneTree, model: AnyObject? = nil, fragment: String? = nil, reading: String? = nil) {
+        @MainActor
+        public init(
+            tree: PaneTree,
+            model: AnyObject? = nil,
+            offline: Bool = false,
+            fragment: String? = nil,
+            reading: String? = nil,
+            scroll: ScreenScrollState? = nil
+        ) {
             self.tree = tree
             self.model = model
-            self.fragment = fragment
-            self.reading = reading
+            self.offline = offline
+            self.scroll = scroll ?? ScreenScrollState(fragment: fragment, reading: reading)
         }
     }
 
-    case empty(fragment: String? = nil, offline: Bool = false)
+    case empty(Empty)
     case document(Document)
     case custom(Custom)
 
@@ -69,6 +101,14 @@ public enum DisplayedScreen {
         case .empty: nil
         case .document(let d): d.tree
         case .custom(let c): c.tree
+        }
+    }
+
+    public var scroll: ScreenScrollState {
+        switch self {
+        case .empty(let e): e.scroll
+        case .document(let d): d.scroll
+        case .custom(let c): c.scroll
         }
     }
 }
@@ -92,9 +132,9 @@ extension Session {
     /// Whether the tree shown was drawn from the copy, the server not answering.
     public var offline: Bool {
         switch displayed {
-        case .empty(_, let offline): offline
+        case .empty(let e): e.offline
         case .document(let d): d.offline
-        case .custom: false
+        case .custom(let c): c.offline
         }
     }
 
@@ -107,22 +147,13 @@ extension Session {
 
     /// The part of the page an address pointed at (its fragment), for the view to
     /// scroll to once it is drawn.
-    public var fragment: String? {
-        switch displayed {
-        case .empty(let f, _): f
-        case .document(let d): d.fragment
-        case .custom(let c): c.fragment
-        }
-    }
+    public var fragment: String? { displayed.scroll.fragment }
 
     /// The id of the heading being read: the last one scrolled up to the top of the view,
     /// else the first (what the browser's `:scroll-observer` provides as `:reading`).
     public var reading: String? {
-        switch displayed {
-        case .empty: nil
-        case .document(let d): d.reading
-        case .custom(let c): c.reading
-        }
+        if case .empty = displayed { return nil }
+        return displayed.scroll.reading
     }
 
     /// Typed model owned by the currently displayed `.custom` screen (nil elsewhere).
@@ -133,27 +164,33 @@ extension Session {
 
     /// Point at a part of what is drawn (a heading's id, a note): the view scrolls to it.
     public func point(at fragment: String) {
-        switch displayed {
-        case .empty(_, let offline):
-            displayed = .empty(fragment: fragment, offline: offline)
-        case .document(var d):
-            d.fragment = fragment
-            displayed = .document(d)
-        case .custom(var c):
-            c.fragment = fragment
-            displayed = .custom(c)
-        }
+        displayed.scroll.fragment = fragment
         pointings += 1
     }
 
     func markOffline() {
         switch displayed {
-        case .empty(let f, _):
-            displayed = .empty(fragment: f, offline: true)
+        case .empty(var e):
+            e.offline = true
+            displayed = .empty(e)
         case .document(var d):
             d.offline = true
             displayed = .document(d)
-        case .custom:
+        case .custom(var c):
+            c.offline = true
+            displayed = .custom(c)
+        }
+    }
+
+    func markOnline() {
+        switch displayed {
+        case .empty(var e) where e.offline:
+            e.offline = false
+            displayed = .empty(e)
+        case .custom(var c) where c.offline:
+            c.offline = false
+            displayed = .custom(c)
+        default:
             break
         }
     }
@@ -161,24 +198,11 @@ extension Session {
     /// A heading drawn says where it is, from the top of the scroll: the heading being
     /// read is the last one at or above `line`, else the first.
     public func heading(_ id: String, isAt top: Double, line: Double = 96) {
-        switch displayed {
-        case .empty:
-            return
-        case .document(var d):
-            d.headingMap.tops[id] = top
-            let next = d.headingMap.current(at: line)
-            if next != d.reading {
-                d.reading = next
-                displayed = .document(d)
-            }
-        case .custom(var c):
-            c.headingMap.tops[id] = top
-            let next = c.headingMap.current(at: line)
-            if next != c.reading {
-                c.reading = next
-                displayed = .custom(c)
-            }
-        }
+        if case .empty = displayed { return }
+        let scroll = displayed.scroll
+        scroll.headingMap.tops[id] = top
+        let next = scroll.headingMap.current(at: line)
+        if next != scroll.reading { scroll.reading = next }
     }
 
     /// Show a tree the application made itself (what it draws with no document:
@@ -187,6 +211,6 @@ extension Session {
     public func present(_ made: PaneTree, model: AnyObject? = nil) {
         generation += 1
         answers = [:]
-        displayed = .custom(Displayed.Custom(tree: made, model: model))
+        displayed = .custom(Displayed.Custom(tree: made, model: model, offline: offline))
     }
 }
