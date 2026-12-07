@@ -1,5 +1,6 @@
 #if os(iOS)
 import MoldableCore
+import Observation
 import SwiftUI
 import UIKit
 
@@ -138,6 +139,7 @@ final class UIKitDetailController: UIViewController, UISheetPresentationControll
     private var compactSideHost: UIHostingController<AnyView>?
     private var lastPointings = 0
     private var lastSideNavigation = 0
+    private var sideObservationToken = 0
     private let barBuilder = UIKitBarBuilder()
     var activeShortcuts: [BoundShortcut] { barBuilder.activeShortcuts }
     private var lastConfig: ShellConfiguration?
@@ -246,6 +248,7 @@ final class UIKitDetailController: UIViewController, UISheetPresentationControll
     }
 
     private func presentOrUpdateCompactSide(side: JSON, ctx: PaneContext) {
+        observeCompactSideSession(ctx.session)
         let root = AnyView(SideRailScroll(pane: side, ctx: ctx))
         if let nav = compactSideNav, nav.presentingViewController != nil {
             compactSideHost?.rootView = root
@@ -270,10 +273,25 @@ final class UIKitDetailController: UIViewController, UISheetPresentationControll
         }
     }
 
+    private func observeCompactSideSession(_ session: Session) {
+        sideObservationToken += 1
+        let token = sideObservationToken
+        withObservationTracking {
+            _ = session.pointings
+            _ = session.navigation
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.sideObservationToken == token, self.sideShownCompact else { return }
+                self.dismissCompactSide()
+            }
+        }
+    }
+
     @objc private func closeCompactSide() { dismissCompactSide() }
 
     private func dismissCompactSide() {
         sideShownCompact = false
+        sideObservationToken += 1
         if let nav = compactSideNav, nav.presentingViewController != nil {
             nav.dismiss(animated: true)
         }
@@ -283,6 +301,7 @@ final class UIKitDetailController: UIViewController, UISheetPresentationControll
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         sideShownCompact = false
+        sideObservationToken += 1
         compactSideNav = nil
         compactSideHost = nil
     }

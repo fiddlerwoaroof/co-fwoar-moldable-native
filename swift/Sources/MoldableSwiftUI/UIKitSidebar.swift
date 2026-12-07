@@ -23,8 +23,8 @@ final class UIKitSidebarController: UIViewController, UICollectionViewDelegate {
         case item(SectionID, SidebarItem)
     }
 
-    private var collectionView: UICollectionView!
-    private var dataSource: UICollectionViewDiffableDataSource<SectionID, RowID>!
+    fileprivate var collectionView: UICollectionView!
+    fileprivate var dataSource: UICollectionViewDiffableDataSource<SectionID, RowID>!
     private let searchResults = UIKitSearchResultsController()
     private var searchController: UISearchController?
     private var searchSpec: SidebarSearch?
@@ -35,8 +35,11 @@ final class UIKitSidebarController: UIViewController, UICollectionViewDelegate {
     private var pendingInvalidation = false
     private var lastBlocks: [SidebarBlock]?
     private var closed: Set<String> = []
-    private var currentShown: String?
-    private var isCollapsedSplit = false
+    fileprivate var currentShown: String?
+    fileprivate var isCollapsedSplit = false
+    fileprivate let noticeHost = UIHostingController(rootView: AnyView(EmptyView()))
+    fileprivate var collectionBottomToEdge: NSLayoutConstraint!
+    fileprivate var collectionBottomToNotice: NSLayoutConstraint!
     private var pick: (@MainActor (String) -> Void)?
     private var ctx: PaneContext?
 
@@ -48,6 +51,7 @@ final class UIKitSidebarController: UIViewController, UICollectionViewDelegate {
             self?.pick?(address)
         }
         configureCollectionView()
+        configureNoticeHost()
         configureDataSource()
     }
 
@@ -79,6 +83,7 @@ final class UIKitSidebarController: UIViewController, UICollectionViewDelegate {
         } else {
             refreshPaneHosts(blocks: blocks, ctx: ctx)
         }
+        syncNotice(session: ctx.session, isCollapsed: isCollapsed)
         syncSelection(shown: config.shown, isCollapsed: isCollapsed)
     }
 
@@ -149,7 +154,7 @@ final class UIKitSidebarController: UIViewController, UICollectionViewDelegate {
             cell.contentConfiguration = content
             cell.accessories = [.outlineDisclosure(options: .init(style: .header))]
         }
-        let itemReg = UICollectionView.CellRegistration<UICollectionViewListCell, SidebarItem> { cell, _, item in
+        let itemReg = UICollectionView.CellRegistration<UICollectionViewListCell, SidebarItem> { [weak self] cell, _, item in
             var content = UIListContentConfiguration.sidebarCell()
             content.attributedText = item.platformAttributedTitle()
             content.secondaryText = item.subtitle
@@ -159,6 +164,8 @@ final class UIKitSidebarController: UIViewController, UICollectionViewDelegate {
             content.textProperties.numberOfLines = 2
             content.secondaryTextProperties.numberOfLines = 2
             cell.contentConfiguration = content
+            let marked = self?.isCollapsedSplit == true && item.address == self?.currentShown
+            cell.accessories = marked ? [.checkmark()] : []
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { cv, indexPath, row in
             switch row {
@@ -216,10 +223,68 @@ final class UIKitSidebarController: UIViewController, UICollectionViewDelegate {
         }
     }
 
+    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        guard let row = dataSource.itemIdentifier(for: indexPath) else { return false }
+        if case .item = row { return true }
+        return false
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard case .item(_, let item)? = dataSource.itemIdentifier(for: indexPath) else { return }
+        if isCollapsedSplit {
+            collectionView.deselectItem(at: indexPath, animated: true)
+            pick?(item.address)
+        } else if item.address != currentShown {
+            pick?(item.address)
+        }
+    }
+}
+
+extension UIKitSidebarController {
+    fileprivate func configureNoticeHost() {
+        noticeHost.sizingOptions = .intrinsicContentSize
+        addChild(noticeHost)
+        noticeHost.view.translatesAutoresizingMaskIntoConstraints = false
+        noticeHost.view.backgroundColor = .secondarySystemBackground
+        view.addSubview(noticeHost.view)
+        noticeHost.didMove(toParent: self)
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionBottomToEdge = collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        collectionBottomToNotice = collectionView.bottomAnchor.constraint(equalTo: noticeHost.view.topAnchor)
+        NSLayoutConstraint.activate([
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionBottomToEdge,
+            noticeHost.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            noticeHost.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            noticeHost.view.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+        ])
+        noticeHost.view.isHidden = true
+    }
+
+    fileprivate func syncNotice(session: Session, isCollapsed: Bool) {
+        if isCollapsed, let notice = session.notice {
+            noticeHost.rootView = AnyView(NoticeBar(notice: notice, retry: session.retry))
+            if noticeHost.view.isHidden {
+                noticeHost.view.isHidden = false
+                collectionBottomToEdge.isActive = false
+                collectionBottomToNotice.isActive = true
+            }
+        } else if !noticeHost.view.isHidden {
+            noticeHost.view.isHidden = true
+            collectionBottomToNotice.isActive = false
+            collectionBottomToEdge.isActive = true
+        }
+    }
+
     func syncSelection(shown: String?, isCollapsed: Bool) {
+        let oldShown = currentShown
+        let wasCollapsed = isCollapsedSplit
         currentShown = shown
         isCollapsedSplit = isCollapsed
         guard dataSource != nil else { return }
+        reconfigureCheckmarks(oldShown: oldShown, wasCollapsed: wasCollapsed, newShown: shown, isCollapsed: isCollapsed)
         if isCollapsed {
             for path in collectionView.indexPathsForSelectedItems ?? [] {
                 collectionView.deselectItem(at: path, animated: false)
@@ -247,20 +312,21 @@ final class UIKitSidebarController: UIViewController, UICollectionViewDelegate {
         }
     }
 
-    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        guard let row = dataSource.itemIdentifier(for: indexPath) else { return false }
-        if case .item = row { return true }
-        return false
-    }
-
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard case .item(_, let item)? = dataSource.itemIdentifier(for: indexPath) else { return }
-        if isCollapsedSplit {
-            collectionView.deselectItem(at: indexPath, animated: true)
-            pick?(item.address)
-        } else if item.address != currentShown {
-            pick?(item.address)
+    private func reconfigureCheckmarks(
+        oldShown: String?,
+        wasCollapsed: Bool,
+        newShown: String?,
+        isCollapsed: Bool
+    ) {
+        guard oldShown != newShown || wasCollapsed != isCollapsed else { return }
+        var snap = dataSource.snapshot()
+        let affected = snap.itemIdentifiers.filter { row in
+            guard case .item(_, let item) = row else { return false }
+            return item.address == oldShown || item.address == newShown
         }
+        guard !affected.isEmpty else { return }
+        snap.reconfigureItems(affected)
+        dataSource.apply(snap, animatingDifferences: false)
     }
 }
 

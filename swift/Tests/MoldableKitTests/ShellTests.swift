@@ -78,7 +78,7 @@ final class ShellTests: XCTestCase {
             "children": [
                 ["tag": "brand", "title": "Docs"],
                 ["tag": "find", "placeholder": "Filter…"],
-                ["tag": "links", "props": ["items": [["Index", "/index"]]]],
+                ["tag": "links", "props": ["items": [["Index", "/index"], ["UIs", "/ui"], ["In", "/m/ingest"], ["Graph", "/graph"]]]],
                 [
                     "tag": "drawers",
                     "sections": [
@@ -102,8 +102,23 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/index", "root matches /index")
         s.address = "/beta#notes"
         XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/beta")
+        s.address = "/graph?q=%5B%3Afind+%3Fe%5D"
+        XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/graph", "top link matches across URL query")
+        s.address = "/ui/tickets?ticket=12f99dd3"
+        XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/ui", "child UI matches /ui prefix")
+        s.address = "/m/ingest"
+        XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/m/ingest")
         s.address = "/unlisted"
         XCTAssertNil(FrameParts.shownAddress(in: aside, session: s, manager: m))
+
+        let linksPane: JSON = [
+            "tag": "links",
+            "follows": "route/current",
+            "props": ["items": [["Index", "/index"], ["UIs", "/ui"], ["Graph", "/graph"]]],
+        ]
+        XCTAssertEqual(LinksPane.activeAddress(in: linksPane, address: "/graph?q=x"), "/graph")
+        XCTAssertEqual(LinksPane.activeAddress(in: linksPane, address: "/ui/browse#sec"), "/ui")
+        XCTAssertEqual(LinksPane.activeAddress(in: linksPane, address: "/"), "/index")
     }
 
     #if os(macOS)

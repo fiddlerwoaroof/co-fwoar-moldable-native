@@ -17,7 +17,8 @@ extension FrameManager {
                 return SidebarItem(
                     title: AttributedString(label),
                     address: address,
-                    alternates: address == "/index" ? ["/"] : []
+                    alternates: address == "/index" ? ["/"] : [],
+                    prefixes: address == "/ui" ? ["/ui/"] : []
                 )
             }
             return items.isEmpty ? [] : [SidebarSection(title: "", items: items)]
@@ -48,19 +49,45 @@ struct FramePartPane: View {
 struct LinksPane: View {
     let pane: JSON
     let ctx: PaneContext
+
+    static func activeAddress(in pane: JSON, address: String?) -> String? {
+        guard pane["follows"] != nil || pane.props["follows"] != nil,
+            let shown = address?.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init)
+        else { return nil }
+        let sidebarItems: [SidebarItem] = (pane.props["items"]?.array ?? []).compactMap { item in
+            guard let label = item[0]?.string, let addr = item[1]?.string else { return nil }
+            return SidebarItem(
+                title: AttributedString(label),
+                address: addr,
+                alternates: addr == "/index" ? ["/"] : [],
+                prefixes: addr == "/ui" ? ["/ui/"] : []
+            )
+        }
+        return sidebarItems.first(where: { $0.matches(shown) })?.address
+            ?? sidebarItems.first(where: { $0.matchesPrefix(shown) })?.address
+    }
+
     var body: some View {
         let items: [(label: String, address: String)] = (pane.props["items"]?.array ?? []).compactMap { item in
             guard let label = item[0]?.string, let address = item[1]?.string else { return nil }
             return (label, address)
         }
+        let active = Self.activeAddress(in: pane, address: ctx.session.address)
         let links = ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+            let current = item.address == active
             Button {
                 Task { _ = await ctx.session.follow(item.address) }
             } label: {
-                Text(item.label).foregroundStyle(.tint).padding(.vertical, 2).contentShape(Rectangle())
+                Text(item.label)
+                    .fontWeight(current ? .semibold : .regular)
+                    .underline(current)
+                    .foregroundStyle(.tint)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .fingerSized(alignment: .leading)
+            .accessibilityAddTraits(current ? .isSelected : [])
         }
         // as many to a line as fit, the rest on the next: a narrow sidebar (a phone's)
         // wraps them rather than giving each a line of its own
@@ -136,23 +163,32 @@ public struct SidebarItem: Equatable, Hashable, Sendable {
     /// `alternates`, such as `"/"` for `"/index"`).
     public var address: String
     public var alternates: [String]
+    /// Subpath prefixes considered active when no item matches `address`/`alternates` exactly
+    /// (such as `"/ui/"` for `"/ui"`).
+    public var prefixes: [String]
 
     public init(
         title: AttributedString,
         subtitle: String? = nil,
         systemImage: String? = nil,
         address: String,
-        alternates: [String] = []
+        alternates: [String] = [],
+        prefixes: [String] = []
     ) {
         self.title = title
         self.subtitle = subtitle
         self.systemImage = systemImage
         self.address = address
         self.alternates = alternates
+        self.prefixes = prefixes
     }
 
     public func matches(_ shownPath: String) -> Bool {
         address == shownPath || alternates.contains(shownPath)
+    }
+
+    public func matchesPrefix(_ shownPath: String) -> Bool {
+        prefixes.contains { shownPath.hasPrefix($0) }
     }
 }
 
@@ -265,14 +301,18 @@ enum FrameParts {
     /// (a fragment is a place on the page).
     @MainActor static func shownAddress(in aside: JSON?, session: Session, manager: FrameManager) -> String? {
         guard let aside,
-            let shown = session.address?.split(separator: "#", maxSplits: 1).first.map(String.init)
+            let shown = session.address?.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init)
         else { return nil }
+        var prefixMatch: String?
         for part in flattened(aside) {
             for section in manager.sidebar(for: part) ?? [] {
                 if let item = section.items.first(where: { $0.matches(shown) }) { return item.address }
+                if prefixMatch == nil, let item = section.items.first(where: { $0.matchesPrefix(shown) }) {
+                    prefixMatch = item.address
+                }
             }
         }
-        return nil
+        return prefixMatch
     }
 }
 
