@@ -248,7 +248,17 @@ public final class Session {
             for effect in out["effects"]?.array ?? [] {
                 shown = await perform(effect) || shown
             }
-            if out["changed"]?.bool == true && !shown { await redraw() }
+            if out["changed"]?.bool == true && !shown {
+                await redraw()
+                if route == nil,
+                    case .document(let d) = displayed,
+                    address == "/ui/\(d.name)" || address?.hasPrefix("/ui/\(d.name)?") == true
+                {
+                    let q = stateQuery(d.state)
+                    let nextPath = "/ui/\(d.name)" + (q.isEmpty ? "" : "?\(q)")
+                    if nextPath != address { addressed(nextPath, history: nil) }
+                }
+            }
             if let route, mine == navigation {
                 addressed(visit?.id == mine ? visit?.replaced ?? route.path : route.path, history: route.history)
             }
@@ -507,9 +517,12 @@ extension Session {
 
     /// A routed command's address written, as the browser's location is: a step in the
     /// history unless its row says to replace.
-    fileprivate func addressed(_ path: String, history: String?) {
-        _ = applyHistory(
+    func addressed(_ path: String, history: String?) {
+        if applyHistory(
             from: historyState,
-            op: ["op": "visit", "to": .string(path), "history": history.map(JSON.string) ?? .null])
+            op: ["op": "visit", "to": .string(path), "history": history.map(JSON.string) ?? .null]) == nil
+        {
+            address = path
+        }
     }
 }

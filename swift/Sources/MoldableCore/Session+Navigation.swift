@@ -3,8 +3,6 @@ import Foundation
 // MARK: - Addresses: following them, back and forward
 
 extension Session {
-    private static let addressCore = try? Core()
-
     var historyState: JSON {
         [
             "address": address.map(JSON.string) ?? .null,
@@ -66,10 +64,8 @@ extension Session {
     }
 
     /// An address's query as {name: value}, decoded by `co.fwoar.moldable-native.loop/parse-address`.
-    static func queryItems(of address: String, using core: Core? = nil) -> [String: String] {
-        guard let active = core ?? addressCore,
-            let query = (try? active.parseAddress(address))?["query"]?.object
-        else { return [:] }
+    public func queryItems(of address: String) -> [String: String] {
+        guard let query = (try? core.parseAddress(address))?["query"]?.object else { return [:] }
         return query.compactMapValues(\.string)
     }
 
