@@ -31,10 +31,11 @@
   (:require [clojure.string :as str])
   (:import (computer.iroh EndpointAddr EndpointBuilder EndpointId EndpointTicket HomeRelayCallback RelayMode
                           SecretKey WatchHandle)
-           (java.io ByteArrayInputStream ByteArrayOutputStream File InputStream)
+           (java.io ByteArrayInputStream ByteArrayOutputStream File InputStream OutputStream)
            (java.lang.reflect InvocationTargetException Method)
            (java.nio.charset StandardCharsets)
            (java.nio.file Files)
+           (java.util Arrays)
            (java.util.concurrent CompletableFuture ExecutionException)
            (kotlin Unit)
            (kotlin.coroutines Continuation CoroutineContext)
@@ -139,26 +140,37 @@
             (every? #(= (aget bs (+ i %)) (aget needle %)) (range n)) i
             :else (recur (inc i))))))
 
+(defn- parse-headers
+  "Header lines -> {lower-case name value}, joining repeated fields with \", \"."
+  [fields]
+  (reduce (fn [m field]
+            (if-let [[_ k v] (re-matches #"([^:]+):\s*(.*)" field)]
+              (update m (str/lower-case (str/trim k)) #(if % (str % ", " (str/trim v)) (str/trim v)))
+              m))
+          {} fields))
+
+(defn- parse-request-head
+  "HTTP/1.1 request head text (without trailing \\r\\n\\r\\n) -> {:method :path :query :headers},
+  or nil if malformed."
+  [^String head]
+  (let [[line & fields] (str/split head #"\r\n")
+        [method target] (str/split (or line "") #" ")
+        [path query]    (str/split (or target "/") #"\?" 2)]
+    (when (and (not-empty method) (not-empty target))
+      {:method method :path path :query query :headers (parse-headers fields)})))
+
 (defn parse-request
   "A request's bytes -> {:method :path :query :headers {lower-case name value} :body
   bytes}, or nil if they are not one."
   [^bytes bs]
   (let [end (index-of bs (utf8 "\r\n\r\n"))]
     (when-not (neg? end)
-      (let [[line & fields] (str/split (String. bs 0 (int end) StandardCharsets/ISO_8859_1) #"\r\n")
-            [method target] (str/split (or line "") #" ")
-            headers (reduce (fn [m field]
-                              (if-let [[_ k v] (re-matches #"([^:]+):\s*(.*)" field)]
-                                (update m (str/lower-case (str/trim k)) #(if % (str % ", " (str/trim v)) (str/trim v)))
-                                m))
-                            {} fields)
-            body (java.util.Arrays/copyOfRange bs (int (+ end 4)) (alength bs))
-            body (if-let [n (some-> (headers "content-length") parse-long)]
-                   (java.util.Arrays/copyOf body (int (min n (alength body))))
-                   body)
-            [path query] (str/split (or target "/") #"\?" 2)]
-        (when (and method target)
-          {:method method :path path :query query :headers headers :body body})))))
+      (when-let [req (parse-request-head (String. bs 0 (int end) StandardCharsets/ISO_8859_1))]
+        (let [body (Arrays/copyOfRange bs (int (+ end 4)) (alength bs))
+              body (if-let [n (some-> (get-in req [:headers "content-length"]) parse-long)]
+                     (Arrays/copyOf body (int (min n (alength body))))
+                     body)]
+          (assoc req :body body))))))
 
 (def ^:private reasons
   {200 "OK" 201 "Created" 204 "No Content" 301 "Moved Permanently" 302 "Found" 304 "Not Modified"
@@ -175,29 +187,203 @@
     (seq? body) (utf8 (apply str body))
     :else (throw (ex-info "a response body this transport cannot send" {:status 501}))))
 
-(defn response-bytes
-  "A Ring response as HTTP/1.1 bytes, its length given."
-  ^bytes [{:keys [status headers body]}]
-  (let [payload (body-bytes body)
-        out (ByteArrayOutputStream.)
+(defn- response-head-bytes
+  "HTTP/1.1 status line and headers up to the final \\r\\n."
+  ^bytes [{:keys [status headers]} & {:keys [content-length]}]
+  (let [out    (ByteArrayOutputStream.)
         status (or status 200)]
     (.write out (utf8 (str "HTTP/1.1 " status " " (reasons status "Status") "\r\n")))
     (doseq [[k v] (sort-by key headers)
             :when (not (#{"content-length" "transfer-encoding" "connection"} (str/lower-case (name k))))
             v (if (sequential? v) v [v])]
       (.write out (utf8 (str (name k) ": " v "\r\n"))))
-    (.write out (utf8 (str "Content-Length: " (alength payload) "\r\nConnection: close\r\n\r\n")))
+    (when (some? content-length)
+      (.write out (utf8 (str "Content-Length: " content-length "\r\n"))))
+    (.write out (utf8 "Connection: close\r\n\r\n"))
+    (.toByteArray out)))
+
+(defn response-bytes
+  "A Ring response as HTTP/1.1 bytes, its length given."
+  ^bytes [{:keys [body] :as resp}]
+  (let [payload (body-bytes body)
+        out     (ByteArrayOutputStream.)]
+    (.write out (response-head-bytes resp :content-length (alength payload)))
     (.write out payload)
     (.toByteArray out)))
+
+(defn- parse-response-head
+  "HTTP/1.1 response head text -> {:status :headers}."
+  [^String head]
+  (let [[line & fields] (str/split head #"\r\n")]
+    {:status (parse-long (second (str/split line #" ")))
+     :headers (parse-headers fields)}))
 
 (defn parse-response
   "A response's bytes -> {:status :headers :body bytes}."
   [^bytes bs]
-  (let [end (index-of bs (utf8 "\r\n\r\n"))
-        [line & fields] (str/split (String. bs 0 (int end) StandardCharsets/ISO_8859_1) #"\r\n")]
-    {:status (parse-long (second (str/split line #" ")))
-     :headers (into {} (keep #(when-let [[_ k v] (re-matches #"([^:]+):\s*(.*)" %)] [(str/lower-case k) v])) fields)
-     :body (java.util.Arrays/copyOfRange bs (int (+ end 4)) (alength bs))}))
+  (let [end (index-of bs (utf8 "\r\n\r\n"))]
+    (when (neg? end)
+      (throw (ex-info "malformed HTTP/1.1 response" {:status 502})))
+    (assoc (parse-response-head (String. bs 0 (int end) StandardCharsets/ISO_8859_1))
+           :body (Arrays/copyOfRange bs (int (+ end 4)) (alength bs)))))
+
+(defn recv-input-stream
+  "An InputStream reading incrementally from an Iroh RecvStream via `read`."
+  (^InputStream [recv] (recv-input-stream recv 65536))
+  (^InputStream [recv chunk-size]
+   (let [buf    (atom nil)
+         pos    (atom 0)
+         chunk  (int chunk-size)
+         closed (atom false)
+         refill! (fn []
+                   (when-not @closed
+                     (let [^bytes bs (await recv "read" chunk)]
+                       (if (or (nil? bs) (zero? (alength bs)))
+                         false
+                         (do (reset! buf bs) (reset! pos 0) true)))))]
+     (proxy [InputStream] []
+       (close [] (reset! closed true))
+       (read
+         ([]
+          (loop []
+            (let [^bytes b @buf p (long @pos)]
+              (cond
+                (and b (< p (alength b))) (do (swap! pos inc) (bit-and (int (aget b (int p))) 0xff))
+                (refill!) (recur)
+                :else -1))))
+         ([^bytes dst off len]
+          (if (zero? len)
+            0
+            (loop []
+              (let [^bytes b @buf p (long @pos)]
+                (if (and b (< p (alength b)))
+                  (let [n (min (int len) (int (- (alength b) p)))]
+                    (System/arraycopy b (int p) dst (int off) n)
+                    (swap! pos + n)
+                    n)
+                  (if (refill!) (recur) -1)))))))))))
+
+(defn send-output-stream
+  "An OutputStream writing chunks incrementally to an Iroh SendStream via `writeAll`."
+  ^OutputStream [send]
+  (proxy [OutputStream] []
+    (write
+      ([b]
+       (if (bytes? b)
+         (let [^bytes bs b]
+           (when (pos? (alength bs))
+             (await send "writeAll" bs)))
+         (let [bs (byte-array 1)]
+           (aset-byte bs 0 (unchecked-byte (int b)))
+           (await send "writeAll" bs))))
+      ([^bytes bs off len]
+       (when (pos? len)
+         (await send "writeAll" (Arrays/copyOfRange bs (int off) (int (+ off len)))))))))
+
+(defn- read-head-bytes
+  "Read HTTP/1.1 head bytes up to \\r\\n\\r\\n (returns the head bytes including the
+  trailing delimiter, or nil on EOF before the delimiter)."
+  ^bytes [^InputStream in ^long limit]
+  (let [out (ByteArrayOutputStream.)]
+    (loop [state 0 count 0]
+      (let [b (.read in)]
+        (cond
+          (neg? b) nil
+          (>= count limit) (throw (ex-info "HTTP headers too large" {:status 413}))
+          :else
+          (do
+            (.write out b)
+            (let [next (long (case (int state)
+                               0 (if (= b 13) 1 0)
+                               1 (cond (= b 10) 2 (= b 13) 1 :else 0)
+                               2 (if (= b 13) 3 0)
+                               3 (cond (= b 10) 4 (= b 13) 1 :else 0)))]
+              (if (= next 4)
+                (.toByteArray out)
+                (recur next (inc count))))))))))
+
+(defn- read-exact-bytes ^bytes [^InputStream in ^long n]
+  (let [bs (byte-array n)]
+    (loop [off 0]
+      (if (= off n)
+        bs
+        (let [r (.read in bs off (- n off))]
+          (when (neg? r)
+            (throw (ex-info "incomplete HTTP body" {:status 400})))
+          (recur (+ off r)))))))
+
+(defn- read-line-crlf ^String [^InputStream in ^long limit]
+  (let [out (ByteArrayOutputStream.)]
+    (loop [cr? false count 0]
+      (let [b (.read in)]
+        (cond
+          (neg? b) (throw (ex-info "incomplete chunked HTTP body" {:status 400}))
+          (>= count limit) (throw (ex-info "chunked body too large" {:status 413}))
+          (and cr? (= b 10))
+          (let [bs (.toByteArray out)]
+            (String. bs 0 (dec (alength bs)) StandardCharsets/ISO_8859_1))
+          :else
+          (do (.write out b)
+              (recur (= b 13) (inc count))))))))
+
+(defn- read-chunked-bytes ^bytes [^InputStream in ^long limit]
+  (let [out (ByteArrayOutputStream.)]
+    (loop []
+      (let [line (str/trim (first (str/split (read-line-crlf in limit) #";")))
+            size (try (Long/parseLong line 16) (catch NumberFormatException _ nil))]
+        (when (or (nil? size) (neg? size))
+          (throw (ex-info "malformed chunk size" {:status 400})))
+        (when (> (+ (.size out) size) limit)
+          (throw (ex-info "request body too large" {:status 413})))
+        (if (zero? size)
+          (do (loop [] (when-not (= "" (read-line-crlf in 4096)) (recur)))
+              (.toByteArray out))
+          (let [^bytes chunk (read-exact-bytes in size)]
+            (.write out chunk)
+            (read-line-crlf in 16)
+            (recur)))))))
+
+(defn- read-bounded-bytes ^bytes [^InputStream in ^long limit]
+  (let [out (ByteArrayOutputStream.)
+        buf (byte-array 8192)]
+    (loop []
+      (let [r (.read in buf)]
+        (cond
+          (neg? r) (.toByteArray out)
+          (> (+ (.size out) r) limit) (throw (ex-info "request body too large" {:status 413}))
+          :else (do (.write out buf 0 r) (recur)))))))
+
+(defn read-http-request
+  "Read one HTTP/1.1 request incrementally from `in` without waiting for EOF when
+  Content-Length, Transfer-Encoding: chunked, or a bodyless method determines length."
+  ([^InputStream in] (read-http-request in (* 64 1024 1024)))
+  ([^InputStream in ^long max-request]
+   (when-let [^bytes head-bs (read-head-bytes in (min max-request 65536))]
+     (when-let [req (parse-request-head (String. head-bs 0 (- (alength head-bs) 4) StandardCharsets/ISO_8859_1))]
+       (let [rem (- max-request (alength head-bs))
+             len (some-> (get-in req [:headers "content-length"]) parse-long)
+             te  (some-> (get-in req [:headers "transfer-encoding"]) str/lower-case)
+             body (cond
+                    (and len (not (neg? len)))
+                    (if (> len rem)
+                      (throw (ex-info "request body too large" {:status 413}))
+                      (read-exact-bytes in len))
+                    (and te (str/includes? te "chunked"))
+                    (read-chunked-bytes in rem)
+                    (#{"GET" "HEAD" "DELETE" "OPTIONS"} (str/upper-case (:method req)))
+                    (byte-array 0)
+                    :else
+                    (read-bounded-bytes in rem))]
+         (assoc req :body body))))))
+
+(defn read-http-response-stream
+  "Read an HTTP/1.1 response status and headers from `in` -> {:status :headers :body in},
+  where `:body` streams the remaining bytes from `in`."
+  [^InputStream in]
+  (let [^bytes head-bs (or (read-head-bytes in 65536)
+                           (throw (ex-info "empty or truncated HTTP/1.1 response" {:status 502})))]
+    (assoc (parse-response-head (String. head-bs 0 (- (alength head-bs) 4) StandardCharsets/ISO_8859_1))
+           :body in)))
 
 ;; ------------------------------------------------------------ serving
 
@@ -269,35 +455,70 @@
         {:status 304 :headers {"ETag" etag}}
         resp))))
 
+(defn- run-handler
+  [handler request endpoint token keep-auth? t0]
+  (let [r    (ring-request request endpoint token keep-auth?)
+        resp (handler r)]
+    (if (fn? (:co.fwoar.moldable/stream resp))
+      (timed resp t0)
+      (timed (compressed request (validated r resp)) t0))))
+
+(defn handle-request
+  "Dispatch a parsed HTTP/1.1 request from `endpoint` -> Ring response map (whose body
+  is bytes unless `:co.fwoar.moldable/stream` is a streaming fn of OutputStream)."
+  [{:keys [handler authorize open accept-client-auth?]} endpoint request]
+  (try
+    (let [t0        (System/nanoTime)
+          known     (authorize endpoint)
+          open?     (contains? (set open) (:path request))
+          has-auth? (or (not-empty (get-in request [:headers "authorization"]))
+                        (not-empty (get-in request [:headers "cookie"])))]
+      (cond
+        (nil? request) (refusal 400 "not an HTTP/1.1 request")
+        open? (run-handler handler request endpoint nil true t0)
+        known (run-handler handler request endpoint (:token known) false t0)
+        (and accept-client-auth? has-auth?) (run-handler handler request endpoint nil true t0)
+        :else (refusal 403 "this device is not paired with this server")))
+    (catch Throwable t
+      (refusal (or (:status (ex-data t)) 500) (or (ex-message t) "error")))))
+
 (defn respond
   "One request's bytes from `endpoint`, answered -> the response's bytes."
-  [{:keys [handler authorize open]} endpoint ^bytes bs]
-  (response-bytes
-   (try
-     (let [t0      (System/nanoTime)
-           request (parse-request bs)
-           known   (authorize endpoint)]
-       (cond
-         (nil? request) (refusal 400 "not an HTTP/1.1 request")
-         ;; an open path (pairing) is asked with the client's own token, paired or not:
-         ;; a device paired already pairs again with a new code (its token replaced)
-         (contains? (set open) (:path request)) (let [r (ring-request request endpoint nil true)] (timed (compressed request (validated r (handler r))) t0))
-         known (let [r (ring-request request endpoint (:token known) false)] (timed (compressed request (validated r (handler r))) t0))
-         :else (refusal 403 "this device is not paired with this server")))
-     (catch Throwable t
-       (refusal (or (:status (ex-data t)) 500) (or (ex-message t) "error"))))))
+  [opts endpoint ^bytes bs]
+  (let [resp (handle-request opts endpoint (parse-request bs))]
+    (if-let [stream-fn (:co.fwoar.moldable/stream resp)]
+      (let [out (ByteArrayOutputStream.)]
+        (stream-fn out)
+        (response-bytes (assoc (dissoc resp :co.fwoar.moldable/stream) :body (.toByteArray out))))
+      (response-bytes resp))))
 
 (defn- spawn [f] (.start (Thread/ofVirtual) ^Runnable f))
 
+(defn write-http-response!
+  "Write a Ring response map (buffered or `:co.fwoar.moldable/stream`) to `out`."
+  [^OutputStream out resp]
+  (if-let [stream-fn (:co.fwoar.moldable/stream resp)]
+    (do (.write out (response-head-bytes resp))
+        (.flush out)
+        (stream-fn out)
+        (.flush out))
+    (do (.write out (response-bytes resp))
+        (.flush out))))
+
 (defn- serve-connection [opts conn]
-  (let [endpoint (str (invoke conn "remoteId"))]
+  (let [endpoint (str (invoke conn "remoteId"))
+        max-req  (long (:max-request opts (* 64 1024 1024)))]
     (loop []
       (when-let [bi (try (await conn "acceptBi") (catch Throwable _ nil))]
         (spawn (fn []
                  (try
-                   (let [request (await (invoke bi "recv") "readToEnd" (int (:max-request opts (* 64 1024 1024))))
-                         send    (invoke bi "send")]
-                     (await send "writeAll" (respond opts endpoint request))
+                   (let [recv    (invoke bi "recv")
+                         send    (invoke bi "send")
+                         req     (try (read-http-request (recv-input-stream recv) max-req)
+                                      (catch clojure.lang.ExceptionInfo e
+                                        {::error (refusal (or (:status (ex-data e)) 400) (ex-message e))}))
+                         resp    (or (::error req) (handle-request opts endpoint req))]
+                     (write-http-response! (send-output-stream send) resp)
                      (await send "finish"))
                    (catch Throwable _ nil))))
         (recur)))))
@@ -337,6 +558,36 @@
                  (.close ^java.lang.AutoCloseable ep))}))
 
 ;; ------------------------------------------------------------ asking
+
+(defn request-bytes
+  "Format an HTTP/1.1 request into bytes for transport over Iroh."
+  ^bytes [{:keys [method target headers body]}]
+  (let [out  (ByteArrayOutputStream.)
+        ^bytes body (if (nil? body) (byte-array 0) (body-bytes body))
+        has-body? (pos? (alength body))
+        has-cl?   (some #(= "content-length" (str/lower-case (name %))) (keys headers))]
+    (.write out (utf8 (str (str/upper-case (name (or method :get))) " " (or target "/") " HTTP/1.1\r\n")))
+    (doseq [[k v] headers
+            :let [lk (str/lower-case (name k))]
+            :when (not (#{"connection" "transfer-encoding"} lk))
+            v (if (sequential? v) v [v])]
+      (.write out (utf8 (str (name k) ": " v "\r\n"))))
+    (when (and has-body? (not has-cl?))
+      (.write out (utf8 (str "Content-Length: " (alength body) "\r\n"))))
+    (.write out (utf8 "Connection: close\r\n\r\n"))
+    (when has-body? (.write out body))
+    (.toByteArray out)))
+
+(defn exchange-stream
+  "Send one HTTP/1.1 request over an existing Iroh connection `conn` and return
+  {:status :headers :body InputStream} (streaming without waiting for response EOF)."
+  [conn req]
+  (let [bi   (await conn "openBi")
+        send (invoke bi "send")
+        recv (invoke bi "recv")]
+    (await send "writeAll" (request-bytes req))
+    (await send "finish")
+    (read-http-response-stream (recv-input-stream recv))))
 
 (defn request
   "Ask a server over Iroh: from endpoint `ep` to `addr` (an EndpointAddr), the

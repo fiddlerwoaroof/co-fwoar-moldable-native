@@ -160,3 +160,70 @@
     (testing "a write, or a refusal, is answered as it was"
       (is (= 200 (:status (iroh/validated {:request-method :post :headers {"if-none-match" etag}} ok))))
       (is (= 404 (:status (iroh/validated (get* etag) {:status 404 :body "gone"})))))))
+
+(deftest incremental-http-requests-and-streaming-responses
+  (testing "read-http-request reads headers and Content-Length body without waiting for EOF"
+    (let [in  (java.io.PipedInputStream. 4096)
+          out (java.io.PipedOutputStream. in)]
+      (.write out (http "POST" "/api/ask?x=1" [["Host" "localhost"] ["Content-Type" "application/json"]] "{\"q\":\"hi\"}"))
+      (.flush out)
+      ;; Note: `out` is intentionally NOT closed yet (no FIN).
+      (let [req (iroh/read-http-request in)]
+        (is (= "POST" (:method req)))
+        (is (= "/api/ask" (:path req)))
+        (is (= "x=1" (:query req)))
+        (is (= "{\"q\":\"hi\"}" (String. ^bytes (:body req) "UTF-8"))))
+      (.close out)))
+  (testing "GET request with no Content-Length completes without EOF"
+    (let [in  (java.io.PipedInputStream. 4096)
+          out (java.io.PipedOutputStream. in)]
+      (.write out (.getBytes "GET /example-author HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n" "UTF-8"))
+      (.flush out)
+      (let [req (iroh/read-http-request in)]
+        (is (= "GET" (:method req)))
+        (is (= "/example-author" (:path req)))
+        (is (zero? (alength ^bytes (:body req)))))
+      (.close out)))
+  (testing "accept-client-auth? lets unpaired client tokens through while still protecting paired endpoints and blocking unauthenticated reads"
+    (let [opts {:handler echo :open ["/api/pair"] :accept-client-auth? true
+                :authorize (fn [id] (when (= id "phone") {:token "the-phones-token"}))}
+          ask  (fn [ep headers]
+                 (iroh/parse-response (iroh/respond opts ep (http "GET" "/api/ui" headers nil))))]
+      (is (= 403 (:status (ask "stranger" []))) "unpaired without credentials is still refused at bridge")
+      (let [r (ask "stranger" [["Authorization" "Bearer proxy-tok"]])]
+        (is (= 200 (:status r)))
+        (is (= "Bearer proxy-tok" (get (json/read-str (String. ^bytes (:body r) "UTF-8")) "authorization"))))
+      (let [r (ask "stranger" [["Cookie" "wiki_cap=cookie-tok"]])]
+        (is (= 200 (:status r)))
+        (is (= "wiki_cap=cookie-tok" (get (json/read-str (String. ^bytes (:body r) "UTF-8")) "cookie"))))
+      (let [r (ask "phone" [["Authorization" "Bearer forged"] ["Cookie" "wiki_cap=stolen"]])]
+        (is (= 200 (:status r)))
+        (is (= "Bearer the-phones-token" (get (json/read-str (String. ^bytes (:body r) "UTF-8")) "authorization")))
+        (is (nil? (get (json/read-str (String. ^bytes (:body r) "UTF-8")) "cookie"))))))
+  (testing ":co.fwoar.moldable/stream flushes chunks before response EOF"
+    (let [in   (java.io.PipedInputStream. 4096)
+          out  (java.io.PipedOutputStream. in)
+          gate (promise)
+          resp {:status 200
+                :headers {"Content-Type" "text/event-stream; charset=utf-8"}
+                :co.fwoar.moldable/stream
+                (fn [^java.io.OutputStream w]
+                  (.write w (.getBytes "data: first\n\n" "UTF-8"))
+                  (.flush w)
+                  @gate
+                  (.write w (.getBytes "data: second\n\n" "UTF-8"))
+                  (.flush w))}]
+      (.start (Thread/ofVirtual)
+              ^Runnable (fn []
+                          (with-open [o out]
+                            (iroh/write-http-response! o resp))))
+      (let [{:keys [status headers body]} (iroh/read-http-response-stream in)]
+        (is (= 200 status))
+        (is (= "text/event-stream; charset=utf-8" (headers "content-type")))
+        (let [r (java.io.BufferedReader. (java.io.InputStreamReader. ^java.io.InputStream body "UTF-8"))]
+          ;; Must read first event BEFORE releasing @gate!
+          (is (= "data: first" (.readLine r)))
+          (is (= "" (.readLine r)))
+          (deliver gate true)
+          (is (= "data: second" (.readLine r)))
+          (is (= "" (.readLine r))))))))
