@@ -74,7 +74,7 @@ public struct PaneTree: Hashable, Sendable {
 
 public extension PaneTree {
     /// This tree as a frame with `content`'s regions placed, as the browser places them:
-    /// each region in the frame's empty element (an `el`) whose id is the region's name,
+    /// each region in the frame's empty `place` whose name is the region's,
     /// marked `"placed"`. A region with no such place follows the frame's content. A
     /// content tree with no regions is placed whole in the element `otherwise` names,
     /// if there is one. -> the frame's root, or nil where the frame has none.
@@ -98,7 +98,7 @@ public extension PaneTree {
         var placed = Set<String>()
         func place(_ pane: JSON) -> JSON {
             guard case .object(var o) = pane else { return pane }
-            if pane.tag == "el", let id = pane.props["id"]?.string, pane.children.isEmpty,
+            if pane.tag == "place", let id = pane.props["name"]?.string, pane.children.isEmpty,
                 let region = regions[id], !placed.contains(id)
             {
                 placed.insert(id)

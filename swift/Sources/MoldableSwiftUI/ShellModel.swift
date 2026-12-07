@@ -177,10 +177,6 @@ struct ExtractedSidebar {
                 if !sections.isEmpty { blocks.append(.sections(sections)) }
                 continue
             }
-            // Skip empty placeholder elements with no children and no text:
-            if part.tag == "el", part.children.isEmpty, part.props["text"]?.string == nil {
-                continue
-            }
             pendingPanes.append(part)
         }
         flushPanes()

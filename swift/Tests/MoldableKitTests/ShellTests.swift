@@ -74,7 +74,7 @@ final class ShellTests: XCTestCase {
             }
         }
         let aside: JSON = [
-            "tag": "el", "props": ["tag": "aside"],
+            "tag": "sidebar",
             "children": [
                 ["tag": "brand", "title": "Docs"],
                 ["tag": "find", "placeholder": "Filter…"],

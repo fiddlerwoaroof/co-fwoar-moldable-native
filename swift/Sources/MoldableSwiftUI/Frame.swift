@@ -2,13 +2,14 @@ import MoldableCore
 import SwiftUI
 
 // A frame drawn natively: the application's frame document (the wiki's shell) made of
-// plain elements (`el`), with the UI shown placed in its places (PaneTree.placing). Its
-// aside, where it has one, is drawn by the platform's own sidebar controller beside the
-// main column (`UIKitShell` on iOS/iPadOS, `AppKitShell` on macOS).
+// parts named for what they are — a `sidebar`, the `main` column, a `rail`, and the
+// `place`s the UI shown is put in (PaneTree.placing). Its sidebar, where it has one, is
+// drawn by the platform's own sidebar controller beside the main column (`UIKitShell`
+// on iOS/iPadOS, `AppKitShell` on macOS), its rail as the window's inspector.
 
 extension FrameManager {
     func registerFramePanes() {
-        register("el") { p, c in AnyView(ElementPane(pane: p, ctx: c)) }
+        for part in FrameParts.tags { register(part) { p, c in AnyView(FramePartPane(pane: p, ctx: c)) } }
         register("links") { p, c in AnyView(LinksPane(pane: p, ctx: c)) }
         registerSidebar("links") { pane in
             let items: [SidebarItem] = (pane.props["items"]?.array ?? []).compactMap { item in
@@ -24,21 +25,17 @@ extension FrameManager {
     }
 }
 
-/// A plain element: its text, then its children, one under another. A script holds
-/// data for the browser, and a hidden element waits for a script to show it: neither
-/// is drawn — unless a region was placed in it, which is what would have shown it.
-struct ElementPane: View {
+/// A part of a frame — its sidebar, main column or rail, or a place: what is in it, one
+/// under another. A place for data is the browser's, and a hidden place waits for
+/// something to be put in it: neither is drawn — unless a region was placed there.
+struct FramePartPane: View {
     let pane: JSON
     let ctx: PaneContext
     var body: some View {
-        let props = pane.props
-        let hidden = props["hidden"]?.bool == true && pane["placed"] == nil
-        let text = props["text"]?.string
-        if props["tag"]?.string == "script" || hidden || (pane.children.isEmpty && text == nil) {
+        if FrameParts.isUndrawn(pane) || pane.children.isEmpty {
             EmptyView()
         } else {
             VStack(alignment: .leading, spacing: 14) {
-                if let text { Text(text) }
                 ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -206,20 +203,27 @@ public struct FollowingScroll<Content: View>: View {
 /// How a frame's tree is divided for drawing: its aside (the sidebar), what is
 /// complementary to the page (the inspector), and the rest.
 enum FrameParts {
-    /// An aside's parts, its plain elements opened: what is a row (or sections) of a
-    /// sidebar. A hidden element and a script are left out.
-    static func flattened(_ pane: JSON) -> [JSON] {
-        guard pane.tag == "el" else { return [pane] }
+    /// The components a frame is made of (co.fwoar.moldable.ui: "a frame's parts").
+    static let tags: Set<String> = ["sidebar", "main", "rail", "place"]
+
+    /// Whether a part is not drawn here: a place for data (the browser's), or a hidden
+    /// place nothing was put in.
+    static func isUndrawn(_ pane: JSON) -> Bool {
+        guard pane.tag == "place" else { return false }
         let props = pane.props
-        if props["tag"]?.string == "script" || (props["hidden"]?.bool == true && pane["placed"] == nil) { return [] }
+        return props["role"]?.string == "data" || (props["hidden"]?.bool == true && pane["placed"] == nil)
+    }
+
+    /// A sidebar's parts, the frame's own parts opened: what is a row (or sections) of a
+    /// sidebar. An empty place and one not drawn are left out.
+    static func flattened(_ pane: JSON) -> [JSON] {
+        guard tags.contains(pane.tag) else { return [pane] }
+        if isUndrawn(pane) { return [] }
         return pane.children.flatMap(flattened)
     }
 
-    /// Whether a pane is complementary to what it is beside (an element whose role says
-    /// so: ARIA's `complementary`, the browser's rail) and holds something placed.
-    static func isComplementary(_ pane: JSON) -> Bool {
-        pane.tag == "el" && pane.props["attrs"]?["role"]?.string == "complementary"
-    }
+    /// Whether a pane is complementary to what it is beside: the frame's rail.
+    static func isComplementary(_ pane: JSON) -> Bool { pane.tag == "rail" }
 
     /// The frame's main part split into what is complementary to it (drawn beside it, as
     /// the window's inspector) and the rest; nil where nothing in it is complementary or
@@ -248,7 +252,7 @@ enum FrameParts {
     static func parts(_ root: JSON) -> (aside: JSON?, rest: JSON) {
         guard case .object(var o) = root else { return (nil, root) }
         let children = root.children
-        guard let at = children.firstIndex(where: { $0.tag == "el" && $0.props["tag"]?.string == "aside" }) else {
+        guard let at = children.firstIndex(where: { $0.tag == "sidebar" }) else {
             return (nil, root)
         }
         var rest = children

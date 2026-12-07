@@ -5,7 +5,7 @@ import XCTest
 @testable import MoldableSwiftUI
 
 final class FrameTests: XCTestCase {
-    // a frame as the wiki's shell is made: an aside, a main column with empty places
+    // a frame as the wiki's shell is made: a sidebar, a main column with empty places
     let frame = PaneTree([
         "title": "Shell",
         "root":
@@ -13,18 +13,18 @@ final class FrameTests: XCTestCase {
                 "tag": "region", "kind": "container", "props": ["name": "shell"],
                 "children": [
                     [
-                        "tag": "el", "kind": "container", "props": ["tag": "aside"],
+                        "tag": "sidebar", "kind": "container",
                         "children": [
                             ["tag": "links", "kind": "control", "props": ["items": [["Index", "/index", "route:index"]]]]
                         ],
                     ],
                     [
-                        "tag": "el", "kind": "container", "props": ["tag": "main"],
+                        "tag": "main", "kind": "container",
                         "children": [
-                            ["tag": "el", "kind": "container", "props": ["tag": "article", "id": "article"], "children": []],
-                            ["tag": "el", "kind": "container", "props": ["tag": "nav", "id": "toc", "hidden": true], "children": []],
-                            ["tag": "el", "kind": "container", "props": ["id": "behaviours", "hidden": true], "children": []],
-                            ["tag": "el", "kind": "container", "props": ["tag": "script", "id": "data"], "children": []],
+                            ["tag": "place", "kind": "control", "props": ["name": "article", "role": "article"]],
+                            ["tag": "place", "kind": "control", "props": ["name": "toc", "role": "navigation", "hidden": true]],
+                            ["tag": "place", "kind": "control", "props": ["name": "behaviours", "hidden": true]],
+                            ["tag": "place", "kind": "control", "props": ["name": "data", "role": "data"]],
                         ],
                     ],
                 ],
@@ -38,7 +38,7 @@ final class FrameTests: XCTestCase {
         ]
     }
 
-    func testARegionIsPlacedWhereItsNameIsAnElementsID() throws {
+    func testARegionIsPlacedInThePlaceOfItsName() throws {
         let page = PaneTree([
             "title": "Page",
             "root": [
@@ -64,20 +64,20 @@ final class FrameTests: XCTestCase {
         XCTAssertEqual(frame.placing(graph), frame.root, "with nowhere named, nothing is placed")
     }
 
-    func testTheAsideIsTheSidebar() throws {
+    func testTheFramesSidebarIsTakenOutOfIt() throws {
         let root = try XCTUnwrap(frame.root)
         let (aside, rest) = FrameParts.parts(root)
-        XCTAssertEqual(aside?.props["tag"]?.string, "aside")
-        XCTAssertEqual(rest.children.map { $0.props["tag"]?.string }, ["main"])
+        XCTAssertEqual(aside?.tag, "sidebar")
+        XCTAssertEqual(rest.children.map(\.tag), ["main"])
+        XCTAssertTrue(FrameParts.flattened(root.children[1]).isEmpty, "empty places, hidden ones and data are no rows")
     }
 
-    /// What is complementary to the page (the browser's rail: an element whose role says
-    /// so) is taken out of the main column, to be drawn beside it — once something is
+    /// What is complementary to the page (the frame's rail) is taken out of the main column, to be drawn beside it — once something is
     /// placed in it.
     func testWhatIsComplementaryIsDrawnBesideThePage() throws {
         func frame(placed: Bool) -> JSON {
             var toc: [String: JSON] = [
-                "tag": "el", "kind": "control", "props": ["id": "toc", "hidden": true],
+                "tag": "place", "kind": "control", "props": ["name": "toc", "hidden": true],
                 "children": [["tag": "text", "kind": "text", "text": ["toc"]]],
             ]
             if placed { toc["placed"] = true }
@@ -85,12 +85,12 @@ final class FrameTests: XCTestCase {
                 "tag": "stack", "kind": "container",
                 "children": [
                     [
-                        "tag": "el", "kind": "control", "props": ["tag": "main"],
+                        "tag": "main", "kind": "container",
                         "children": [
-                            ["tag": "el", "kind": "control", "props": ["id": "article"], "children": []],
+                            ["tag": "place", "kind": "control", "props": ["name": "article"]],
                             [
-                                "tag": "el", "kind": "control",
-                                "props": ["id": "rail", "attrs": ["role": "complementary"]],
+                                "tag": "rail", "kind": "container",
+                                "props": ["id": "rail", "label": "About this page"],
                                 "children": [.object(toc)],
                             ],
                         ],
@@ -100,7 +100,7 @@ final class FrameTests: XCTestCase {
         }
         let (side, rest) = FrameParts.complementary(frame(placed: true))
         XCTAssertEqual(side?.props["id"]?.string, "rail")
-        XCTAssertEqual(rest.children[0].children.map { $0.props["id"]?.string }, ["article"])
+        XCTAssertEqual(rest.children[0].children.map { $0.props["name"]?.string }, ["article"])
         let (none, kept) = FrameParts.complementary(frame(placed: false))
         XCTAssertNil(none, "nothing placed in it: nothing beside the page")
         XCTAssertEqual(kept, frame(placed: false))
