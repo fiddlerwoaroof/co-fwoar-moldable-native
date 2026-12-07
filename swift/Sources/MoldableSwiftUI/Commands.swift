@@ -17,6 +17,8 @@ extension FocusedValues {
 public struct TableCommand: Identifiable, Equatable, Sendable {
     public let name: String
     public let title: String
+    public let shortTitle: String
+    public let customID: String?
     public let menu: String?
     public let toolbar: String?
     public let symbol: String?
@@ -29,6 +31,8 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
     public init(
         name: String,
         title: String,
+        shortTitle: String? = nil,
+        customID: String? = nil,
         menu: String? = nil,
         toolbar: String? = nil,
         symbol: String? = nil,
@@ -38,6 +42,8 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
     ) {
         self.name = name
         self.title = title
+        self.shortTitle = shortTitle ?? title
+        self.customID = customID
         self.menu = menu
         self.toolbar = toolbar
         self.symbol = symbol
@@ -50,9 +56,12 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
         let menu = c["menu"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let toolbar = c["toolbar"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         guard menu != nil || toolbar != nil else { return nil }
+        let title = c["label"]?.string ?? c["doc"]?.string ?? name
         self.init(
             name: name,
-            title: c["label"]?.string ?? c["doc"]?.string ?? name,
+            title: title,
+            shortTitle: c["short-label"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+            customID: c["id"]?.string.flatMap { $0.isEmpty ? nil : $0 },
             menu: menu,
             toolbar: toolbar,
             symbol: c["symbol"]?.string.flatMap { $0.isEmpty ? nil : $0 },

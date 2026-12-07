@@ -53,7 +53,8 @@ final class CommandsTests: XCTestCase {
                 ],
                 "annotate": [
                     "doc": "Annotate a passage", "args": [["page", "entity"]], "sheet": true,
-                    "toolbar": "annotate", "label": "Annotate a Passage",
+                    "toolbar": "annotate", "label": "Annotate a Passage", "short-label": "Annotate",
+                    "id": "app.annotate",
                     "symbol": "pencil.and.scribble", "keys": "cmd+shift+m", "order": 10,
                 ],
             ]
@@ -64,12 +65,16 @@ final class CommandsTests: XCTestCase {
 
         let pageGroup = TableCommand.toolbarGroup("page", in: richTable)
         XCTAssertEqual(pageGroup.map(\.name), ["edit-current", "share-current"])
+        XCTAssertEqual(pageGroup.first?.shortTitle, "Edit Page")
+        XCTAssertNil(pageGroup.first?.customID)
         XCTAssertEqual(pageGroup.first?.symbol, "square.and.pencil")
         XCTAssertEqual(pageGroup.first?.barShortcut, BarShortcut("e", modifiers: .command))
         XCTAssertNil(pageGroup.first?.toolbarShortcut, "a command in a menu has its key there, not on the toolbar too")
 
         let annotateGroup = TableCommand.toolbarGroup("annotate", in: richTable)
         XCTAssertEqual(annotateGroup.map(\.menuTitle), ["Annotate a Passage…"])
+        XCTAssertEqual(annotateGroup.first?.shortTitle, "Annotate")
+        XCTAssertEqual(annotateGroup.first?.customID, "app.annotate")
         XCTAssertEqual(annotateGroup.first?.barShortcut, BarShortcut("m", modifiers: [.command, .shift]))
         XCTAssertEqual(
             annotateGroup.first?.toolbarShortcut, BarShortcut("m", modifiers: [.command, .shift]), "in no menu: the toolbar binds it")

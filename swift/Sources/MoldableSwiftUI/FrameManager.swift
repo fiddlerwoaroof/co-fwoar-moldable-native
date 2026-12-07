@@ -125,6 +125,13 @@ public final class FrameManager {
     /// wiki annotates and highlights a passage), offered in the selection's own menu,
     /// beside Copy.
     public var selectionActions: [SelectionAction] = []
+    /// Context-aware selection actions (preferred over static `selectionActions` so each
+    /// session's inherited command table can drive and override the menu).
+    public var selectionActionsFor: (@MainActor (PaneContext) -> [SelectionAction])?
+
+    public func selectionActions(in ctx: PaneContext) -> [SelectionAction] {
+        selectionActionsFor?(ctx) ?? selectionActions
+    }
 
     public init() {}
 
