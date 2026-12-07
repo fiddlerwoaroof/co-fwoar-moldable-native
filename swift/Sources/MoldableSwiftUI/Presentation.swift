@@ -308,7 +308,14 @@ private struct ArgumentsSheet: View {
         NavigationStack {
             Form {
                 if let root = asking.tree?.root {
-                    ctx.draw(root)
+                    if root.tag == "stack" || root.tag == "region" {
+                        let rows = root.children.filter { $0.kind != "behaviour" }
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, child in
+                            ctx.draw(child)
+                        }
+                    } else {
+                        ctx.draw(root)
+                    }
                 } else {
                     Section(asking.doc) {
                         ForEach(asking.fields, id: \.arg) { field in
@@ -330,7 +337,9 @@ private struct ArgumentsSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button(asking.doc) { accept() } }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 360)
+        #endif
     }
 }
 

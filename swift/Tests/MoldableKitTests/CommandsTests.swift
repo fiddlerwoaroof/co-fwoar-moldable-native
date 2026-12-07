@@ -113,6 +113,12 @@ final class FormTests: XCTestCase {
             ["reply", "review:1", .value("=settled")]
         )
     }
+
+    func testGadgetIsCodeReflectsFieldKindHint() {
+        XCTAssertTrue(Gadget(["class": "text-field", "code": true]).isCode)
+        XCTAssertFalse(Gadget(["class": "text-area"]).isCode)
+        XCTAssertFalse(Gadget(["class": "text-area", "code": false]).isCode)
+    }
 }
 
 final class DropTests: XCTestCase {

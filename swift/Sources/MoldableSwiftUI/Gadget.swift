@@ -28,6 +28,7 @@ public struct Gadget {
 
     public var kind: String { spec["class"]?.string ?? "" }
     public var label: String? { spec["label"]?.string }
+    public var isCode: Bool { spec["code"]?.bool == true }
 
     /// The command its activation runs (a push-button's).
     public var activation: JSON? { spec["activate"] }
@@ -170,36 +171,72 @@ private struct TextGadget: View {
         }
         if gadget.kind == "text-area" {
             // a text area: its label above it, its placeholder in it while it is empty
+            let minHeight = CGFloat(gadget.spec["lines"]?.number ?? 3) * lineHeight
+            let placeholder = gadget.spec["placeholder"]?.string
+            let accessibility = label ?? placeholder ?? ""
             VStack(alignment: .leading, spacing: 4) {
                 if let label { Text(label).font(.callout).foregroundStyle(.secondary) }
                 HStack(alignment: .bottom) {
-                    TextEditor(text: shown).font(.callout.monospaced())
-                        .scrollContentBackground(.hidden)
-                        .padding(4)
-                        .frame(minHeight: CGFloat(gadget.spec["lines"]?.number ?? 3) * lineHeight)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(.background))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
-                        .overlay(alignment: .topLeading) {
-                            if shown.wrappedValue.isEmpty, let placeholder = gadget.spec["placeholder"]?.string {
-                                Text(placeholder).font(.callout.monospaced()).foregroundStyle(.tertiary)
-                                    .lineLimit(2).padding(.horizontal, 9).padding(.vertical, 4)
-                                    .allowsHitTesting(false).accessibilityHidden(true)
-                            }
+                    Group {
+                        if gadget.isCode {
+                            CodeTextEditor(
+                                text: shown, minHeight: minHeight, placeholder: placeholder,
+                                accessibilityLabel: accessibility
+                            )
+                        } else {
+                            proseEditor(
+                                text: shown, minHeight: minHeight, placeholder: placeholder,
+                                accessibilityLabel: accessibility
+                            )
                         }
-                        .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
+                    }
+                    .background(RoundedRectangle(cornerRadius: 6).fill(.background))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
                     // held for a sheet: its accepting button takes it (Return is a new line)
                     if gadget.live == nil { Button(gadget.label ?? "Set", action: submit) }
                 }
             }
         } else {
+            let placeholder = gadget.spec["placeholder"]?.string ?? ""
+            let accessibility = label ?? placeholder
             HStack {
                 if let label { Text(label).foregroundStyle(.secondary) }
-                TextField(gadget.spec["placeholder"]?.string ?? "", text: shown)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(submit)
-                    .accessibilityLabel(label ?? gadget.spec["placeholder"]?.string ?? "")
+                if gadget.isCode {
+                    CodeTextField(placeholder, text: shown, accessibilityLabel: accessibility, onSubmit: submit)
+                } else {
+                    TextField(placeholder, text: shown)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(submit)
+                        .accessibilityLabel(accessibility)
+                }
             }
         }
+    }
+
+    private func proseEditor(
+        text: Binding<String>,
+        minHeight: CGFloat,
+        placeholder: String?,
+        accessibilityLabel: String
+    ) -> some View {
+        TextEditor(text: text)
+            .font(.body)
+            .scrollContentBackground(.hidden)
+            .padding(4)
+            .frame(minHeight: minHeight)
+            .overlay(alignment: .topLeading) {
+                if text.wrappedValue.isEmpty, let placeholder {
+                    Text(placeholder)
+                        .font(.body)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityLabel(accessibilityLabel)
     }
 }
 
@@ -234,14 +271,20 @@ private struct OptionGadget: View {
         let selection = Binding<String>(
             get: { ctx.held(gadget) ?? none ?? "" },
             set: { ctx.change(gadget, to: $0) })
-        Picker(label ?? "", selection: selection) {
+        let picker = Picker(label ?? "", selection: selection) {
             if let none { Text("—").tag(none) }
             ForEach(Array(options.enumerated()), id: \.offset) { _, o in
                 Text(o["text"]?.string ?? "").tag(o["value"]?.string ?? "")
             }
         }
         // its share of the row, not the width of its longest option
+        .labelsHidden()
         .lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        if let label, !label.isEmpty {
+            LabeledContent(label) { picker }
+        } else {
+            picker.frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
