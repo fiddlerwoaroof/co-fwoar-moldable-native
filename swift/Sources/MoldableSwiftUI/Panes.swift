@@ -511,8 +511,9 @@ struct ColumnsPane: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(.background.secondary))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
-        // as tall as the window shows: the columns scroll, not the page
-        .containerRelativeFrame(.vertical) { height, _ in max(420, height - 40) }
+        // as tall as the window shows (without taller-than-viewport nesting on landscape phones):
+        // the columns scroll, not the page
+        .containerRelativeFrame(.vertical) { height, _ in Self.browserHeight(for: height) }
         .id(Self.place)
         // (a turn later: a position set before the columns are laid out is not kept)
         .task {
@@ -523,6 +524,10 @@ struct ColumnsPane: View {
             withAnimation(reduceMotion ? nil : .snappy) { shown = now.count - 1 }
             frame()
         }
+    }
+
+    static func browserHeight(for viewportHeight: CGFloat) -> CGFloat {
+        viewportHeight < 460 ? max(0, viewportHeight - 16) : max(420, viewportHeight - 40)
     }
 
     /// The browser's place on the page.

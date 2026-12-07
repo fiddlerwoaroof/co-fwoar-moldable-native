@@ -22,11 +22,13 @@ import AppKit
 public struct PresentationView: View {
     public let presentation: JSON
     public let ctx: PaneContext
+    public let alignment: Alignment
     @State private var menuShown = false
 
-    public init(_ presentation: JSON, ctx: PaneContext) {
+    public init(_ presentation: JSON, ctx: PaneContext, alignment: Alignment = .leading) {
         self.presentation = presentation
         self.ctx = ctx
+        self.alignment = alignment
     }
 
     /// The gesture a click makes: ⌥ held makes it describe, on the Mac.
@@ -59,7 +61,7 @@ public struct PresentationView: View {
                 .underline(selects && ctx.depth == nil, color: .accentColor.opacity(0.4))
         }
         .buttonStyle(.plain)
-        .fingerSized(alignment: .leading)
+        .fingerSized(alignment: alignment)
         .foregroundStyle(chosen ? Color.primary : selects ? Color.accentColor : Color.primary)
         .fontWeight(chosen ? .semibold : nil)
         .padding(.horizontal, chosen ? 6 : 0)
