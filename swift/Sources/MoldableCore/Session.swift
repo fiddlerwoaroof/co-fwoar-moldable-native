@@ -250,14 +250,7 @@ public final class Session {
             }
             if out["changed"]?.bool == true && !shown {
                 await redraw()
-                if route == nil,
-                    case .document(let d) = displayed,
-                    address == "/ui/\(d.name)" || address?.hasPrefix("/ui/\(d.name)?") == true
-                {
-                    let q = stateQuery(d.state)
-                    let nextPath = "/ui/\(d.name)" + (q.isEmpty ? "" : "?\(q)")
-                    if nextPath != address { addressed(nextPath, history: nil) }
-                }
+                syncStateQueryIfShown(route: route, table: table)
             }
             if let route, mine == navigation {
                 addressed(visit?.id == mine ? visit?.replaced ?? route.path : route.path, history: route.history)
@@ -329,6 +322,24 @@ public final class Session {
         }
         notice = "not done here yet: \(what)\(arg.map { " " + ($0.title ?? $0.text) } ?? "")"
         return false
+    }
+
+    private func syncStateQueryIfShown(route: (path: String, history: String?)?, table: JSON) {
+        guard route == nil, case .document(let d) = displayed, let address else { return }
+        let currentPath = String(address.prefix { $0 != "?" && $0 != "#" })
+        let showsThisUI: Bool = {
+            if currentPath == "/ui/\(d.name)" { return true }
+            guard let frame,
+                let resolved = try? core.address(table: table, frame: frame, path: currentPath),
+                resolved[0]?.string == "show-ui",
+                resolved[1]?.text == d.name
+            else { return false }
+            return true
+        }()
+        guard showsThisUI else { return }
+        let q = stateQuery(d.state)
+        let nextPath = currentPath + (q.isEmpty ? "" : "?\(q)")
+        if nextPath != address { addressed(nextPath, history: nil) }
     }
 }
 

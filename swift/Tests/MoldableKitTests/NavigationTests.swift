@@ -220,4 +220,49 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(s.address, "/p#ann:x")
         XCTAssertEqual(s.backList, ["/o"], "the note's address is the one shown: no step")
     }
+
+    func testUIStateChangesPushQueryHistoryAndRoundTripAcrossBackForwardAndFragments() async throws {
+        let s = try await session()
+        await s.show("own")
+        s.frame = """
+            {:ui/title "Frame"
+             :ui/layout [:router {:routes [["/m/ingest" "show-ui" {:name "own"}]
+                                          ["/ui/{name}" "show-ui"]
+                                          ["/{page*}" "show-page"]]}]}
+            """
+        s.handle("show-ui") { s, arg in
+            if let name = arg?.text { await s.show(name, state: s.queryState) }
+            return true
+        }
+        s.handle("show-page") { _, _ in true }
+
+        // Cross-page percent-encoded fragments keep raw address while decoding session.fragment:
+        await s.follow("/b#sec%20two")
+        XCTAssertEqual(s.address, "/b#sec%20two")
+        XCTAssertEqual(s.fragment, "sec two")
+
+        // State changes on /ui/<name> push query history and round-trip on Back/Forward:
+        await s.follow("/ui/own")
+        XCTAssertEqual(s.address, "/ui/own")
+        await s.run(["set-slot", "who", .value("grace")])
+        XCTAssertEqual(s.address, "/ui/own?path=ada%7Clondon&who=%3Dgrace")
+        XCTAssertEqual(s.backList, ["/b#sec%20two", "/ui/own"])
+        await s.goBack()
+        XCTAssertEqual(s.address, "/ui/own")
+        XCTAssertEqual(s.state["who"], .string("ada"))
+        await s.goForward()
+        XCTAssertEqual(s.address, "/ui/own?path=ada%7Clondon&who=%3Dgrace")
+        XCTAssertEqual(s.state["who"], .slotValue("grace"))
+
+        // Fragment-bearing /ui/<name>#top also pushes updated query on state change:
+        await s.follow("/ui/own#top")
+        await s.run(["set-slot", "who", .value("ada")])
+        XCTAssertEqual(s.address, "/ui/own?path=ada%7Clondon&who=%3Dada")
+
+        // Aliased show-ui route (/m/ingest) resolves its route path cleanly:
+        await s.follow("/m/ingest")
+        XCTAssertEqual(s.address, "/m/ingest")
+        await s.run(["set-slot", "who", .value("turing")])
+        XCTAssertEqual(s.address, "/m/ingest?path=ada%7Clondon&who=%3Dturing")
+    }
 }
