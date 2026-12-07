@@ -134,6 +134,19 @@ final class MarkdownTests: XCTestCase {
         }
     }
 
+    func testProseFontMappingAndHoverPolicy() throws {
+        XCTAssertEqual(ProseFontSpec(for: nil), ProseFontSpec(style: .body, monospaced: false))
+        XCTAssertEqual(ProseFontSpec(for: .callout), ProseFontSpec(style: .callout, monospaced: false))
+        XCTAssertEqual(ProseFontSpec(for: .footnote), ProseFontSpec(style: .footnote, monospaced: false))
+        XCTAssertEqual(ProseFontSpec(for: .caption2), ProseFontSpec(style: .caption2, monospaced: false))
+        XCTAssertEqual(ProseFontSpec(for: .callout.monospaced()), ProseFontSpec(style: .callout, monospaced: true))
+
+        let link = try XCTUnwrap(URL(string: "https://example.org"))
+        XCTAssertFalse(ProseHoverPolicy.shouldDismiss(restingURL: link, inCard: false))
+        XCTAssertFalse(ProseHoverPolicy.shouldDismiss(restingURL: nil, inCard: true))
+        XCTAssertTrue(ProseHoverPolicy.shouldDismiss(restingURL: nil, inCard: false))
+    }
+
     /// A document as co.fwoar.moldable.markdown-data makes one (the framework's test
     /// checks the Clojure side makes this shape).
     static let doc: JSON = [

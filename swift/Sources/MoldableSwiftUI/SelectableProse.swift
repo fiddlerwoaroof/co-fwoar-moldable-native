@@ -31,6 +31,70 @@ enum ProseLinkKind {
     }
 }
 
+/// Semantic text style extracted from an environment or attribute `SwiftUI.Font` so prose
+/// respects `.font(...)` modifiers without dropping down to hardcoded `.body` on iOS.
+enum ProseTextStyle: Equatable, Sendable {
+    case largeTitle
+    case title
+    case title2
+    case title3
+    case headline
+    case subheadline
+    case body
+    case callout
+    case footnote
+    case caption
+    case caption2
+}
+
+struct ProseFontSpec: Equatable, Sendable {
+    let style: ProseTextStyle
+    let monospaced: Bool
+
+    init(style: ProseTextStyle = .body, monospaced: Bool = false) {
+        self.style = style
+        self.monospaced = monospaced
+    }
+
+    init(for font: Font?) {
+        guard let font else {
+            self = ProseFontSpec()
+            return
+        }
+        let table: [(Font, ProseTextStyle)] = [
+            (.largeTitle, .largeTitle),
+            (.title, .title),
+            (.title2, .title2),
+            (.title3, .title3),
+            (.headline, .headline),
+            (.subheadline, .subheadline),
+            (.body, .body),
+            (.callout, .callout),
+            (.footnote, .footnote),
+            (.caption, .caption),
+            (.caption2, .caption2),
+        ]
+        for (base, style) in table {
+            if font == base {
+                self = ProseFontSpec(style: style, monospaced: false)
+                return
+            }
+            if font == base.monospaced() {
+                self = ProseFontSpec(style: style, monospaced: true)
+                return
+            }
+        }
+        self = ProseFontSpec()
+    }
+}
+
+/// Pure predicate deciding whether the hover-exit delay should close an open preview card.
+enum ProseHoverPolicy {
+    static func shouldDismiss(restingURL: URL?, inCard: Bool) -> Bool {
+        restingURL == nil && !inCard
+    }
+}
+
 #if os(iOS)
 import UIKit
 
@@ -43,6 +107,7 @@ struct SelectableProse: UIViewRepresentable {
     let ctx: PaneContext
     var allowsSelectionActions = true
     @Environment(\.openURL) private var openURL
+    @Environment(\.font) private var envFont
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.proseIsSetBack) private var setBack
 
@@ -63,7 +128,10 @@ struct SelectableProse: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.prose = self
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        view.attributedText = SelectableProse.uiText(text, traits: traits, setBack: setBack)
+        let next = SelectableProse.uiText(text, traits: traits, setBack: setBack, defaultFont: envFont)
+        if !view.attributedText.isEqual(to: next) {
+            view.attributedText = next
+        }
         view.linkTextAttributes = [.foregroundColor: UIColor(Color.accentColor)]
     }
 
@@ -79,10 +147,16 @@ struct SelectableProse: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(prose: self) }
 
     /// Convert `text` into UIKit attributes while preserving `ProseSource.nsKey` on
-    /// synthetic runs and `InlineFigure` attachments.
-    static func uiText(_ text: AttributedString, traits: UITraitCollection, setBack: Bool) -> NSAttributedString {
+    /// synthetic runs and `InlineFigure` attachments, using `defaultFont` when a run
+    /// sets no font of its own.
+    static func uiText(
+        _ text: AttributedString,
+        traits: UITraitCollection,
+        setBack: Bool,
+        defaultFont: Font? = nil
+    ) -> NSAttributedString {
         let out = NSMutableAttributedString()
-        let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        let baseFont = uiFont(for: defaultFont, traits: traits)
         for run in text.runs {
             if let figure = run.attributes[InlineFigureAttribute.self] {
                 let source = run.attributes[SourceTextAttribute.self] ?? figure.alt
@@ -91,7 +165,7 @@ struct SelectableProse: UIViewRepresentable {
             }
             let piece = String(text[run.range].characters)
             let intent = run.inlinePresentationIntent ?? []
-            let font = font(run, intent: intent, body: body, traits: traits)
+            let font = font(run, intent: intent, base: baseFont, traits: traits)
             var attrs: [NSAttributedString.Key: Any] = [
                 .font: font, .foregroundColor: setBack ? UIColor.secondaryLabel : UIColor.label,
             ]
@@ -114,26 +188,39 @@ struct SelectableProse: UIViewRepresentable {
         return out
     }
 
+    private static func textStyle(for style: ProseTextStyle) -> UIFont.TextStyle {
+        switch style {
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .body: .body
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption1
+        case .caption2: .caption2
+        }
+    }
+
+    static func uiFont(for swiftFont: Font?, traits: UITraitCollection) -> UIFont {
+        let spec = ProseFontSpec(for: swiftFont)
+        let preferred = UIFont.preferredFont(forTextStyle: textStyle(for: spec.style), compatibleWith: traits)
+        if spec.monospaced {
+            return UIFont.monospacedSystemFont(ofSize: preferred.pointSize, weight: .regular)
+        }
+        return preferred
+    }
+
     static func font(
         _ run: AttributedString.Runs.Run,
         intent: InlinePresentationIntent,
-        body: UIFont,
+        base: UIFont,
         traits: UITraitCollection
     ) -> UIFont {
         let fontAttr = run.attributes[AttributeScopes.SwiftUIAttributes.FontAttribute.self]
-        var font: UIFont
-        if fontAttr == .caption2 {
-            font = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
-        } else if fontAttr == .footnote {
-            font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
-        } else if fontAttr == .callout.monospaced() {
-            let base = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits)
-            font = UIFont.monospacedSystemFont(ofSize: base.pointSize, weight: .regular)
-        } else if fontAttr == .callout {
-            font = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits)
-        } else {
-            font = body
-        }
+        var font = fontAttr != nil ? uiFont(for: fontAttr, traits: traits) : base
         if intent.contains(.code) {
             font = UIFont.monospacedSystemFont(ofSize: font.pointSize * 0.94, weight: .regular)
         }
@@ -165,8 +252,10 @@ extension SelectableProse {
         var prose: SelectableProse
         private var restingURL: URL?
         private var shownURL: URL?
+        private var inCard = false
         private var hoverTask: Task<Void, Never>?
         private weak var previewPopover: UIViewController?
+        private weak var hoverHostView: UITextView?
 
         init(prose: SelectableProse) { self.prose = prose }
 
@@ -267,6 +356,32 @@ extension SelectableProse {
             .none
         }
 
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            inCard = false
+            previewPopover = nil
+            shownURL = nil
+            restingURL = nil
+            hoverTask?.cancel()
+            hoverTask = nil
+        }
+
+        @objc private func onCardHover(_ recognizer: UIHoverGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed:
+                inCard = true
+                restingURL = nil
+                hoverTask?.cancel()
+                hoverTask = nil
+            case .ended, .cancelled:
+                inCard = false
+                if let view = hoverHostView {
+                    scheduleDismissIfNeeded(in: view)
+                }
+            default:
+                break
+            }
+        }
+
         private func presentationLinkHit(at point: CGPoint, in view: UITextView) -> (url: URL, presentation: JSON, rect: CGRect)? {
             guard prose.ctx.manager.preview != nil,
                 let attributed = view.attributedText, attributed.length > 0,
@@ -288,6 +403,17 @@ extension SelectableProse {
             return nil
         }
 
+        private func scheduleDismissIfNeeded(in view: UITextView) {
+            hoverTask?.cancel()
+            hoverTask = Task { @MainActor [weak self, weak view] in
+                try? await Task.sleep(for: .milliseconds(220))
+                guard let self, !Task.isCancelled, view != nil else { return }
+                if ProseHoverPolicy.shouldDismiss(restingURL: self.restingURL, inCard: self.inCard) {
+                    self.dismissPreview()
+                }
+            }
+        }
+
         private func scheduleHover(hit: (url: URL, presentation: JSON, rect: CGRect)?, in view: UITextView) {
             guard hit?.url != restingURL else { return }
             restingURL = hit?.url
@@ -297,7 +423,7 @@ extension SelectableProse {
                 guard let self, !Task.isCancelled else { return }
                 if let hit, let view {
                     self.presentPreview(for: hit.presentation, url: hit.url, rect: hit.rect, in: view)
-                } else {
+                } else if ProseHoverPolicy.shouldDismiss(restingURL: self.restingURL, inCard: self.inCard) {
                     self.dismissPreview()
                 }
             }
@@ -312,13 +438,16 @@ extension SelectableProse {
             let host = UIHostingController(rootView: previewView)
             host.modalPresentationStyle = .popover
             host.preferredContentSize = host.sizeThatFits(in: CGSize(width: 360, height: 320))
+            host.view.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(onCardHover(_:))))
             if let pop = host.popoverPresentationController {
                 pop.sourceView = view
                 pop.sourceRect = rect
+                pop.passthroughViews = [view]
                 pop.delegate = self
             }
             presenter.present(host, animated: true)
             previewPopover = host
+            hoverHostView = view
             shownURL = url
         }
 
@@ -327,6 +456,7 @@ extension SelectableProse {
             hoverTask = nil
             restingURL = nil
             shownURL = nil
+            inCard = false
             if let pop = previewPopover {
                 previewPopover = nil
                 pop.dismiss(animated: true)
