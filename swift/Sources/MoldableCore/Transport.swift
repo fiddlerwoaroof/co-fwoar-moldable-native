@@ -36,6 +36,31 @@ public protocol Transport: Sendable {
     /// Every UI's source in one answer (name -> EDN text), or nil where the server does
     /// not give them so (each is then asked for with its tree).
     func sources() async throws -> [String: String]?
+    /// One request of the server's as a browser would make it — any method, path, query
+    /// (as written, percent-encoded), headers and body -> its answer, whatever its status,
+    /// headers and all: what a web view showing the server's HTML is answered from, by the
+    /// same carrier and under the same token as everything else. A transport with no
+    /// server refuses.
+    func answer(_ asked: ServerRequest) async throws -> HTTPAnswer
+}
+
+/// A request of the server's, said without where the server is: a transport knows that.
+public struct ServerRequest: Sendable, Equatable {
+    public var method: String
+    /// The path from the server's root, percent-encoded as it is written in an address.
+    public var path: String
+    /// The query as written (percent-encoded, no "?"), or nil.
+    public var query: String?
+    public var headers: [String: String]
+    public var body: Data?
+
+    public init(method: String = "GET", path: String, query: String? = nil, headers: [String: String] = [:], body: Data? = nil) {
+        self.method = method
+        self.path = path
+        self.query = query
+        self.headers = headers
+        self.body = body
+    }
 }
 
 /// What a transport with nowhere to write answers a write.
@@ -56,6 +81,7 @@ extension Transport {
     public func bytes(_ path: String, _ query: [URLQueryItem]) async throws -> Data { throw NotWritable() }
     public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON { throw NotWritable() }
     public func stream(_ path: String, _ body: JSON) async throws -> AsyncThrowingStream<JSON, Error> { throw NotWritable() }
+    public func answer(_ asked: ServerRequest) async throws -> HTTPAnswer { throw NotWritable() }
 }
 
 /// Server-Sent Events, read: each `data:` line's JSON, as the lines arrive.
@@ -166,6 +192,28 @@ public struct HTTPTransport: Transport {
     }
     public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON {
         try JSON.parse(try await fetch(path, query, method: "POST", body: bytes, type: "application/octet-stream"))
+    }
+
+    /// The request as the server is asked it: under the base's path, the transport's token
+    /// presented — never one the page names — and no header that is the carrier's to set.
+    func request(for asked: ServerRequest) -> URLRequest {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        let under = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
+        parts.percentEncodedPath = under + (asked.path.hasPrefix("/") ? asked.path : "/" + asked.path)
+        parts.percentEncodedQuery = asked.query
+        var request = URLRequest(url: parts.url ?? base)
+        request.httpMethod = asked.method
+        request.httpBody = asked.body
+        let carriers: Set<String> = ["authorization", "host", "connection", "content-length", "accept-encoding", "cookie"]
+        for (name, value) in asked.headers where !carriers.contains(name.lowercased()) {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        return request
+    }
+
+    public func answer(_ asked: ServerRequest) async throws -> HTTPAnswer {
+        try await exchange.respond(request(for: asked))
     }
 
     public func warm() async { await exchange.warm() }

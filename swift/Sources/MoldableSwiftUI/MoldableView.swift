@@ -75,6 +75,7 @@ public struct MoldableBrowser: View {
     let session: Session
     let manager: FrameManager
     @State private var picks = 0
+    @State private var showingHTML = false
 
     @MainActor public init(session: Session, manager: FrameManager? = nil) {
         self.session = session
@@ -122,6 +123,7 @@ public struct MoldableBrowser: View {
                         ) { Task { await session.sync() } }
                     )
                 }
+                if session.name != nil { bar.append(.htmlVersion(session: session) { showingHTML = true }) }
                 return bar
             },
             detail: AnyView(MoldableView(session: session, manager: manager))
@@ -129,6 +131,7 @@ public struct MoldableBrowser: View {
         NativeShellHost(config: config)
             .shellSafeArea()
             .focusedSceneValue(\.moldableSession, session)
+            .htmlVersion(isPresented: $showingHTML, session: session)
             .task { await session.refreshListing() }
     }
 }

@@ -106,6 +106,7 @@ changing this library's ClojureScript or the framework's portable code.
 clojure -M:dev:test -m co.fwoar.moldable-native.fixtures   # write the Swift tests' fixtures again
 swift/swift.sh test                                         # the Swift package's tests
 MOLDABLE_SERVER=http://127.0.0.1:8799 swift/swift.sh test   # …and against a running server
+                                                            # (MOLDABLE_HTML_PAGE: the address its HTML version test opens)
 swift/swift.sh run moldable-app [SERVER]                    # the Mac app
 swift/swift.sh bundle                                       # …as swift/.build/app/Moldable.app
 (cd swift && ./swift.sh xcodebuild -scheme MoldableKit-Package -destination 'generic/platform=iOS Simulator' build)

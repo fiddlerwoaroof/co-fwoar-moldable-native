@@ -66,5 +66,6 @@ PLIST
 fi
 exec env -i HOME="$HOME" USER="${USER:-}" TMPDIR="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
   DEVELOPER_DIR="$dev" ${MOLDABLE_SERVER:+MOLDABLE_SERVER="$MOLDABLE_SERVER"} \
+  ${MOLDABLE_HTML_PAGE:+MOLDABLE_HTML_PAGE="$MOLDABLE_HTML_PAGE"} \
   ${MOLDABLE_TOKEN:+MOLDABLE_TOKEN="$MOLDABLE_TOKEN"} ${MOLDABLE_SNAPSHOTS:+MOLDABLE_SNAPSHOTS="$MOLDABLE_SNAPSHOTS"} \
   $( [ "${1:-}" = xcodebuild ] && echo /usr/bin/xcrun || echo /usr/bin/swift ) "$@"
