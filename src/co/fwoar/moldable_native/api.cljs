@@ -106,10 +106,51 @@
   [source state]
   (clj->js (tree source state)))
 
+(def ^:private as-objects
+  "The objects made of large parts of the pane trees given out lately, by the part
+  (weakly: one is forgotten with its part). A tree is made again whenever anything
+  in the document changes, and most of a new one is the same values as the last —
+  a long page's own tree, which is kept — so what was made of them is made once."
+  (js/WeakMap.))
+
+(defn- key-of [k]
+  ;; (the commonest first: asking what a value satisfies is the slow question)
+  (cond (or (string? k) (number? k)) k
+        (keyword? k) (name k)
+        (symbol? k) (str k)
+        (satisfies? IEncodeJS k) (-clj->js k)
+        :else (pr-str k)))
+
+(defn- object-of
+  "`clj->js` of `x`, which is not changed afterwards: a part of it already made
+  into an object is that object again. `made` counts the parts made on the way; a
+  part of more than a few hundred is kept."
+  [x made]
+  (cond
+    (or (nil? x) (string? x) (number? x) (boolean? x)) x
+    (keyword? x) (name x)
+    (symbol? x) (str x)
+    (satisfies? IEncodeJS x) (-clj->js x)
+    (or (map? x) (coll? x))
+    (if-some [kept (.get as-objects x)]
+      kept
+      (let [before @made
+            obj    (if (map? x)
+                     (let [o (js-obj)]
+                       (doseq [[k v] x] (unchecked-set o (key-of k) (object-of v made)))
+                       o)
+                     (let [a (array)]
+                       (doseq [v x] (.push a (object-of v made)))
+                       a))]
+        (vswap! made inc)
+        (when (> (- @made before) 300) (.set as-objects x obj))
+        obj))
+    :else x))
+
 (defn ^:export panes-json
   "A UI document (its EDN text) in a state -> its pane tree, as a JSON string."
   [source state]
-  (js/JSON.stringify (panes source state)))
+  (js/JSON.stringify (object-of (tree source state) (volatile! 0))))
 
 (defn- in [s] (js->clj (js/JSON.parse s)))
 (defn- out [x] (js/JSON.stringify (clj->js x)))
