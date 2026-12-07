@@ -199,4 +199,15 @@ final class ShellTests: XCTestCase {
         XCTAssertLessThanOrEqual(scrollInWindow.maxY, searchInWindow.minY + 1, "outline scrolls cleanly below search field")
     }
     #endif
+
+    func testMoldableBrowserAddsChangeServerItemOnlyWhenProvided() async throws {
+        let s = try await routedSession()
+        await s.show("own")
+        let withoutAction = MoldableBrowser(session: s)
+        XCTAssertFalse(withoutAction.barItems().contains { $0.id == "moldable.server" })
+
+        let withAction = MoldableBrowser(session: s) {}
+        XCTAssertTrue(withAction.barItems().contains { $0.id == "moldable.server" })
+        XCTAssertEqual(s.name, "own")
+    }
 }

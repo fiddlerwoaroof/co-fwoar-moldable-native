@@ -12,10 +12,7 @@ struct MoldableApp: App {
     var body: some Scene {
         WindowGroup {
             if let base = URL(string: server), base.scheme != nil, let session = Sessions.shared.session(for: base) {
-                MoldableBrowser(session: session)
-                    .safeAreaInset(edge: .bottom) {
-                        Button("Change server") { server = "" }.font(.footnote).padding(.bottom, 4)
-                    }
+                MoldableBrowser(session: session) { server = "" }
             } else {
                 ServerForm(server: $server)
             }
@@ -44,6 +41,12 @@ struct ServerForm: View {
     @Binding var server: String
     @State private var typed = "http://"
 
+    private var trimmed: String { typed.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func open() {
+        if URL(string: trimmed)?.host != nil { server = trimmed }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -52,11 +55,11 @@ struct ServerForm: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                        .onSubmit { server = typed }
+                        .onSubmit(open)
                 } footer: {
                     Text("A moldable server: the framework's own application, or a wiki.")
                 }
-                Button("Open") { server = typed }.disabled(URL(string: typed)?.host == nil)
+                Button("Open", action: open).disabled(URL(string: trimmed)?.host == nil)
             }
             .navigationTitle("Moldable")
         }

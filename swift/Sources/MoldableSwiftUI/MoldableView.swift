@@ -74,12 +74,43 @@ public struct MoldableContent: View {
 public struct MoldableBrowser: View {
     let session: Session
     let manager: FrameManager
+    private let changeServer: (@MainActor () -> Void)?
     @State private var picks = 0
+    @State private var pickingName: String?
     @State private var showingHTML = false
+    @State private var leaving = false
 
-    @MainActor public init(session: Session, manager: FrameManager? = nil) {
+    @MainActor public init(
+        session: Session,
+        manager: FrameManager? = nil,
+        changeServer: (@MainActor () -> Void)? = nil
+    ) {
         self.session = session
         self.manager = manager ?? .standard()
+        self.changeServer = changeServer
+    }
+
+    @MainActor func barItems() -> [BarItem] {
+        var bar: [BarItem] = []
+        if session.offline {
+            bar.append(.status(id: "offline", title: "Offline", systemImage: "icloud.slash"))
+        }
+        if session.cache != nil {
+            bar.append(
+                .button(
+                    id: "sync",
+                    title: "Copy for offline",
+                    systemImage: "arrow.down.circle",
+                    help: "Keep the graph and every UI on this device, to read without the server",
+                    enabled: !session.offline
+                ) { Task { await session.sync() } }
+            )
+        }
+        if session.name != nil { bar.append(.htmlVersion(session: session) { showingHTML = true }) }
+        if changeServer != nil {
+            bar.append(.button(id: "moldable.server", title: "Change Server…", systemImage: "server.rack") { leaving = true })
+        }
+        return bar
     }
 
     public var body: some View {
@@ -104,34 +135,25 @@ public struct MoldableBrowser: View {
             startsOnDetail: session.name != nil,
             side: nil,
             pick: { name in
+                pickingName = name
                 picks += 1
                 Task { await session.show(name) }
             },
-            bar: { _ in
-                var bar: [BarItem] = []
-                if session.offline {
-                    bar.append(.status(id: "offline", title: "Offline", systemImage: "icloud.slash"))
-                }
-                if session.cache != nil {
-                    bar.append(
-                        .button(
-                            id: "sync",
-                            title: "Copy for offline",
-                            systemImage: "arrow.down.circle",
-                            help: "Keep the graph and every UI on this device, to read without the server",
-                            enabled: !session.offline
-                        ) { Task { await session.sync() } }
-                    )
-                }
-                if session.name != nil { bar.append(.htmlVersion(session: session) { showingHTML = true }) }
-                return bar
-            },
+            bar: { _ in barItems() },
             detail: AnyView(MoldableView(session: session, manager: manager))
         )
         NativeShellHost(config: config)
             .shellSafeArea()
             .focusedSceneValue(\.moldableSession, session)
+            .onChange(of: session.name) { old, next in
+                if let next, next != old, next != pickingName { picks += 1 }
+                pickingName = nil
+            }
             .htmlVersion(isPresented: $showingHTML, session: session)
+            .confirmationDialog("Open another server?", isPresented: $leaving, titleVisibility: .visible) {
+                Button("Change Server") { changeServer?() }
+                Button("Cancel", role: .cancel) {}
+            }
             .task { await session.refreshListing() }
     }
 }
