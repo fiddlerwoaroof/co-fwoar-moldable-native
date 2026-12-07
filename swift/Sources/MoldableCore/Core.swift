@@ -241,7 +241,14 @@ public final class Core {
 }
 
 extension Session {
+    /// Register a host callback (`moldableHost.<name>`) on the session's core.
+    public func provide(_ name: String, _ answer: @escaping (String?) -> String?) { core.provide(name, answer) }
+
     /// What the application's core offers beyond the framework's own (`Core.offered`):
     /// the wiki's, a formula as MathML -> its answer, or nil.
     public func offered(_ name: String, _ args: [String]) -> String? { try? core.offered(name, args) }
+
+    /// Same as `offered(_:_:)`, propagating any exception thrown by the core (such as
+    /// missing host data like `namespaces.json`).
+    public func offeredThrowing(_ name: String, _ args: [String]) throws -> String? { try core.offered(name, args) }
 }
