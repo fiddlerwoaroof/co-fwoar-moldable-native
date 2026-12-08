@@ -158,11 +158,13 @@ public struct UIEntry: Hashable, Sendable, Identifiable {
     public var name: String
     public var title: String
     public var doc: String
+    public var isInternal: Bool
     public var id: String { name }
 
-    public init(name: String, title: String, doc: String = "") {
+    public init(name: String, title: String, doc: String = "", isInternal: Bool = false) {
         self.name = name
         self.title = title
         self.doc = doc
+        self.isInternal = isInternal
     }
 }

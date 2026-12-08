@@ -202,8 +202,9 @@ final class OfflineTests: XCTestCase {
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: dir.appendingPathComponent("documents/a").path),
             "a name is a file name, never a path")
-        try cache.saveListing([UIEntry(name: "n", title: "T", doc: "d")])
-        XCTAssertEqual(cache.listing, [UIEntry(name: "n", title: "T", doc: "d")])
+        let entries = [UIEntry(name: "n", title: "T", doc: "d"), UIEntry(name: "p", title: "Page", doc: "", isInternal: true)]
+        try cache.saveListing(entries)
+        XCTAssertEqual(cache.listing, entries)
         try cache.clear()
         XCTAssertNil(cache.listing)
         XCTAssertEqual(OfflineCache.forServer(URL(string: "http://127.0.0.1:8799")!).directory.lastPathComponent, "127.0.0.1_8799_")

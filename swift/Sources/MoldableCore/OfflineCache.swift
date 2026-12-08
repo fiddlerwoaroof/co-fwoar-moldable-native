@@ -98,11 +98,24 @@ public final class OfflineCache: @unchecked Sendable {
 
     public var listing: [UIEntry]? {
         guard let a = read("listing.json").flatMap({ try? JSON.parse($0) })?.array else { return nil }
-        return a.compactMap { u in u["name"]?.string.map { UIEntry(name: $0, title: u["title"]?.string ?? $0, doc: u["doc"]?.string ?? "") }
+        return a.compactMap { u in
+            u["name"]?.string.map {
+                UIEntry(
+                    name: $0,
+                    title: u["title"]?.string ?? $0,
+                    doc: u["doc"]?.string ?? "",
+                    isInternal: u["internal"]?.bool == true
+                )
+            }
         }
     }
     public func saveListing(_ uis: [UIEntry]) throws {
-        let json = JSON.array(uis.map { ["name": .string($0.name), "title": .string($0.title), "doc": .string($0.doc)] })
+        let json = JSON.array(
+            uis.map {
+                var o: [String: JSON] = ["name": .string($0.name), "title": .string($0.title), "doc": .string($0.doc)]
+                if $0.isInternal { o["internal"] = .bool(true) }
+                return .object(o)
+            })
         try write("listing.json", Data(json.serialized.utf8))
     }
 

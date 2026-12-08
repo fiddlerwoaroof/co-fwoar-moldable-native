@@ -238,7 +238,7 @@ public struct FollowingScroll<Content: View>: View {
 
 /// How a frame's tree is divided for drawing: its aside (the sidebar), what is
 /// complementary to the page (the inspector), and the rest.
-enum FrameParts {
+public enum FrameParts {
     /// The components a frame is made of (co.fwoar.moldable.ui: "a frame's parts").
     static let tags: Set<String> = ["sidebar", "main", "rail", "place"]
 
@@ -295,6 +295,19 @@ enum FrameParts {
         let aside = rest.remove(at: at)
         o["children"] = .array(rest)
         return (aside, .object(o))
+    }
+
+    /// Top-level `:links` entries declared in a frame's sidebar.
+    public static func links(in root: JSON?) -> [(label: String, href: String)] {
+        guard let root, let aside = parts(root).aside else { return [] }
+        return flattened(aside)
+            .filter { $0.tag == "links" }
+            .flatMap { pane in
+                (pane.props["items"]?.array ?? []).compactMap { item in
+                    guard let label = item[0]?.string, let href = item[1]?.string else { return nil }
+                    return (label: label, href: href)
+                }
+            }
     }
 
     /// The sidebar's item for what is shown: the one whose address is the session's path

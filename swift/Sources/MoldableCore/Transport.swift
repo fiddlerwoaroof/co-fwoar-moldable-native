@@ -252,7 +252,14 @@ public struct HTTPTransport: Transport {
 
     public func listing() async throws -> [UIEntry] {
         (try await get("/api/ui")["uis"]?.array ?? []).compactMap { ui in
-            ui["name"]?.string.map { UIEntry(name: $0, title: ui["title"]?.string ?? $0, doc: ui["doc"]?.string ?? "") }
+            ui["name"]?.string.map {
+                UIEntry(
+                    name: $0,
+                    title: ui["title"]?.string ?? $0,
+                    doc: ui["doc"]?.string ?? "",
+                    isInternal: ui["internal"]?.bool == true
+                )
+            }
         }
     }
 
