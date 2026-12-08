@@ -204,9 +204,12 @@
   (out (loop/accepted (in table) (in command) (in values))))
 
 (defn ^:export prepare-sheet
-  "JSON strings in, JSON out: sheet title, reads, and initial live gadget state."
-  [asking view]
-  (out (loop/prepare-sheet (in asking) (when (some? view) (in view)))))
+  "JSON strings in, JSON out: sheet title, reads, initial live gadget state and what
+  the port is to remember — given what it remembered ({name value}, or nothing)."
+  ([asking view] (prepare-sheet asking view nil))
+  ([asking view remembered]
+   (out (loop/prepare-sheet (in asking) (when (some? view) (in view))
+                            (when (some? remembered) (in remembered))))))
 
 (defn ^:export give
   "JSON strings in, JSON out: splice `value` into `command` at 0-based `index`."

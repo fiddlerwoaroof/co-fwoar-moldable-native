@@ -204,9 +204,16 @@ public final class Core {
         try json("accepted", [table.serialized, command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
     }
 
-    /// Prepare a sheet's title, `reads` ({arg live-name}), and initial `live` gadget state.
-    public func prepareSheet(asking: JSON, view: JSON?) throws -> JSON {
-        try json("prepareSheet", [asking.serialized, view.map { $0.serialized as Any } ?? NSNull()])
+    /// Prepare a sheet's title, `reads` ({arg live-name}), initial `live` gadget state —
+    /// a gadget that remembers beginning on what `remembered` ({name value}) holds for
+    /// it — and `remember` ({live-name name}): what to keep when the sheet is accepted.
+    public func prepareSheet(asking: JSON, view: JSON?, remembered: [String: String] = [:]) throws -> JSON {
+        try json(
+            "prepareSheet",
+            [
+                asking.serialized, view.map { $0.serialized as Any } ?? NSNull(),
+                JSON.object(remembered.mapValues(JSON.string)).serialized,
+            ])
     }
 
     /// Splice `value` into `command` at 0-based argument `index`.

@@ -192,8 +192,21 @@
       (is (seq (get-in sheet ["live" "year-menu/value"])))
       (is (= {"title" "Put a value in a slot"
               "reads" {"slot" "slot" "value" "value"}
-              "live"  {"slot" "word" "value" ""}}
+              "live"  {"slot" "word" "value" ""}
+              "remember" {}}
              plain)))
+    (testing "a gadget that remembers begins on what the port kept, where it is still an option"
+      (let [menu {"title" "Ask" "args" {"model" "m/value"}
+                  "root" {"children" [{"gadget" {"class" "option-pane" "live" "m/value" "remember" "ask-model" "value" "a"
+                                                 "options" [{"value" "a" "text" "A"} {"value" "b" "text" "B"}]}}
+                                      {"gadget" {"class" "text-field" "live" "q/value" "value" ""}}]}}
+            held (fn [remembered] (get-in (loop/prepare-sheet asking menu remembered) ["live" "m/value"]))]
+        (is (= "a" (held nil)) "nothing kept: what it was drawn with")
+        (is (= "b" (held {"ask-model" "b"})))
+        (is (= "a" (held {"ask-model" "gone"})) "no longer offered")
+        (is (= "a" (held {"other" "b"})))
+        (is (= {"m/value" "ask-model"} (get (loop/prepare-sheet asking menu nil) "remember")))
+        (is (= {} (get sheet "remember")))))
     (testing "give splices a pointed-at argument into the command at its 0-based index"
       (is (= ["meet" nil "accepted:word"] (loop/give ["meet"] 1 "accepted:word"))))
     (testing "parse-address and state-query handle anchors, external schemes, queries, and fragments"

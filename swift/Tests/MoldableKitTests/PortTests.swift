@@ -68,6 +68,47 @@ final class PortTests: XCTestCase {
         XCTAssertEqual(s.state["word"], "=engine")
     }
 
+    /// A menu that remembers begins on the choice last accepted in it, where that is still
+    /// offered; one given up keeps nothing.
+    func testAMenuThatRemembersBeginsOnTheChoiceLastAccepted() async throws {
+        let suite = "moldable.tests.\(UUID().uuidString)"
+        Remembered.store = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            Remembered.store.removePersistentDomain(forName: suite)
+            Remembered.store = .standard
+        }
+        func options(_ x: JSON) -> [String] {
+            if x["gadget"]?["live"]?.string == "year-menu/value" {
+                return (x["gadget"]?["options"]?.array ?? []).compactMap { $0["value"]?.string }
+            }
+            return ((x.array ?? []) + (x.object.map { Array($0.values) } ?? [])).flatMap(options)
+        }
+        let s = try await session()
+        await s.show("own")
+        await s.run(["note", .value("lace")])
+        let years = options(try XCTUnwrap(s.asking?.tree?.root))
+        let first = try XCTUnwrap(s.live["year-menu/value"])
+        XCTAssertEqual(first, years.first, "nothing kept yet: the first row")
+        let other = try XCTUnwrap(years.last)
+        XCTAssertNotEqual(other, first)
+        // chosen and given up: nothing is kept
+        s.setLive("year-menu/value", other)
+        s.cancelSheet()
+        await s.run(["note", .value("lace")])
+        XCTAssertEqual(s.live["year-menu/value"], first)
+        // chosen and accepted: the next sheet begins on it
+        s.setLive("year-menu/value", other)
+        await s.acceptSheet()
+        XCTAssertEqual(Remembered.all, ["note-year": other])
+        await s.run(["note", .value("lace")])
+        XCTAssertEqual(s.live["year-menu/value"], other)
+        // what is kept but no longer offered is not chosen
+        s.cancelSheet()
+        Remembered.keep("note-year", "no such year")
+        await s.run(["note", .value("lace")])
+        XCTAssertEqual(s.live["year-menu/value"], first)
+    }
+
     /// The view that :accepts a command is its sheet: its gadgets hold what they are
     /// given and what is typed or chosen, and accepting reads them as the arguments.
     func testTheViewThatAcceptsACommandIsItsSheet() async throws {

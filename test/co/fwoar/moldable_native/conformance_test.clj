@@ -107,7 +107,7 @@
                 :years  {:query [:find ?b :where [_ :person/born ?b]]}}
       :layout  [:stack
                 [:field {:as :word-field :label "word" :value [:prop :word]}]
-                [:menu {:as :year-menu :source :years :label "year"}]]})})
+                [:menu {:as :year-menu :source :years :label "year" :remember "note-year"}]]})})
 
 (defn components
   "The composites the tests draw with: the framework's and the tests' own."

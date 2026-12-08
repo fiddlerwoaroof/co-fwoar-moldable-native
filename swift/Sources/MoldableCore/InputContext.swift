@@ -24,7 +24,28 @@ public struct Asking: Sendable {
     /// argument -> the live name its value is read from (each field's own name, its
     /// argument's, where there is no view).
     public let reads: [String: String]
+    /// live name -> the name its choice is kept under once the sheet is accepted (a
+    /// gadget that remembers: a menu beginning on what was chosen the last time).
+    var remembers: [String: String] = [:]
     let fromAddress: Bool
+}
+
+/// What gadgets that remember were last left holding, kept on the device between
+/// launches: a menu's last choice, by the name its gadget gives.
+public enum Remembered {
+    /// Where it is kept; a test gives its own.
+    nonisolated(unsafe) public static var store: UserDefaults = .standard
+    private static let key = "moldable.remembered"
+
+    public static var all: [String: String] {
+        (store.dictionary(forKey: key) ?? [:]).compactMapValues { $0 as? String }
+    }
+
+    public static func keep(_ name: String, _ value: String) {
+        var held = all
+        held[name] = value
+        store.set(held, forKey: key)
+    }
 }
 
 /// A command's question, asked before it runs (its :confirm): of what it was given.
@@ -199,12 +220,13 @@ extension Session {
         } catch {
             if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied) }
         }
-        let prepared = (try? core.prepareSheet(asking: asking, view: view)) ?? [:]
+        let prepared = (try? core.prepareSheet(asking: asking, view: view, remembered: Remembered.all)) ?? [:]
         let reads = (prepared["reads"]?.object ?? [:]).compactMapValues(\.string)
         live = (prepared["live"]?.object ?? [:]).compactMapValues(\.string)
         self.asking = Asking(
             command: command, given: given, doc: doc, title: prepared["title"]?.string ?? doc, fields: fields,
-            tree: view.map(PaneTree.init), reads: reads, fromAddress: fromAddress)
+            tree: view.map(PaneTree.init), reads: reads,
+            remembers: (prepared["remember"]?.object ?? [:]).compactMapValues(\.string), fromAddress: fromAddress)
         notice = nil
     }
 
@@ -218,6 +240,9 @@ extension Session {
         var values: [String: String] = [:]
         for f in asking.fields {
             if let v = live[asking.reads[f.arg] ?? f.arg] { values[f.arg] = v }
+        }
+        for (held, name) in asking.remembers {
+            if let v = live[held] { Remembered.keep(name, v) }
         }
         self.asking = nil
         live = [:]
