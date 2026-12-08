@@ -19,7 +19,80 @@ final class RecordingExchange: HTTPExchange, @unchecked Sendable {
     }
 }
 
+/// A response handed over a piece at a time, as a carrier's stream hands it over; it
+/// counts the pieces asked for, and may hold the rest back until told to go on.
+actor Pieces {
+    private var pieces: [Data]
+    private(set) var asked = 0
+    private var gate: CheckedContinuation<Void, Never>?
+    private var released = false
+    private let holdAfter: Int?
+    init(_ texts: [String], holdAfter: Int? = nil) {
+        pieces = texts.map { Data($0.utf8) }
+        self.holdAfter = holdAfter
+    }
+    init(bytes: [Data]) {
+        pieces = bytes
+        holdAfter = nil
+    }
+    func next() async -> Data {
+        if let holdAfter, asked == holdAfter, !released { await withCheckedContinuation { gate = $0 } }
+        asked += 1
+        return pieces.isEmpty ? Data() : pieces.removeFirst()
+    }
+    func release() {
+        released = true
+        gate?.resume()
+        gate = nil
+    }
+}
+
 final class ExchangeTests: XCTestCase {
+    func testAStreamOfEventsIsReadAsItArrives() async throws {
+        // cut in the middle of the head, of a line and of a character (é is two bytes)
+        let event = Array("data: caf\u{e9}\n\n".utf8)
+        let pieces = Pieces(bytes: [
+            Data("HTTP/1.1 200 OK\r\nContent-Type: text/eve".utf8),
+            Data("nt-stream\r\nConnection: close\r\n\r\ndata: one\n\ndata: tw".utf8),
+            Data("o\r\n\n".utf8) + Data(event[..<10]),
+            Data(event[10...]) + Data("data: last".utf8),
+        ])
+        let answer = try await HTTP1.lines(reading: { await pieces.next() })
+        XCTAssertEqual(answer.status, 200)
+        XCTAssertEqual(answer.headers["content-type"], "text/event-stream")
+        var lines: [String] = []
+        for try await line in answer.lines { lines.append(line) }
+        XCTAssertEqual(lines, ["data: one", "", "data: two", "", "data: caf\u{e9}", "", "data: last"])
+    }
+
+    func testAnEventIsHandedOverBeforeTheNextArrives() async throws {
+        // the server has sent the head and one event, and is still making the next
+        let pieces = Pieces(["HTTP/1.1 200 OK\r\n\r\ndata: first\n\n", "data: second\n\n"], holdAfter: 1)
+        let answer = try await HTTP1.lines(reading: { await pieces.next() })
+        var iterator = answer.lines.makeAsyncIterator()
+        let first = try await iterator.next()
+        XCTAssertEqual(first, "data: first", "without waiting for what is still to come")
+        await pieces.release()
+        var rest: [String] = []
+        while let line = try await iterator.next() { rest.append(line) }
+        XCTAssertEqual(rest, ["", "data: second", ""])
+    }
+
+    func testAnAnswerThatIsNoStreamIsReadWhole() async throws {
+        // a refusal: its length said, and nothing handed over until all of it is there
+        let pieces = Pieces(["HTTP/1.1 400 Bad Request\r\nContent-Length: 26\r\n\r\n{\"error\":\"empty", " question\"}"])
+        let answer = try await HTTP1.lines(reading: { await pieces.next() })
+        XCTAssertEqual(answer.status, 400)
+        var lines: [String] = []
+        for try await line in answer.lines { lines.append(line) }
+        XCTAssertEqual(lines, ["{\"error\":\"empty question\"}"])
+        let none = Pieces(["HTTP/1.1 200 OK\r\nno end"])
+        do {
+            _ = try await HTTP1.lines(reading: { await none.next() })
+            XCTFail("a head that never ends is no response")
+        } catch is HTTP1.Malformed {}
+    }
+
     func testARequestIsWrittenAsHTTP1() throws {
         var request = URLRequest(url: URL(string: "http://iroh/api/ui/page?format=panes&state=%7B%7D")!)
         request.httpMethod = "POST"

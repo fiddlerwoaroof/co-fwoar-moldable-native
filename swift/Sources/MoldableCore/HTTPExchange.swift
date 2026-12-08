@@ -136,22 +136,13 @@ public enum HTTP1 {
         return Data(head.utf8) + body
     }
 
+    /// What ends a response's head.
+    static let headEnd = Data("\r\n\r\n".utf8)
+
     /// A response's status, headers (names in lower case) and body.
     public static func decode(_ data: Data) throws -> (status: Int, headers: [String: String], body: Data) {
-        let separator = Data("\r\n\r\n".utf8)
-        guard let end = data.range(of: separator) else { throw Malformed(description: "no end to the response's head") }
-        let head = String(decoding: data[data.startIndex..<end.lowerBound], as: UTF8.self)
-        var lines = head.components(separatedBy: "\r\n")
-        let statusLine = lines.removeFirst().split(separator: " ", maxSplits: 2)
-        guard statusLine.count >= 2, statusLine[0].hasPrefix("HTTP/1."), let status = Int(statusLine[1]) else {
-            throw Malformed(description: "not an HTTP/1.1 status line")
-        }
-        var headers: [String: String] = [:]
-        for line in lines {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-        }
-        var body = data[end.upperBound...]
+        let (status, headers, end) = try head(data)
+        var body = data[end...]
         if let rawLength = headers["content-length"] {
             guard let length = Int(rawLength), length >= 0 else {
                 throw Malformed(description: "invalid Content-Length (\(rawLength))")
@@ -165,5 +156,107 @@ public enum HTTP1 {
             return (status, headers, try Gzip.decompress(Data(body)))
         }
         return (status, headers, Data(body))
+    }
+
+    /// A response's head: its status, its headers (names in lower case) and where its
+    /// body begins.
+    static func head(_ data: Data) throws -> (status: Int, headers: [String: String], body: Data.Index) {
+        guard let end = data.range(of: headEnd) else { throw Malformed(description: "no end to the response's head") }
+        let head = String(decoding: data[data.startIndex..<end.lowerBound], as: UTF8.self)
+        var lines = head.components(separatedBy: "\r\n")
+        let statusLine = lines.removeFirst().split(separator: " ", maxSplits: 2)
+        guard statusLine.count >= 2, statusLine[0].hasPrefix("HTTP/1."), let status = Int(statusLine[1]) else {
+            throw Malformed(description: "not an HTTP/1.1 status line")
+        }
+        var headers: [String: String] = [:]
+        for line in lines {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        return (status, headers, end.upperBound)
+    }
+
+    /// A response read as it arrives -> its status, its headers, and its body's lines
+    /// as they come: a stream of events, each handed over when its line is whole.
+    /// `read` gives the next bytes of the response, however they happen to be cut (in
+    /// the middle of the head, of a line, of a character), and none at its end.
+    /// `stopped` is told when whoever reads the lines stops before the end. A response
+    /// that says how long it is (or is compressed) is no stream: it is read to its end
+    /// and its lines handed over together, as `decode` reads it.
+    public static func lines(
+        headLimit: Int = 64 * 1024,
+        reading read: @escaping @Sendable () async throws -> Data,
+        stopped: (@Sendable () -> Void)? = nil
+    ) async throws -> (status: Int, headers: [String: String], lines: AsyncThrowingStream<String, Error>) {
+        var buffer = Data()
+        while buffer.range(of: headEnd) == nil {
+            guard buffer.count <= headLimit else { throw Malformed(description: "no end to the response's head") }
+            let more = try await read()
+            if more.isEmpty { break }
+            buffer.append(more)
+        }
+        let (status, headers, bodyStart) = try head(buffer)
+        if headers["content-length"] != nil || headers["content-encoding"] != nil {
+            return (status, headers, try await wholeLines(buffer, reading: read))
+        }
+        return (status, headers, arrivingLines(Data(buffer[bodyStart...]), reading: read, stopped: stopped))
+    }
+
+    /// The lines of a response that is no stream: the rest of it read, its body's lines
+    /// handed over together.
+    private static func wholeLines(
+        _ begun: Data, reading read: @escaping @Sendable () async throws -> Data
+    ) async throws -> AsyncThrowingStream<String, Error> {
+        var buffer = begun
+        while true {
+            let more = try await read()
+            if more.isEmpty { break }
+            buffer.append(more)
+        }
+        let lines = String(decoding: try decode(buffer).body, as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        return AsyncThrowingStream { c in
+            for line in lines { c.yield(String(line)) }
+            c.finish()
+        }
+    }
+
+    /// The lines of a body as it arrives, `first` being what of it came with the head.
+    private static func arrivingLines(
+        _ first: Data, reading read: @escaping @Sendable () async throws -> Data, stopped: (@Sendable () -> Void)?
+    ) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { c in
+            let task = Task {
+                var pending = first
+                // every whole line held, handed over; at the end, what is left too
+                func hand(last: Bool) {
+                    while let newline = pending.firstIndex(of: 0x0A) {
+                        var line = pending[pending.startIndex..<newline]
+                        if line.last == 0x0D { line = line.dropLast() }
+                        c.yield(String(decoding: line, as: UTF8.self))
+                        pending = Data(pending[pending.index(after: newline)...])
+                    }
+                    if last, !pending.isEmpty { c.yield(String(decoding: pending, as: UTF8.self)) }
+                }
+                do {
+                    hand(last: false)
+                    while true {
+                        try Task.checkCancellation()
+                        let more = try await read()
+                        if more.isEmpty { break }
+                        pending.append(more)
+                        hand(last: false)
+                    }
+                    hand(last: true)
+                    c.finish()
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { reason in
+                task.cancel()
+                if case .cancelled = reason { stopped?() }
+            }
+        }
     }
 }

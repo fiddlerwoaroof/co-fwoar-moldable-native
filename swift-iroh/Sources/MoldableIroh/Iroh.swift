@@ -409,6 +409,60 @@ public actor IrohExchange: HTTPExchange {
     }
 }
 
+extension IrohExchange {
+    /// A request whose answer is a stream of events (a question's answer), its lines
+    /// handed over as they arrive on the stream. A request none of which was sent — the
+    /// connection it would have gone on was stale — is made again on a new one; one
+    /// that may have reached the server never is (a question is not asked twice).
+    public func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>) {
+        var tries = 0
+        while true {
+            do {
+                return try await streamed(request)
+            } catch let failed as Failed {
+                if Task.isCancelled { throw CancellationError() }
+                tries += 1
+                if failed.epoch == epoch { await reset() }
+                if failed.sent || failed.error is Unreachable || tries >= 3 {
+                    if let unreachable = failed.error as? Unreachable { throw unreachable }
+                    throw Unreachable(description: "the server couldn't be reached over Iroh (\(failed.error))")
+                }
+            }
+        }
+    }
+
+    private func streamed(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>) {
+        let start = ContinuousClock.now
+        let seen = epoch
+        let conn: Connection
+        do { conn = try await connected() } catch { throw Failed(epoch: seen, sent: false, error: error) }
+        var sent = false
+        do {
+            let stream = try await conn.openBi()
+            sent = true
+            try await stream.send().writeAll(buf: HTTP1.encode(request))
+            try await stream.send().finish()
+            let recv = stream.recv()
+            let answer = try await HTTP1.lines(
+                reading: { try await recv.read(sizeLimit: 64 * 1024) },
+                // whoever was reading stopped: the server is told to stop sending
+                stopped: { Task { try? await recv.stop(errorCode: 0) } })
+            // (timed to the answer's head: the rest comes as the answer is made)
+            RequestLog.record(
+                RequestTiming(
+                    method: request.httpMethod ?? "GET", path: request.url?.path ?? "", status: answer.status,
+                    bytes: 0, total: RequestLog.since(start),
+                    server: RequestLog.serverTiming(answer.headers["server-timing"]),
+                    detail: RequestLog.detail(of: request)))
+            return (answer.status, answer.lines)
+        } catch let malformed as HTTP1.Malformed {
+            throw malformed
+        } catch {
+            throw Failed(epoch: seen, sent: sent, error: error)
+        }
+    }
+}
+
 public enum IrohTransport {
     /// A transport to a server over Iroh. No token: the server gives a paired
     /// device's requests its own, chosen by the endpoint the connection proves.
