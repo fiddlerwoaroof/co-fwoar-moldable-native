@@ -89,17 +89,21 @@
   "Take the composite components to draw with: {tag: EDN text}. One that does not
   read or check is left out, as the server's store leaves it out."
   [sources]
-  (swap! loaded assoc :library (ui/load-library sources))
+  (swap! loaded assoc :library (ui/load-library sources) :cache (ui/make-output-cache))
   nil)
 
 (defn- tree [source state]
-  (let [{:keys [snapshot library]} @loaded
+  (let [{:keys [snapshot library cache] :or {cache (ui/make-output-cache)}} @loaded
         {:keys [given around]} @application]
+    (when-not (:cache @loaded)
+      (swap! loaded assoc :cache cache))
     (around
      #(ui/panes snapshot (ui/parse source)
                 (merge (given snapshot)
-                       {:library library
-                        :state   (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})))))
+                       {:library     library
+                        :cache       cache
+                        :cap-version :local
+                        :state       (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})))))
 
 (defn ^:export panes
   "A UI document (its EDN text) in a state -> its pane tree, as an object."
