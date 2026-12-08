@@ -45,6 +45,7 @@ struct HoverPreviewText: View {
     @State private var resting: LinkSpot?
     @State private var shown: LinkSpot?
     @State private var inCard = false
+    @State private var onLink = false
     @State private var pending: Task<Void, Never>?
 
     /// Hover intent before a card shows, and the grace to travel from link to card (the
@@ -52,12 +53,13 @@ struct HoverPreviewText: View {
     static let showAfter = Duration.milliseconds(380)
     static let hideAfter = Duration.milliseconds(220)
 
-    /// The text, each presentation's link carrying its mark.
+    /// The text, each link carrying its mark (a presentation's for its card; any link
+    /// for the pointer over it).
     static func marked(_ text: AttributedString) -> Text {
         text.runs.reduce(Text("")) { out, run in
             if let figure = run.attributes[InlineFigureAttribute.self] { return out + figure.text }
             let piece = Text(AttributedString(text[run.range]))
-            guard let url = run.link, PresentationLink.presentation(in: url) != nil else { return out + piece }
+            guard let url = run.link else { return out + piece }
             return out + piece.customAttribute(LinkMark(url: url))
         }
     }
@@ -73,8 +75,13 @@ struct HoverPreviewText: View {
             .onPreferenceChange(LinkSpotsKey.self) { spots = $0 }
             .onContinuousHover { phase in
                 switch phase {
-                case .active(let at): rest(on: spots.first { $0.rect.insetBy(dx: -2, dy: -2).contains(at) })
-                case .ended: rest(on: nil)
+                case .active(let at):
+                    let spot = spots.first { $0.rect.insetBy(dx: -2, dy: -2).contains(at) }
+                    point(at: spot != nil)
+                    rest(on: spot.flatMap { PresentationLink.presentation(in: $0.url) == nil ? nil : $0 })
+                case .ended:
+                    point(at: false)
+                    rest(on: nil)
                 }
             }
             .popover(item: $shown, attachmentAnchor: .rect(.rect(shown?.rect ?? .zero)), arrowEdge: .bottom) { spot in
@@ -82,6 +89,21 @@ struct HoverPreviewText: View {
                     .onHover { inCard = $0 }
                     .presentationCompactAdaptation(.popover)
             }
+    }
+
+    /// The pointer over a link is a hand, as a link's is everywhere; off it, what text
+    /// that can be selected has. (Said at each move: the text's own cursor is an
+    /// I-beam over all of it, links included.)
+    func point(at link: Bool) {
+        #if os(macOS)
+        if link {
+            NSCursor.pointingHand.set()
+            onLink = true
+        } else if onLink {
+            NSCursor.iBeam.set()
+            onLink = false
+        }
+        #endif
     }
 
     @ViewBuilder func card(_ spot: LinkSpot) -> some View {
