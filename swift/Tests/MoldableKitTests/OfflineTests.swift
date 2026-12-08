@@ -71,6 +71,38 @@ final class OfflineTests: XCTestCase {
         XCTAssertFalse(session.arriving)
     }
 
+    func testALaunchBeginsFromTheFrameKept() async throws {
+        let server = Watched(try server())
+        let cache = OfflineCache(directory: dir)
+        // the first launch: nothing kept, the frame is the server's, and is kept
+        let first = Session(transport: server, core: try Core(), cache: cache)
+        let loaded = await first.loadFrame("own")
+        XCTAssertTrue(loaded)
+        let drawn = try XCTUnwrap(first.frameTree)
+        XCTAssertEqual(cache.frame("own")?.tree, drawn, "kept as it was drawn")
+
+        // the next: the frame is there before the server is asked for it
+        let second = Session(transport: server, core: try Core(), cache: cache)
+        var hadFrameWhenAsked: [Bool] = []
+        server.asked = { hadFrameWhenAsked.append(second.frameTree != nil) }
+        let again = await second.loadFrame("own")
+        XCTAssertTrue(again)
+        XCTAssertEqual(second.frameTree, drawn)
+        XCTAssertEqual(second.frame, drawn.source)
+        for _ in 0..<100 where hadFrameWhenAsked.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(hadFrameWhenAsked, [true], "the server is still asked, behind what is shown")
+
+        // and with the server out of reach it stands, with nothing said
+        let down = Flaky(server)
+        down.down = true
+        let third = Session(transport: down, core: try Core(), cache: cache)
+        let offline = await third.loadFrame("own")
+        XCTAssertTrue(offline)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(third.frameTree, drawn)
+        XCTAssertNil(third.notice)
+    }
+
     func testAUIIsReadFromTheCopyWhenTheServerIsOutOfReach() async throws {
         let server = try server()
         let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))

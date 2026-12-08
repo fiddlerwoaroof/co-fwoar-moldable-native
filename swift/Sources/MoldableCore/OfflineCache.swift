@@ -111,6 +111,23 @@ public final class OfflineCache: @unchecked Sendable {
     }
     public func saveSource(_ name: String, _ text: String) throws { try write(documentFile(name), Data(text.utf8)) }
 
+    /// A frame's pane tree as it was last drawn, and the version of the graph the copy
+    /// held then (nil where the copy had none): a launch shows it before anything is
+    /// asked, and without the server it stands while the copy's graph is that one.
+    public struct KeptFrame: Sendable {
+        public let tree: PaneTree
+        public let version: String?
+    }
+    public func frame(_ name: String) -> KeptFrame? {
+        guard let json = read(frameFile(name)).flatMap({ try? JSON.parse($0) }), let tree = json["tree"] else { return nil }
+        return KeptFrame(tree: PaneTree(tree), version: json["version"]?.string)
+    }
+    public func saveFrame(_ name: String, _ tree: PaneTree) throws {
+        let json: JSON = ["version": snapshotVersion.map(JSON.string) ?? .null, "tree": tree.json]
+        try write(frameFile(name), Data(json.serialized.utf8))
+    }
+    private func frameFile(_ name: String) -> String { "frames/" + safe(name) + ".json" }
+
     /// What an application keeps beside the UIs, by kind and key (the wiki's pages'
     /// texts: kind "texts", key a ref); a key is a file name, never a path.
     public func kept(_ kind: String, _ key: String) -> String? {

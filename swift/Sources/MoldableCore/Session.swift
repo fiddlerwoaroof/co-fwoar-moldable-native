@@ -382,24 +382,52 @@ extension Session {
     /// table, and its own pane tree to draw pages in. Its source is kept to read
     /// offline; when the server does not answer, the frame is drawn from the copy.
     /// -> whether there is a frame. Following a link tries again while there is none.
+    ///
+    /// The frame's tree is kept with the copy as it is drawn, and a launch begins from
+    /// the one kept: it is shown at once, without waiting on the server or on the core
+    /// (which draws the frame in a time that grows with the number of pages), and the
+    /// server's takes its place when it comes — in the background, so the first page
+    /// is asked for meanwhile.
     @discardableResult
     public func loadFrame(_ name: String) async -> Bool {
         frameName = name
+        if frameTree == nil, let kept = cache?.frame(name), kept.tree.source != nil {
+            frame = kept.tree.source
+            frameTree = kept.tree
+            Task { await self.drawFrame(name, kept: kept) }
+            return true
+        }
+        return await drawFrame(name, kept: nil)
+    }
+
+    /// The frame from the server, else — the server out of reach — from the copy: the
+    /// tree `kept` where it was drawn over the graph the copy still holds, else the
+    /// core's own drawing of it. What is drawn is kept for the next launch.
+    private func drawFrame(_ name: String, kept: OfflineCache.KeptFrame?) async -> Bool {
+        func show(_ made: PaneTree) {
+            // (the same tree again changes nothing: nothing is drawn again for it)
+            if frameTree != made {
+                frame = made.source
+                frameTree = made
+            }
+            if made != kept?.tree { try? cache?.saveFrame(name, made) }
+        }
         do {
             let made = try await transport.panes(name: name, state: [:])
             if let source = made.source { try? cache?.saveSource(name, source) }
             received?(name, made)
-            frame = made.source
-            frameTree = made
+            show(made)
             return true
         } catch {
+            if let kept, kept.version != nil, kept.version == cache?.snapshotVersion { return true }
             if hasGraph, let source = cache?.source(name), let made = try? core.panes(source: source) {
                 var made = made
                 made.source = source
-                frame = source
-                frameTree = made
+                show(made)
                 return true
             }
+            // (a tree kept over an older copy is better than none)
+            if kept != nil { return true }
             notice = "Couldn't load the window's frame (\(name)). \(plainly(error))"
             return false
         }

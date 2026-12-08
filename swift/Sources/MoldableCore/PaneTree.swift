@@ -31,6 +31,19 @@ public struct PaneTree: Hashable, Sendable {
         extras = (json.object ?? [:]).filter { !PaneTree.ownKeys.contains($0.key) }
     }
 
+    /// The tree as the server sends one: what `init` reads, to be kept and read again.
+    public var json: JSON {
+        var o = extras
+        o["title"] = .string(title)
+        if let root { o["root"] = root }
+        o["state"] = state
+        o["table"] = table
+        o["problems"] = .array(problems)
+        o["regions"] = .array(regions.map(JSON.string))
+        if let source { o["source"] = .string(source) }
+        return .object(o)
+    }
+
     /// Every object a presentation in the tree stands for, as the server is asked
     /// about it (a ref; a plain value with its mark), once each, in order.
     public var objects: [String] {
