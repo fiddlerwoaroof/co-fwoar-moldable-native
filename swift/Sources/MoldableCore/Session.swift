@@ -32,6 +32,9 @@ public final class Session {
     /// Told each tree the server sends (a UI's name, its tree): where an application
     /// keeps what came with it (`PaneTree.extras`), to draw it again offline.
     @ObservationIgnored public var received: ((String, PaneTree) -> Void)?
+    /// Fetching ahead what the shown tree reaches (`Ahead`): the application gives it
+    /// the candidates; with none, nothing is fetched ahead.
+    @ObservationIgnored public let ahead = Ahead()
 
     public internal(set) var uis: [UIEntry] = []
     public internal(set) var displayed: DisplayedScreen = .empty(DisplayedScreen.Empty()) {
@@ -346,27 +349,6 @@ public final class Session {
     }
 }
 
-extension Session {
-    /// Text on the platform's clipboard.
-    static func copy(_ text: String) {
-        #if canImport(AppKit)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #elseif canImport(UIKit)
-        UIPasteboard.general.string = text
-        #endif
-    }
-
-    /// An address outside the application, opened by the system (a browser, mail).
-    static func open(_ url: URL) {
-        #if canImport(AppKit)
-        NSWorkspace.shared.open(url)
-        #elseif canImport(UIKit)
-        UIApplication.shared.open(url)
-        #endif
-    }
-}
-
 // MARK: - The heading being read, and pointing
 
 extension Session {
@@ -454,35 +436,67 @@ extension Session {
             }
         }
         let start = ContinuousClock.now
+        let atHand = arriving ? showAtHand(name: name, state: state, scroll: scroll, since: start) : nil
         do {
             let tree = try await transport.panes(name: name, state: state)
             guard mine == generation else { return }
             let fetched = RequestLog.since(start)
             if let source = tree.source { try? cache?.saveSource(name, source) }
             received?(name, tree)
-            shown(name: name, tree, offline: false, scroll: scroll)
-            RequestLog.drawn(
-                name, state: state, fetch: fetched, total: RequestLog.since(start),
-                sinceTap: visit.map { RequestLog.since($0.started) })
-        } catch {
-            guard mine == generation else { return }
-            if hasGraph, let source = cache?.source(name) {
-                do {
-                    var tree = try core.panes(source: source, state: state)
-                    tree.source = source
-                    shown(name: name, tree, offline: true, scroll: scroll)
-                    RequestLog.drawn(
-                        name, state: state, fetch: nil, total: RequestLog.since(start),
-                        sinceTap: visit.map { RequestLog.since($0.started) })
-                    notice = offlineNotice(error)
-                } catch {
-                    notice = "Couldn't draw this from the offline copy. \(plainly(error))"
+            if let atHand {
+                // where the reader has scrolled to meanwhile is kept
+                if !atHand.sameDrawing(as: tree), case .document(let now) = displayed {
+                    shown(name: name, tree, offline: false, scroll: now.scroll)
                 }
             } else {
-                notice = "Couldn't show this. \(plainly(error))"
+                shown(name: name, tree, offline: false, scroll: scroll)
+                logDrawn(name, state, fetch: fetched, since: start)
             }
+            if arriving { ahead.begin(from: tree, shown: Ahead.key(name, state), in: self) }
+        } catch {
+            // (shown already, from what was fetched ahead: it stays)
+            guard mine == generation, atHand == nil else { return }
+            drawFromCopy(name: name, state: state, scroll: scroll, since: start, after: error)
             retry = onRetry
         }
+    }
+
+    /// Another screen gone to: what was fetched ahead of the one being left is dropped —
+    /// but for this one's tree, if it is there. It is shown at once (the server is still
+    /// asked: its answer takes the tree's place only where it differs) -> the tree, or nil.
+    private func showAtHand(name: String, state: JSON, scroll: ScreenScrollState, since start: ContinuousClock.Instant) -> PaneTree? {
+        guard let atHand = ahead.take(name: name, state: state) else { return nil }
+        shown(name: name, atHand, offline: false, scroll: scroll)
+        loading = false
+        arriving = false
+        logDrawn(name, state, fetch: 0, since: start)
+        return atHand
+    }
+
+    /// The server did not answer: the tree drawn by the core from the copy, where there
+    /// is one, and what went wrong said.
+    private func drawFromCopy(
+        name: String, state: JSON, scroll: ScreenScrollState, since start: ContinuousClock.Instant, after error: Error
+    ) {
+        guard hasGraph, let source = cache?.source(name) else {
+            notice = "Couldn't show this. \(plainly(error))"
+            return
+        }
+        do {
+            var tree = try core.panes(source: source, state: state)
+            tree.source = source
+            shown(name: name, tree, offline: true, scroll: scroll)
+            logDrawn(name, state, fetch: nil, since: start)
+            notice = offlineNotice(error)
+        } catch {
+            notice = "Couldn't draw this from the offline copy. \(plainly(error))"
+        }
+    }
+
+    private func logDrawn(_ name: String, _ state: JSON, fetch: Double?, since start: ContinuousClock.Instant) {
+        RequestLog.drawn(
+            name, state: state, fetch: fetch, total: RequestLog.since(start),
+            sinceTap: visit.map { RequestLog.since($0.started) })
     }
 
     /// A tree to show: its state taken, and its tested translators answered for the
