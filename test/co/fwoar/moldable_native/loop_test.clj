@@ -206,7 +206,8 @@
         (is (= "a" (held {"ask-model" "gone"})) "no longer offered")
         (is (= "a" (held {"other" "b"})))
         (is (= {"m/value" "ask-model"} (get (loop/prepare-sheet asking menu nil) "remember")))
-        (is (= {} (get sheet "remember")))))
+        (is (= {"year-menu/value" "note-year"} (get sheet "remember"))
+            "an accepting view's menu that names what it remembers is kept under that name")))
     (testing "give splices a pointed-at argument into the command at its 0-based index"
       (is (= ["meet" nil "accepted:word"] (loop/give ["meet"] 1 "accepted:word"))))
     (testing "parse-address and state-query handle anchors, external schemes, queries, and fragments"
