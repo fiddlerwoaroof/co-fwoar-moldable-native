@@ -72,17 +72,6 @@ extension FrameManager {
 
 // MARK: containers
 
-struct StackPane: View {
-    let pane: JSON
-    let ctx: PaneContext
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 /// Its children no wider than the width the document gives (a page's measure), and
 /// narrower where the box is: the core gives the length taken apart (`amount`, `unit`);
 /// a rem or an em is the body text's size, grown with it.
@@ -117,9 +106,15 @@ struct MeasurePane: View {
 struct RowPane: View {
     let pane: JSON
     let ctx: PaneContext
+
+    /// The row's layout: its children's shares of the width.
+    static func layout(_ pane: JSON, top: Bool) -> RatioRow {
+        RatioRow(weights: (pane["ratio"]?.array ?? []).compactMap(\.number), spacing: 14, top: top)
+    }
+
     var body: some View {
-        let weights = (pane["ratio"]?.array ?? []).compactMap(\.number)
-        RatioRow(weights: weights, spacing: 14, top: pane["align"]?.string != "stretch") {
+        let row = Self.layout(pane, top: pane["align"]?.string != "stretch")
+        row {
             ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
         }
     }

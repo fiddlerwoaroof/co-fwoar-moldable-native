@@ -85,6 +85,71 @@ public struct PaneTree: Hashable, Sendable {
     }
 }
 
+// MARK: - Panes kept: a tree drawn again is sent without the panes still held
+
+public extension PaneTree {
+    /// Under these keys of a pane there is no pane: what it was written with, a text's
+    /// tree (as the server's walk has it: `co.fwoar.moldable.ui/panes`).
+    private static let neverPanes: Set<String> = ["props", "doc", "table", "html"]
+
+    /// Every pane of the tree that says its token (a tree asked for with them), by its
+    /// uid: what a redraw tells the server it holds ({uid token}).
+    var held: [String: JSON] {
+        var out: [String: JSON] = [:]
+        func walk(_ x: JSON) {
+            switch x {
+            case .object(let o):
+                if let uid = o["uid"]?.string, o["token"]?.string != nil { out[uid] = x }
+                for (k, v) in o where !PaneTree.neverPanes.contains(k) { walk(v) }
+            case .array(let a): a.forEach(walk)
+            default: break
+            }
+        }
+        if let root { walk(root) }
+        return out
+    }
+
+    /// The tokens of the panes held ({uid token}), as the server is told them; nil for a
+    /// tree whose panes say none (the core's own, a server that gives none).
+    var tokens: JSON? {
+        let held = held
+        guard !held.isEmpty else { return nil }
+        return .object(held.compactMapValues { $0["token"] })
+    }
+
+    /// This tree with every pane the server left out (`{"uid" "token" "reuse": true}`:
+    /// one it was told is held) put back from `previous`, the tree that held it -> nil
+    /// where one is not there to put back (the whole tree is then asked for).
+    func reusing(_ previous: PaneTree?) -> PaneTree? {
+        guard let root else { return self }
+        let held = previous?.held ?? [:]
+        var missing = false
+        func put(_ x: JSON) -> JSON {
+            switch x {
+            case .object(let o):
+                if o["reuse"]?.bool == true, let uid = o["uid"]?.string {
+                    if let kept = held[uid], kept["token"] == o["token"] { return kept }
+                    missing = true
+                    return x
+                }
+                var out = o
+                for (k, v) in o where !PaneTree.neverPanes.contains(k) {
+                    switch v {
+                    case .object, .array: out[k] = put(v)
+                    default: break
+                    }
+                }
+                return .object(out)
+            case .array(let a): return .array(a.map(put))
+            default: return x
+            }
+        }
+        var out = self
+        out.root = put(root)
+        return missing ? nil : out
+    }
+}
+
 public extension PaneTree {
     /// This tree as a frame with `content`'s regions placed, as the browser places them:
     /// each region in the frame's empty `place` whose name is the region's,

@@ -29,6 +29,76 @@ final class Watched: Transport, @unchecked Sendable {
     func library() async throws -> [String: String] { try await inner.library() }
 }
 
+/// A server that says which tested translators apply (`answer`), or refuses to.
+final class Answering: Transport, @unchecked Sendable {
+    let inner: Transport
+    var answer: JSON = ["1": ["ada": true]]
+    var refuses = false
+    var asked: [(name: String, objects: [String])] = []
+    init(_ inner: Transport) { self.inner = inner }
+    func listing() async throws -> [UIEntry] { try await inner.listing() }
+    func panes(name: String, state: JSON) async throws -> PaneTree { try await inner.panes(name: name, state: state) }
+    func snapshot() async throws -> String { try await inner.snapshot() }
+    func library() async throws -> [String: String] { try await inner.library() }
+    func applicable(name: String, objects: [String]) async throws -> JSON? {
+        asked.append((name, objects))
+        if refuses { throw HTTPTransport.Refused(status: 403, message: "this capability does not allow reading the whole graph") }
+        return answer
+    }
+}
+
+/// A server that keeps output records: its trees' panes say their tokens, and one drawn
+/// again for a port that holds a pane is sent without it.
+final class Keeping: Transport, @unchecked Sendable {
+    var second = "two"
+    /// What each request said was held; how many whole trees were asked for.
+    var known: [JSON] = []
+    var whole = 0
+    /// Leaves out a pane nobody holds.
+    var lies = false
+
+    private func tree() -> JSON {
+        let b = second == "two" ? "b1" : "b2"
+        return [
+            "title": "Doc", "source": "{}",
+            "root": [
+                "tag": "stack", "kind": "container", "uid": "root", "token": second == "two" ? "r1" : "r2",
+                "children": [
+                    ["tag": "text", "kind": "text", "uid": "root.0", "token": "a1", "text": ["one"]],
+                    ["tag": "text", "kind": "text", "uid": "root.1", "token": .string(b), "text": [.string(second)]],
+                ],
+            ],
+        ]
+    }
+
+    func listing() async throws -> [UIEntry] { [UIEntry(name: "doc", title: "Doc")] }
+    func snapshot() async throws -> String { "{}" }
+    func library() async throws -> [String: String] { [:] }
+    func panes(name: String, state: JSON) async throws -> PaneTree {
+        whole += 1
+        known.append(.null)
+        return PaneTree(tree())
+    }
+    func panes(name: String, state: JSON, known held: JSON) async throws -> PaneTree {
+        known.append(held)
+        func strip(_ pane: JSON) -> JSON {
+            guard case .object(var o) = pane, let uid = o["uid"]?.string, let token = o["token"] else { return pane }
+            if held[uid] == token { return ["uid": .string(uid), "token": token, "reuse": true] }
+            if let children = o["children"]?.array { o["children"] = .array(children.map(strip)) }
+            return .object(o)
+        }
+        var out = tree()
+        if lies, case .object(var o) = out {
+            o["root"] = ["uid": "root", "token": "never", "reuse": true]
+            out = .object(o)
+        } else if case .object(var o) = out, let root = o["root"] {
+            o["root"] = strip(root)
+            out = .object(o)
+        }
+        return PaneTree(out)
+    }
+}
+
 /// Phase 3: reading without the server. The "server" here is the core over the
 /// fixtures (LocalTransport); the session under test keeps its own copy and its own
 /// core, which starts with no graph at all.
@@ -159,6 +229,8 @@ final class OfflineTests: XCTestCase {
 
         await session.sync()
         await session.show("own")
+        // (this server answers no such question — the tree is shown, then the copy asked)
+        await session.answering?.value
         XCTAssertEqual(session.tested, ["1": ["ada": true]], "only ada knows someone")
         XCTAssertEqual(session.pointerDoc("describe", on: ada), "Show whom they know")
         XCTAssertNotEqual(session.pointerDoc("describe", on: grace), "Show whom they know")
@@ -192,6 +264,93 @@ final class OfflineTests: XCTestCase {
         XCTAssertFalse(session.offline)
         XCTAssertNil(session.customModel(as: CustomBox.self))
         XCTAssertNil(weakBox, "custom screen model is released when another screen replaces it")
+    }
+
+    /// Online, the server says which tested translators apply — over the graph as it is
+    /// now — and not the copy, which may be older; the copy is asked only when the
+    /// server cannot be.
+    func testTestedTranslatorsAreAnsweredByTheServerWhenItCanBeAsked() async throws {
+        let server = Answering(try server())
+        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let ada: JSON = ["eid": 3, "type": "person", "title": "Ada Lovelace", "object": "ada", "ns": "person"]
+        let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
+
+        // with no copy at all (the session never synced) the server's answer is what applies
+        await session.show("own")
+        await session.answering?.value
+        XCTAssertFalse(session.hasGraph)
+        XCTAssertEqual(server.asked.last?.name, "own")
+        XCTAssertTrue(server.asked.last?.objects.contains("ada") == true, "asked about the objects shown")
+        XCTAssertEqual(session.tested, ["1": ["ada": true]])
+        XCTAssertEqual(session.pointerDoc("describe", on: ada), "Show whom they know")
+
+        // the server's graph has moved on from the copy: its answer stands, not the copy's
+        await session.sync()
+        server.answer = ["1": ["grace": true]]
+        await session.show("own")
+        await session.answering?.value
+        XCTAssertEqual(session.tested, ["1": ["grace": true]])
+        XCTAssertEqual(session.pointerDoc("describe", on: grace), "Show whom they know")
+        XCTAssertNotEqual(session.pointerDoc("describe", on: ada), "Show whom they know")
+
+        // the same UI drawn again keeps its answers until the server's come
+        server.answer = ["1": ["ada": true]]
+        await session.run(["clear-slot", "who"])
+        XCTAssertEqual(session.tested, ["1": ["grace": true]], "not emptied while the server is asked")
+        await session.answering?.value
+        XCTAssertEqual(session.tested, ["1": ["ada": true]])
+
+        // a server that refuses the question (a token that may not read the whole graph):
+        // the copy answers
+        server.refuses = true
+        await session.show("own")
+        await session.answering?.value
+        XCTAssertEqual(session.tested, ["1": ["ada": true]], "the copy's answer")
+    }
+
+    /// A tree drawn again is asked for with the tokens of the panes held, and the panes
+    /// the server leaves out are put back; a pane it cannot put back, and the whole tree
+    /// is asked for.
+    func testADrawingAgainKeepsThePanesTheServerLeavesOut() async throws {
+        let server = Keeping()
+        let session = Session(transport: server, core: try Core())
+        await session.show("doc")
+        XCTAssertEqual(server.known, [.null], "another screen: nothing of it is held")
+        XCTAssertEqual(session.tree?.root?.children.map { $0["text"] }, [["one"], ["two"]])
+
+        // drawn again: what is held is said, and what comes back left out is put back
+        server.second = "TWO"
+        await session.redraw()
+        XCTAssertEqual(server.known.last, ["root": "r1", "root.0": "a1", "root.1": "b1"])
+        XCTAssertEqual(session.tree?.root?.children.map { $0["text"] }, [["one"], ["TWO"]])
+        XCTAssertEqual(session.tree?.root?.children.map { $0["token"] }, ["a1", "b2"], "the pane kept, and the new one")
+        XCTAssertNil(session.notice)
+
+        // and again: the tokens are those of the tree as it now is
+        await session.redraw()
+        XCTAssertEqual(server.known.last, ["root": "r2", "root.0": "a1", "root.1": "b2"])
+        XCTAssertEqual(session.tree?.root?.children.map { $0["text"] }, [["one"], ["TWO"]])
+
+        // a pane left out that is not held (a server gone wrong): the whole tree, asked for plainly
+        server.lies = true
+        let before = server.whole
+        await session.redraw()
+        XCTAssertEqual(server.whole, before + 1)
+        XCTAssertEqual(session.tree?.root?.children.map { $0["text"] }, [["one"], ["TWO"]])
+        XCTAssertNil(session.notice)
+    }
+
+    func testPanesLeftOutArePutBackWhereverTheyAre() throws {
+        let kept: JSON = ["tag": "list", "kind": "view", "uid": "root.0.1", "token": "t", "items": [["item": "x"]]]
+        let before = PaneTree(["root": ["tag": "tiles", "kind": "container", "uid": "root", "token": "a", "items": [["pane": kept]]]])
+        XCTAssertEqual(before.tokens, ["root": "a", "root.0.1": "t"])
+        let stub: JSON = ["uid": "root.0.1", "token": "t", "reuse": true]
+        let again = PaneTree(["root": ["tag": "tiles", "kind": "container", "uid": "root", "token": "b", "items": [["pane": stub]]]])
+        XCTAssertEqual(again.reusing(before)?.root?["items"]?[0]?["pane"], kept, "a pane that is not a child")
+        XCTAssertNil(again.reusing(nil), "nothing to put it back from")
+        let stale: JSON = ["uid": "root.0.1", "token": "other", "reuse": true]
+        XCTAssertNil(PaneTree(["root": stale]).reusing(before), "held, but not that drawing of it")
+        XCTAssertNil(PaneTree(["root": ["tag": "stack", "kind": "container"]]).tokens, "a tree that says no tokens")
     }
 
     func testTheCacheKeepsWhatItIsGiven() throws {

@@ -9,6 +9,53 @@ import XCTest
 /// in them has a concrete view here.
 @MainActor
 final class ServerTests: XCTestCase {
+    /// A tree drawn again by a real server comes without the panes held, and with them
+    /// put back it is the tree the server draws whole; and the server says which tested
+    /// translators apply.
+    func testAServerLeavesOutThePanesHeld() async throws {
+        guard let address = ProcessInfo.processInfo.environment["MOLDABLE_SERVER"], let base = URL(string: address) else {
+            throw XCTSkip("set MOLDABLE_SERVER to a moldable server's address")
+        }
+        let transport = HTTPTransport(base: base, token: ProcessInfo.processInfo.environment["MOLDABLE_TOKEN"])
+        let names = try await transport.listing().map(\.name)
+        let name = try XCTUnwrap(names.first { $0 == "browse" } ?? names.first)
+        let first = try await transport.panes(name: name, state: [:])
+        let known = try XCTUnwrap(first.tokens, "\(name)'s panes say their tokens")
+        XCTAssertEqual(known["root"]?.string, first.root?["token"]?.string)
+
+        // nothing changed: the whole tree is one the port holds
+        let again = try await transport.panes(name: name, state: [:], known: known)
+        XCTAssertEqual(again.root?["reuse"], true, "the root is left out")
+        XCTAssertEqual(again.reusing(first), first)
+
+        // a slot changed: what reads it is sent, the rest left out, and put back it is
+        // the tree asked for whole
+        let slot = try XCTUnwrap(first.state.object?.keys.sorted().first, "\(name) has a slot")
+        let state: JSON = .object([slot: .slotValue("held")])
+        let whole = try await transport.panes(name: name, state: state)
+        let partial = try await transport.panes(name: name, state: state, known: known)
+        XCTAssertNotEqual(partial.root?["reuse"], true)
+        var left = 0
+        func count(_ x: JSON) {
+            if x["reuse"]?.bool == true { left += 1 }
+            x.object?.values.forEach(count)
+            x.array?.forEach(count)
+        }
+        if let root = partial.root { count(root) }
+        XCTAssertEqual(partial.reusing(first), whole)
+        print("held: \(known.object?.count ?? 0) panes of \(name); with \(slot) changed, \(left) left out")
+
+        // a tree asked for without tokens says none (what it always was)
+        var plain = transport
+        plain.keepsPanes = false
+        let untold = try await plain.panes(name: name, state: [:])
+        XCTAssertNil(untold.tokens)
+
+        // and the tested translators, asked of the server
+        let said = try await transport.applicable(name: name, objects: first.objects)
+        XCTAssertNotNil(said?.object, "an answer, by translator")
+    }
+
     func testEveryUIAServerOffersIsDrawn() async throws {
         guard let address = ProcessInfo.processInfo.environment["MOLDABLE_SERVER"], let base = URL(string: address) else {
             throw XCTSkip("set MOLDABLE_SERVER to a moldable server's address")
