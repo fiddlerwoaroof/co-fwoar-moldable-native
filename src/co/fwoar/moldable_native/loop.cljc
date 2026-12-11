@@ -94,6 +94,20 @@
   [table tested p context labels]
   (interact/pointer-doc (env table tested context labels) (presentation p) (and context (not= "command" context))))
 
+(defn enabled?
+  "May the command called `name` be run now (co.fwoar.moldable.interact/enabled?):
+  the session holds the operations it names (the table's \"ops\"), and its :when,
+  if it has one, was answered yes (`tested`'s \"commands\")?"
+  [table tested name]
+  (interact/enabled? (env table tested) name))
+
+(defn disabled
+  "The commands of the table that may not be run now, by name: what a port draws
+  disabled or not at all — a gadget, a menu's entry, a toolbar's item. (Their
+  translators already do not apply: `gesture` and `menu` leave them out.)"
+  [table tested]
+  (interact/disabled (env table tested)))
+
 (defn accept-prompt
   "What to say while an argument is wanted: pointed at (an object of `type`)."
   [prompt type]
@@ -156,17 +170,25 @@
     {\"confirming\" {\"question\" \"doc\" \"values\" [text ...]}}
         it says what to confirm (:confirm): asked of what it was given, before
         anything is done; yes runs it again with `confirmed-key` in `given`
+    {\"disabled\" {\"command\" \"doc\"}}
+        it does not apply now (`enabled?`: an operation the session lacks, a :when
+        that does not hold): it is not run, whatever named it
     {\"unknown\" name}
 
   and nothing run but in the first. `given` may hold \"depth\": the pane of a
-  drill-down the gesture was made in."
-  [table [name & supplied] given state]
+  drill-down the gesture was made in. `tested` is the server's answers (as
+  `gesture` takes them): without them a command that says :when is not enabled."
+  ([table command given state] (run table command given state nil))
+  ([table [name & supplied] given state tested]
   (if-let [cmd (get-in table ["commands" name])]
     (let [specs   (vec (get cmd "args"))
           doc     (or (get cmd "doc") name)
         missing (first (keep-indexed (fn [i [arg type]] (when (nil? (nth supplied i nil)) {"arg" arg "type" type "index" i}))
                                      specs))]
       (cond
+        (not (enabled? table tested name))
+        {"disabled" {"command" name "doc" doc}}
+
         (and (not (get given accepted-key)) (interact/needs-sheet? cmd supplied))
         {"asking" {"command" name "doc" doc
                    "args" (vec (for [[i [arg type]] (map-indexed vector specs)
@@ -195,7 +217,7 @@
                       [state []]
                       (get cmd "do"))]
           {"state" state' "changed" (not= state state') "effects" effects})))
-    {"unknown" name}))
+    {"unknown" name})))
 
 (defn accepted
   "What a command's sheet gave (`values`: {argument text}, what each of its fields

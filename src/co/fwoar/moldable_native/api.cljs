@@ -23,10 +23,16 @@
     menu(table, tested, presentation, context, labels)       the menu it raises
     pointerDoc(table, tested, presentation, context, labels) the line said while it is pointed at
     acceptPrompt(prompt, type)                               what to say while an argument is wanted
-    run(table, command, given, state)              what running a command does
-    applicable(source, objects)                    the document's tested translators
-                                                   answered for objects (refs), as
-                                                   the server's /api/ui-applicable
+    run(table, command, given, state, tested)      what running a command does (one
+                                                   that is not enabled is not run)
+    disabled(table, tested)                        the commands that may not be run
+                                                   now, by name: drawn disabled, or
+                                                   not at all
+    applicable(source, objects, state)             the document's tested translators
+                                                   answered for objects (refs) and,
+                                                   given the state, its commands
+                                                   that say :when — as the server's
+                                                   /api/ui-applicable
     address(table, frame, path)                    the command an address runs, by
                                                    the route table of the frame
                                                    (a UI document's EDN text)
@@ -193,9 +199,18 @@
   (loop/accept-prompt prompt type))
 
 (defn ^:export run
-  "JSON strings in, JSON out: what running a command does to the state."
-  [table command given state]
-  (out (loop/run (in table) (in command) (in (or given "{}")) (in (or state "{}")))))
+  "JSON strings in, JSON out: what running a command does to the state. `tested`:
+  the answers the port holds (as `gesture` takes them); a command that is not
+  enabled is not run ({\"disabled\" …})."
+  ([table command given state] (run table command given state nil))
+  ([table command given state tested]
+   (out (loop/run (in table) (in command) (in (or given "{}")) (in (or state "{}")) (in (or tested "{}"))))))
+
+(defn ^:export disabled
+  "JSON strings in, JSON out: the commands of the table that may not be run now,
+  by name (loop/disabled)."
+  [table tested]
+  (out (loop/disabled (in table) (in (or tested "{}")))))
 
 (defn ^:export accepted
   "JSON strings in, JSON out: what a command's sheet gave ({argument text}) -> the
@@ -234,9 +249,12 @@
 (defn ^:export applicable
   "A UI document (its EDN text) and the objects shown (refs, JSON) -> which of its
   tested translators apply to which ({id {ref answer}}), as JSON: what the server
-  answers, asked of the graph loaded here."
-  [source objects]
-  (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)) (:library @loaded))))
+  answers, asked of the graph loaded here. Given the state the UI is in (JSON),
+  also which of its commands that say :when apply (\"commands\")."
+  ([source objects] (applicable source objects nil))
+  ([source objects state]
+   (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)) (:library @loaded)
+                       (when (seq state) (in state))))))
 
 (defn ^:export inherit
   "JSON strings in, JSON out: a command table that inherits from another — the
@@ -305,6 +323,7 @@
              :pointerDoc pointer-doc
              :acceptPrompt accept-prompt
              :run          run
+             :disabled     disabled
              :accepted     accepted
              :prepareSheet prepare-sheet
              :give         give

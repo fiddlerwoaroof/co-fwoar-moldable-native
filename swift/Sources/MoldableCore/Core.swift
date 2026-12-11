@@ -193,9 +193,19 @@ public final class Core {
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
     /// or what it lacks — {"asking" {"command" "doc" "args"}} (a sheet of all its
     /// arguments), {"wanting" {"arg" "type" "index" "doc"}} (an object to point at),
-    /// {"confirming" {"question" "doc" "values"}} — or {"unknown" name}.
-    public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON) throws -> JSON {
-        try json("run", [table.serialized, command.serialized, given.serialized, state.serialized])
+    /// {"confirming" {"question" "doc" "values"}} — or {"unknown" name}; or, for a
+    /// command that is not enabled (an operation the session lacks, a `:when` that
+    /// does not hold by `tested`'s answers), {"disabled" {"command" "doc"}}.
+    public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON, tested: JSON = [:]) throws -> JSON {
+        try json(
+            "run", [table.serialized, command.serialized, given.serialized, state.serialized, tested.serialized])
+    }
+
+    /// The commands of a table that may not be run now, by name
+    /// (`co.fwoar.moldable-native.loop/disabled`): what a port draws disabled, or not
+    /// at all — a gadget, a menu's entry, a toolbar's item.
+    public func disabled(table: JSON, tested: JSON = [:]) throws -> Set<String> {
+        Set((try json("disabled", [table.serialized, tested.serialized]).array ?? []).compactMap(\.string))
     }
 
     /// What a command's sheet gave ({argument text}) -> the command to run again, as the

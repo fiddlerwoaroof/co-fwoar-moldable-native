@@ -286,3 +286,32 @@
         (is (= {"target" "/noted#ann:x" "address" "/noted#ann:x" "back" ["/a"] "forward" []} f1))
         (is (nil? (loop/history-step s0 {"op" "back"})))))))
 
+
+(deftest a-command-that-is-not-enabled-is-not-run
+  ;; ticket:47c5e005: the operations the session holds are the table's "ops"; a
+  ;; command's :when is answered with the tree ("tested"'s "commands")
+  (g/adapt! objects/adapter)
+  (let [t (-> (table)
+              (assoc-in ["commands" "pick" "ops"] ["edit"])
+              (assoc-in ["commands" "set-slot" "tested"] true))]
+    (testing "an operation the session lacks: no gesture runs it, no menu offers it, and it is not run"
+      (let [t (assoc t "ops" ["read"])]
+        (is (= ["open" "object"] (get (loop/gesture t {} grace "select") "command"))
+            "the document's translator does not apply: the global one does")
+        (is (not-any? #(= "pick" (first (get % "command"))) (loop/menu t {} grace)))
+        (is (= {"disabled" {"command" "pick" "doc" "Show whom they know"}}
+               (loop/run t ["pick" "object"] {"object" grace} {"who" "ada"} {})))
+        (is (some #{"pick"} (loop/disabled t {})))
+        (is (not (loop/enabled? t {} "pick")))))
+    (testing "held, or not said: it runs as it always did"
+      (is (= {"who" "grace"} (get (loop/run (assoc t "ops" ["edit" "read"]) ["pick" "object"] {"object" grace} {"who" "ada"} {}) "state")))
+      (is (= {"who" "grace"} (get (loop/run t ["pick" "object"] {"object" grace} {"who" "ada"}) "state"))))
+    (testing "a :when: enabled only where the answers say so"
+      (is (= {"disabled" {"command" "set-slot" "doc" "Put a value in a slot"}}
+             (loop/run t ["set-slot" "word" {"value" "lace"}] {} {})))
+      (is (= {"word" "=lace"}
+             (get (loop/run t ["set-slot" "word" {"value" "lace"}] {} {} {"commands" {"set-slot" true}}) "state")))
+      (is (= ["set-slot"] (filter #{"set-slot"} (loop/disabled t {}))))
+      (is (empty? (filter #{"set-slot"} (loop/disabled t {"commands" {"set-slot" true}})))))
+    (testing "a table that inherits keeps what the session may do"
+      (is (= ["read"] (get (loop/inherit {"ops" ["read"] "commands" {}} {"commands" {"x" {}}}) "ops"))))))
