@@ -203,6 +203,38 @@ final class PortTests: XCTestCase {
         XCTAssertEqual(s.state["who"], "grace")
     }
 
+    /// An object wanted can be named instead of pointed at: a sheet of the one field its
+    /// type has. Cancelled or left empty it is still pointed at; accepted, what it holds
+    /// answers the argument and the command runs.
+    func testAnObjectWantedIsNamedInASheet() async throws {
+        let s = try await session()
+        await s.show("own")
+        await s.run(["clear-slot", "who"])
+        await s.run(["pick"])
+        XCTAssertEqual(s.accepting, "person")
+        XCTAssertTrue(s.canNameWanted)
+        await s.nameWanted()
+        let asking = try XCTUnwrap(s.asking)
+        XCTAssertEqual(asking.fields.map(\.arg), ["who"])
+        XCTAssertEqual(asking.reads, ["who": "arg-0/value"])
+        XCTAssertEqual(asking.title, "Show whom they know: who")
+        let field = try XCTUnwrap(asking.tree?.root?.children.first?["gadget"])
+        XCTAssertEqual(field["strict"], true, "no view accepts a person here: the field that completes")
+        XCTAssertFalse(s.canNameWanted, "one sheet at a time")
+        s.cancelSheet()
+        XCTAssertEqual(s.accepting, "person", "cancelled: still to be pointed at")
+        await s.nameWanted()
+        await s.acceptSheet()
+        XCTAssertNil(s.asking)
+        XCTAssertEqual(s.accepting, "person", "left empty: still to be pointed at")
+        await s.nameWanted()
+        s.setLive("arg-0/value", "grace")
+        await s.acceptSheet()
+        XCTAssertNil(s.asking)
+        XCTAssertNil(s.wanted)
+        XCTAssertEqual(s.state["who"], "grace")
+    }
+
     /// A document's parts are presentations: what a gesture on each does is the table's
     /// (the framework's own translators), and the effects are done here.
     func testADocumentsPartsAreDoneWithByTheirTranslators() async throws {

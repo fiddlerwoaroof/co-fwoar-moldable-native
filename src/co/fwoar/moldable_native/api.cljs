@@ -203,6 +203,13 @@
   [table command values]
   (out (loop/accepted (in table) (in command) (in values))))
 
+(defn ^:export named
+  "JSON strings in, JSON out: what the sheet naming a wanted object gave
+  ({argument text}) -> the object to give the command, or null where it was left
+  empty."
+  [naming values]
+  (out (loop/named (in naming) (in values))))
+
 (defn ^:export prepare-sheet
   "JSON strings in, JSON out: sheet title, reads, initial live gadget state and what
   the port is to remember — given what it remembered ({name value}, or nothing)."
@@ -306,6 +313,7 @@
              :acceptPrompt accept-prompt
              :run          run
              :accepted     accepted
+             :named        named
              :prepareSheet prepare-sheet
              :give         give
              :acceptPanes  accept-panes

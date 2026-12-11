@@ -103,7 +103,8 @@
 (def ^:private own-components
   "Composites of the tests' own, beside the framework's: a view that :accepts a
   command (the own document's :note), asking with a field and a menu; a brief view
-  of a person, and a view of a plain value (a year)."
+  of a person, a view of a plain value (a year), and a view that accepts a type (a
+  place)."
   {"person-brief"
    (pr-str
     '{:doc      "a person, briefly: the year they were born"
@@ -133,7 +134,19 @@
                 :years  {:query [:find ?b :where [_ :person/born ?b]]}}
       :layout  [:stack
                 [:field {:as :word-field :label "word" :value [:prop :word]}]
-                [:menu {:as :year-menu :source :years :label "year" :remember "note-year"}]]})})
+                [:menu {:as :year-menu :source :years :label "year" :remember "note-year"}]]})
+   ;; a view that accepts a presentation type: how an argument that is a place is
+   ;; asked for in a sheet (a menu of the places there are)
+   "a-place"
+   (pr-str
+    '{:doc     "a place, chosen among those there are"
+      :accepts {:type :place}
+      :props   {:label {:type :string} :value {:type :string}}
+      :value   :picked
+      :sources {:places {:query [:find ?e :where [?e :entity/isa "place"]]}
+                :held   {:query [:find ?r :in $ ?r] :inputs [[:prop :value]]}
+                :picked {:from :chosen :relation :value}}
+      :layout  [:menu {:as :chosen :source :places :label [:prop :label] :initial :held}]})})
 
 (defn components
   "The composites the tests draw with: the framework's and the tests' own."

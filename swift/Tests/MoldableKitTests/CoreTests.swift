@@ -76,6 +76,18 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(made["root"]?["children"]?[1]?["gadget"]?["value"], "because")
         XCTAssertNil(made["root"]?["children"]?[1]?["gadget"]?["options"])
         XCTAssertEqual(try core.menu(table: table, on: grace).first?["label"], "Show whom they know")
+        // an argument of a type some view accepts (a place: a-place) is asked for by that
+        // view, its instance named for the argument
+        let going: JSON = ["doc": "Go", "args": [["arg": "from", "type": "place"], ["arg": "to", "type": "place"]]]
+        let places = try XCTUnwrap(try core.acceptPanes(command: "", supplied: [:], asking: going))
+        XCTAssertEqual(places["args"], ["from": "arg-0.chosen/value", "to": "arg-1.chosen/value"])
+        XCTAssertEqual(places["root"]?["children"]?[1]?["gadget"]?["class"], "option-pane")
+        // an object wanted says how to ask for it by name; what that sheet gives is the object
+        let wanting = try XCTUnwrap(try core.run(table: table, command: ["pick"], state: [:])["wanting"])
+        let naming = try XCTUnwrap(wanting["naming"])
+        XCTAssertEqual(naming["args"], [["arg": "who", "type": "person"]])
+        XCTAssertEqual(try core.named(naming: naming, values: ["who": " grace "]), ["object": "grace", "type": "person"])
+        XCTAssertNil(try core.named(naming: naming, values: ["who": ""]))
     }
 
     func testBoundArgAndSessionTransitionsAreTypedAndLossless() throws {

@@ -192,7 +192,8 @@ public final class Core {
 
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
     /// or what it lacks — {"asking" {"command" "doc" "args"}} (a sheet of all its
-    /// arguments), {"wanting" {"arg" "type" "index" "doc"}} (an object to point at),
+    /// arguments), {"wanting" {"arg" "type" "index" "doc" "naming"}} (an object to point
+    /// at, or to name in the sheet "naming" says to ask),
     /// {"confirming" {"question" "doc" "values"}} — or {"unknown" name}.
     public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON) throws -> JSON {
         try json("run", [table.serialized, command.serialized, given.serialized, state.serialized])
@@ -202,6 +203,14 @@ public final class Core {
     /// browser's command loop makes it.
     public func accepted(table: JSON, command: JSON, values: [String: String]) throws -> JSON {
         try json("accepted", [table.serialized, command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
+    }
+
+    /// What the sheet naming a wanted object gave ({argument text}; `naming` is what
+    /// the command loop said to ask) -> the object to give the command, or nil where
+    /// its field was left empty: it is still to be pointed at.
+    public func named(naming: JSON, values: [String: String]) throws -> JSON? {
+        let object = try json("named", [naming.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
+        return object.isNull ? nil : object
     }
 
     /// Prepare a sheet's title, `reads` ({arg live-name}), initial `live` gadget state —
