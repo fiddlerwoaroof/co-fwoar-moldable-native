@@ -320,10 +320,21 @@ struct ListPane: View {
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    HStack(spacing: 6) {
-                        Cell(cell: item["item"] ?? .null, ctx: ctx)
-                        if let note = item["note"]?.array {
-                            Text(note.map(\.text).joined(separator: " · ")).foregroundStyle(.secondary).font(.callout)
+                    // an item shown by a view of its type (the list's :view) is that
+                    // view's pane; its note is under it
+                    if let view = item["pane"] {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ctx.draw(view).frame(maxWidth: .infinity, alignment: .leading)
+                            if let note = item["note"]?.array {
+                                Text(note.map(\.text).joined(separator: " · ")).foregroundStyle(.secondary).font(.callout)
+                            }
+                        }
+                    } else {
+                        HStack(spacing: 6) {
+                            Cell(cell: item["item"] ?? .null, ctx: ctx)
+                            if let note = item["note"]?.array {
+                                Text(note.map(\.text).joined(separator: " · ")).foregroundStyle(.secondary).font(.callout)
+                            }
                         }
                     }
                 }

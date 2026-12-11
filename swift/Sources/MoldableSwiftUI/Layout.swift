@@ -18,7 +18,8 @@ extension FrameManager {
     }
 }
 
-/// Children as tiles of one width, as many to a line as there is room for.
+/// Children as tiles of one width, as many to a line as there is room for; before
+/// them a tile for each object of its source ("items"), by a view of its type.
 struct TilesPane: View {
     let pane: JSON
     let ctx: PaneContext
@@ -36,6 +37,12 @@ struct TilesPane: View {
     var body: some View {
         let least = Self.least(pane["size"]?.string) * em
         LazyVGrid(columns: [GridItem(.adaptive(minimum: least), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 14) {
+            ForEach(Array((pane["items"]?.array ?? []).enumerated()), id: \.offset) { _, item in
+                Group {
+                    if let view = item["pane"] { ctx.draw(view) } else { Cell(cell: item["item"] ?? .null, ctx: ctx) }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
             ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in
                 ctx.draw(child).frame(maxWidth: .infinity, alignment: .topLeading)
             }
