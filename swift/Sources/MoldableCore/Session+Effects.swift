@@ -19,6 +19,10 @@ extension Session {
             }
         case "describe":
             if let arg = args.first, await describe(arg) { return false }
+        case "palette":
+            // every command by name: the port shows the list (`paletteOpen`)
+            openPalette()
+            return false
         case "moldable/explore":
             // where the application explores an object, by its route table
             if let object = args.first?.text, !object.isEmpty, frame != nil {

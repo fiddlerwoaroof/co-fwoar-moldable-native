@@ -192,12 +192,26 @@ public final class Core {
 
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
     /// or what it lacks — {"asking" {"command" "doc" "args"}} (a sheet of all its
-    /// arguments), {"wanting" {"arg" "type" "index" "doc" "naming"}} (an object to point
-    /// at, or to name in the sheet "naming" says to ask),
+    /// arguments), {"wanting" {"arg" "type" "index" "doc" "naming" ["default"]}} (an
+    /// object to point at, or to name in the sheet "naming" says to ask; "default": the
+    /// presentation last pointed at that fits, to offer),
     /// {"confirming" {"question" "doc" "values"}} — or {"unknown" name}.
     public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON) throws -> JSON {
         try json("run", [table.serialized, command.serialized, given.serialized, state.serialized])
     }
+
+    /// Every command of `table` offered by name, narrowed to what was typed (`text`:
+    /// every word of it in the command's name, what it does or its label) ->
+    /// [{"command" "doc" ["key"] "args"}], the first what accepting the text runs: what
+    /// a palette lists, as the browser's does (its keys read in Apple's signs).
+    public func palette(table: JSON, text: String = "") throws -> [JSON] {
+        try json("palette", [table.serialized, text, true]).array ?? []
+    }
+
+    /// The history of presentations as the core holds it: what was last pointed at —
+    /// what a command was run on, what answered an argument — the newest first. `run`
+    /// keeps it, and offers an object a command lacks from it ("wanting"'s "default").
+    public func presented() throws -> [JSON] { try json("presented", []).array ?? [] }
 
     /// What a command's sheet gave ({argument text}) -> the command to run again, as the
     /// browser's command loop makes it.

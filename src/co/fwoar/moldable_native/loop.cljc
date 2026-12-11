@@ -139,6 +139,38 @@
 
 (def ^:private shown-value interact/shown-value)
 
+;; The history of presentations (co.fwoar.moldable.interact): what was last
+;; pointed at, the newest first, JSON-shaped as a pane gives a presentation. The
+;; loop is a function, so whoever calls it holds the history (the core:
+;; co.fwoar.moldable-native.api) and hands it to `run` in `given`.
+
+(def history-key
+  "The key of `given` holding the history of presentations: what an object a
+  command lacks is offered from."
+  "moldable/history")
+
+(defn pointed
+  "`history` after `command` is run with `given`: every presentation the command
+  holds — one it names in `given` (a translator's \"object\", a drop's \"target\",
+  an argument answered by pointing), or one given as itself (an object named in a
+  sheet) — was pointed at, and is now the newest: the first argument last, so it is
+  the first. A value (`{\"value\" text}`) is typed, not pointed at."
+  [history [_ & supplied] given]
+  (reduce interact/remember
+          (vec history)
+          (reverse (for [v supplied
+                         :let [p (cond (string? v) (get given v) (map? v) v)]
+                         :when (and (map? p) (contains? p "object"))]
+                     p))))
+
+(defn palette
+  "Every command of `table` offered by name, narrowed to what was typed ->
+  [{\"command\" \"doc\" [\"key\"] \"args\"} ...], the first what accepting the
+  text runs (interact/palette: the browser's palette lists the same). `apple?`:
+  whether the key is read in Apple's signs."
+  [table text apple?]
+  (interact/palette table text apple?))
+
 (defn run
   "Run a command `[name arg ...]` from `table` on `state`, as the browser's command
   loop runs it. An argument is a name in `given` (a translator's \"object\" is the
@@ -151,10 +183,13 @@
         asked for in one sheet — the view that :accepts the command, else a field
         for each — holding what it already has (\"value\"); the host runs
         (`accepted`) what the sheet gave, once
-    {\"wanting\" {\"arg\" \"type\" \"index\" \"doc\" \"naming\"}}
+    {\"wanting\" {\"arg\" \"type\" \"index\" \"doc\" \"naming\" [\"default\"]}}
         it lacks an object: it is pointed at — or named instead, in the sheet
         \"naming\" says to ask (as \"asking\": one field, the argument's); what
-        that sheet gives is the object (`named`), given as one pointed at is
+        that sheet gives is the object (`named`), given as one pointed at is.
+        \"default\": the presentation last pointed at that fits (of the history
+        `given` holds under `history-key`), to offer — given as one pointed at
+        is, where the person takes it
     {\"confirming\" {\"question\" \"doc\" \"values\" [text ...]}}
         it says what to confirm (:confirm): asked of what it was given, before
         anything is done; yes runs it again with `confirmed-key` in `given`
@@ -166,13 +201,19 @@
   (if-let [cmd (get-in table ["commands" name])]
     (let [specs   (vec (get cmd "args"))
           doc     (or (get cmd "doc") name)
+          history (get given history-key)
+          ;; what its arguments already are: not proposed for another of them
+          taken   (for [v supplied :let [p (when (string? v) (get given v))] :when (map? p)] p)
+          proposed (interact/default-args table history specs (vec supplied))
         missing (first (keep-indexed (fn [i [arg type]] (when (nil? (nth supplied i nil)) {"arg" arg "type" type "index" i}))
                                      specs))]
       (cond
         (and (not (get given accepted-key)) (interact/needs-sheet? cmd supplied))
         {"asking" {"command" name "doc" doc
                    "args" (vec (for [[i [arg type kind]] (map-indexed vector specs)
-                                     :let [v (shown-value given type (nth supplied i nil))]]
+                                     :let [v (or (shown-value given type (nth supplied i nil))
+                                                 ;; an object it lacks: the last pointed at that fits
+                                                 (get proposed arg))]]
                                  ;; "is": the kind of value it says it is — asked for
                                  ;; through the view that :edits that kind
                                  (cond-> {"arg" arg "type" type}
@@ -180,8 +221,10 @@
                                    kind      (assoc "is" kind))))}}
 
         missing
-        {"wanting" (assoc missing "doc" doc
-                          "naming" (interact/naming doc (get missing "arg") (get missing "type")))}
+        {"wanting" (let [default (interact/default-object table history (get missing "type") taken)]
+                     (cond-> (assoc missing "doc" doc
+                                    "naming" (interact/naming doc (get missing "arg") (get missing "type")))
+                       default (assoc "default" default)))}
 
         (and (get cmd "confirm") (not (get given confirmed-key)))
         {"confirming" {"question" (get cmd "confirm") "doc" doc

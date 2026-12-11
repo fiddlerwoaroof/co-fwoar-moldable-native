@@ -77,6 +77,16 @@ public struct Wanted: Equatable, Sendable {
     /// What to ask in a sheet to have the object named instead of pointed at (the
     /// command loop's: one field, the argument's), or nil for a value.
     var naming: JSON?
+    /// The presentation last pointed at that can be what is wanted (the command loop's
+    /// "default", from its history of presentations), or nil: offered, and given as
+    /// one pointed at is only when the person takes it (`takeOffered`).
+    public var offered: JSON?
+
+    /// What the object offered is called: its title, else its ref.
+    public var offeredTitle: String? {
+        guard let offered else { return nil }
+        return offered["title"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? offered["object"]?.string
+    }
 
     /// Whether it is a plain value (asked for in a sheet) rather than an object
     /// (pointed at).
@@ -193,7 +203,8 @@ extension Session {
         let prompt = type == "any" ? "\(doc): \(arg)" : ((try? core.acceptPrompt("\(doc): \(arg)", type: type)) ?? doc)
         wanted = Wanted(
             command: command, given: given, arg: arg, type: type, index: Int(wanting["index"]?.number ?? 0),
-            doc: doc, prompt: prompt, fromAddress: fromAddress, naming: type == "any" ? nil : wanting["naming"])
+            doc: doc, prompt: prompt, fromAddress: fromAddress, naming: type == "any" ? nil : wanting["naming"],
+            offered: type == "any" ? nil : wanting["default"])
         answers = [:]
         notice = nil
     }
@@ -203,6 +214,48 @@ extension Session {
         guard let wanted, !wanted.isValue else { return }
         let key = "accepted:\(wanted.arg)"
         await give(.string(key), given: wanted.given.merging([key: object]) { _, new in new })
+    }
+
+    /// The object offered for the argument wanted — the last pointed at that fits — is
+    /// taken: it answers the argument as one pointed at does.
+    public func takeOffered() async {
+        guard let offered = wanted?.offered else { return }
+        await answer(offered)
+    }
+
+    /// The palette is opened: every command by name (the effect of `command-palette`).
+    /// Not while an object is pointed at or a sheet is asking.
+    func openPalette() {
+        guard wanted == nil, asking == nil, confirming == nil else { return }
+        paletteOpen = true
+    }
+
+    /// The palette is closed with nothing chosen.
+    public func closePalette() { paletteOpen = false }
+
+    /// What the palette lists for what was typed: the commands of the table in force
+    /// offered by name, as the command loop finds them (the first is what accepting the
+    /// text runs).
+    public func paletteEntries(_ text: String = "") -> [JSON] {
+        guard let table = commandTable else { return [] }
+        return (try? core.palette(table: table, text: text)) ?? []
+    }
+
+    /// A command chosen in the palette: the palette closes and the command is run with
+    /// nothing given, as its menu item or its key would run it — what it lacks is asked
+    /// for as any command's is.
+    public func runFromPalette(_ name: String) async {
+        paletteOpen = false
+        await run([.string(name)])
+    }
+
+    /// The palette's text accepted: the first command it finds is run; with nothing
+    /// typed, or nothing found, nothing is.
+    public func acceptPalette(_ text: String) async {
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty,
+            let name = paletteEntries(text).first?["command"]?.string
+        else { return }
+        await runFromPalette(name)
     }
 
     /// Whether the object wanted can be named in a sheet instead of pointed at.

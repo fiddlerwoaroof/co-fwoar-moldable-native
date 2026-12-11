@@ -192,10 +192,35 @@
   [prompt type]
   (loop/accept-prompt prompt type))
 
+(defonce ^{:private true
+           :doc "The history of presentations: what was last pointed at, the newest first
+  (loop/pointed). The loop's state, kept here for as long as the core runs: every
+  frame of the port shares it, and no port keeps one."}
+  presented (atom []))
+
 (defn ^:export run
-  "JSON strings in, JSON out: what running a command does to the state."
+  "JSON strings in, JSON out: what running a command does to the state. What the
+  command was pointed at with (the presentations `given` holds for it) joins the
+  history of presentations, and an object it lacks is offered from it
+  (\"wanting\"'s \"default\"; a sheet's field proposed)."
   [table command given state]
-  (out (loop/run (in table) (in command) (in (or given "{}")) (in (or state "{}")))))
+  (let [command (in command)
+        given   (in (or given "{}"))]
+    (swap! presented loop/pointed command given)
+    (out (loop/run (in table) command (assoc given loop/history-key @presented) (in (or state "{}"))))))
+
+(defn ^:export palette
+  "The command table (JSON) and what was typed -> the commands offered by name
+  that it finds, as JSON ([{\"command\" \"doc\" [\"key\"] \"args\"} ...]): what
+  a port's palette lists. `apple`: whether keys read in Apple's signs."
+  [table text apple]
+  (out (loop/palette (in table) (or text "") (boolean apple))))
+
+(defn ^:export presented-history
+  "The history of presentations as it stands (JSON, the newest first): for a
+  port's tests, and a port that shows it."
+  []
+  (out @presented))
 
 (defn ^:export accepted
   "JSON strings in, JSON out: what a command's sheet gave ({argument text}) -> the
@@ -323,6 +348,8 @@
              :pointerDoc pointer-doc
              :acceptPrompt accept-prompt
              :run          run
+             :palette      palette
+             :presented    presented-history
              :accepted     accepted
              :named        named
              :prepareSheet prepare-sheet

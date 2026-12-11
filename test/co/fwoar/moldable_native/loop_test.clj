@@ -119,6 +119,38 @@
     (testing "an unknown command"
       (is (= {"unknown" "nope"} (loop/run t ["nope"] {} {}))))))
 
+(deftest the-palette-and-the-history-of-presentations
+  (g/adapt! objects/adapter)
+  (let [t (table)]
+    (testing "the palette lists what the browser's lists: the commands offered by name, narrowed by what is typed"
+      (let [all (loop/palette t "" false)]
+        (is (some #(= "pick" (get % "command")) all))
+        (is (some #(= "show-home" (get % "command")) all))
+        (is (not-any? #(#{"sheet-accept" "set-slot" "command-palette" "palette-run"} (get % "command")) all))
+        (is (= ["pick"] (map #(get % "command") (loop/palette t "whom they know" false))))
+        (is (= "⇧⌘H" (get (first (loop/palette t "show-home" true)) "key")))
+        (is (= "Ctrl+Shift+H" (get (first (loop/palette t "show-home" false)) "key")))))
+    (testing "the command of the palette is in the table, and leaves its effect to the port"
+      (is (= {"state" {} "changed" false "effects" [["palette"]]} (loop/run t ["command-palette"] {} {}))))
+    (testing "what a command was pointed at with joins the history, the newest first"
+      (let [h (-> [] (loop/pointed ["open" "object"] {"object" london}) (loop/pointed ["pick" "object"] {"object" grace}))]
+        (is (= [grace london] h))
+        (is (= [london grace] (loop/pointed h ["open" "object"] {"object" london})) "pointed at again: it moves up, once")
+        (is (= h (loop/pointed h ["pick"] {})) "a command that names nothing pointed at adds nothing")
+        (is (= h (loop/pointed h ["show-ui" {"value" "x"}] {})))
+        (is (= [{"object" "ada" "type" "person"} grace london] (loop/pointed h ["pick" {"object" "ada" "type" "person"}] {}))
+            "an object named in a sheet is given as itself")
+        (testing "an object a command lacks is offered the last of them that fits its type"
+          (is (= grace (get-in (loop/run t ["pick"] {loop/history-key h} {}) ["wanting" "default"])))
+          (is (= london (get-in (loop/run t ["open"] {loop/history-key (loop/pointed h ["open" "object"] {"object" london})} {})
+                                ["wanting" "default"]))
+              "any entity fits an entity: the newest")
+          (is (nil? (get-in (loop/run t ["pick"] {loop/history-key [london]} {}) ["wanting" "default"]))
+              "a place is no person")
+          (is (not (contains? (get (loop/run t ["pick"] {} {}) "wanting") "default")) "no history: none")
+          (is (= {"who" "grace"} (get (loop/run t ["pick" "default"] {"default" grace loop/history-key h} {}) "state"))
+              "taken, it is given as one pointed at is"))))))
+
 (deftest a-value-that-says-its-kind-is-asked-for-through-the-view-that-edits-it
   (g/adapt! objects/adapter)
   (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}

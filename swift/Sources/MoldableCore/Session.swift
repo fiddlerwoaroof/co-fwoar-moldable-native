@@ -110,6 +110,9 @@ public final class Session {
     public internal(set) var live: [String: String] = [:]
     /// The question a command asks before it runs (its :confirm), or nil.
     public internal(set) var confirming: Confirming?
+    /// Whether the palette — every command by name — is open (`openPalette`): the port
+    /// shows what `paletteEntries` lists, and runs what is chosen (`runFromPalette`).
+    public internal(set) var paletteOpen = false
     /// The server being asked which tested translators apply to what is shown: `tested`
     /// is its answer once this ends (nothing shown waits on it).
     @ObservationIgnored public internal(set) var answering: Task<Void, Never>?
