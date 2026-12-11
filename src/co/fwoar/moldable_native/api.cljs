@@ -218,6 +218,13 @@
   [table command values]
   (out (loop/accepted (in table) (in command) (in values))))
 
+(defn ^:export named
+  "JSON strings in, JSON out: what the sheet naming a wanted object gave
+  ({argument text}) -> the object to give the command, or null where it was left
+  empty."
+  [naming values]
+  (out (loop/named (in naming) (in values))))
+
 (defn ^:export prepare-sheet
   "JSON strings in, JSON out: sheet title, reads, initial live gadget state and what
   the port is to remember — given what it remembered ({name value}, or nothing)."
@@ -245,6 +252,17 @@
      (out (around #(ui/accept-panes snapshot library command (in (or supplied "{}"))
                                     (cond-> (given snapshot)
                                       (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc)))))))))
+
+(defn ^:export edit-panes
+  "The view that :edits a kind of value, drawn over the graph loaded here as a
+  pane tree -> JSON ({...the tree \"title\" \"value\"}: the live name the edited
+  value is read under), or null where no view a port can draw edits that kind.
+  `value` is the value as it stands, as written (or nothing)."
+  ([kind] (edit-panes kind nil))
+  ([kind value]
+   (let [{:keys [snapshot library]} @loaded
+         {:keys [given around]} @application]
+     (out (around #(ui/edit-panes snapshot library kind (not-empty value) (given snapshot)))))))
 
 (defn ^:export applicable
   "A UI document (its EDN text) and the objects shown (refs, JSON) -> which of its
@@ -325,9 +343,11 @@
              :run          run
              :disabled     disabled
              :accepted     accepted
+             :named        named
              :prepareSheet prepare-sheet
              :give         give
              :acceptPanes  accept-panes
+             :editPanes    edit-panes
              :applicable   applicable
              :inherit      inherit
              :address      address

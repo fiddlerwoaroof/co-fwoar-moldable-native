@@ -192,7 +192,8 @@ public final class Core {
 
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
     /// or what it lacks — {"asking" {"command" "doc" "args"}} (a sheet of all its
-    /// arguments), {"wanting" {"arg" "type" "index" "doc"}} (an object to point at),
+    /// arguments), {"wanting" {"arg" "type" "index" "doc" "naming"}} (an object to point
+    /// at, or to name in the sheet "naming" says to ask),
     /// {"confirming" {"question" "doc" "values"}} — or {"unknown" name}; or, for a
     /// command that is not enabled (an operation the session lacks, a `:when` that
     /// does not hold by `tested`'s answers), {"disabled" {"command" "doc"}}.
@@ -212,6 +213,14 @@ public final class Core {
     /// browser's command loop makes it.
     public func accepted(table: JSON, command: JSON, values: [String: String]) throws -> JSON {
         try json("accepted", [table.serialized, command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
+    }
+
+    /// What the sheet naming a wanted object gave ({argument text}; `naming` is what
+    /// the command loop said to ask) -> the object to give the command, or nil where
+    /// its field was left empty: it is still to be pointed at.
+    public func named(naming: JSON, values: [String: String]) throws -> JSON? {
+        let object = try json("named", [naming.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
+        return object.isNull ? nil : object
     }
 
     /// Prepare a sheet's title, `reads` ({arg live-name}), initial `live` gadget state —
@@ -262,12 +271,23 @@ public final class Core {
         return tree.isNull ? nil : tree
     }
 
-    /// A command's signature as the sheet's maker takes it — [[argument, type] ...] —
-    /// from what the command loop said it lacks ({"args" [{"arg" "type"}]}); nil where
-    /// there is none.
+    /// The view that :edits a kind of value, drawn over the graph loaded here: its pane
+    /// tree with "title" and "value" (the live name the edited value is read under), or
+    /// nil where no view a port can draw edits that kind. `value` is the value as it
+    /// stands, as written.
+    public func editPanes(kind: String, value: String? = nil) throws -> JSON? {
+        let tree = try json("editPanes", value.map { [kind, $0] } ?? [kind])
+        return tree.isNull ? nil : tree
+    }
+
+    /// A command's signature as the sheet's maker takes it — [[argument, type] ...], a
+    /// value that says its kind as [argument, "any", kind] (it is asked for through the
+    /// view that :edits that kind) — from what the command loop said it lacks
+    /// ({"args" [{"arg" "type" "is"}]}); nil where there is none.
     public static func specs(of asking: JSON?) -> JSON? {
         let specs: [JSON] = (asking?["args"]?.array ?? []).compactMap { field in
             guard let arg = field["arg"]?.string, let type = field["type"]?.string else { return nil }
+            if let kind = field["is"]?.string { return .array([.string(arg), .string(type), .string(kind)]) }
             return .array([.string(arg), .string(type)])
         }
         return specs.isEmpty ? nil : .array(specs)

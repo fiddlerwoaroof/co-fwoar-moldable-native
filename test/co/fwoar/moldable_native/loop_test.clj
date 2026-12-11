@@ -86,8 +86,21 @@
              (loop/run t ["set-slot" "word"] {} {})))
       (is (= "lace" (get-in (loop/run t ["note" {"value" "lace"}] {} {}) ["asking" "args" 0 "value"])))
       (is (= "=lace" (get-in (loop/run t ["note" {"value" "=lace"}] {} {}) ["asking" "args" 0 "value"])))
-      (is (= {"arg" "who" "type" "person" "index" 0 "doc" "Show whom they know"}
+      (is (= {"arg" "who" "type" "person" "index" 0 "doc" "Show whom they know"
+              "naming" {"command" "" "doc" "Show whom they know: who" "args" [{"arg" "who" "type" "person"}]}}
              (get (loop/run t ["pick"] {} {}) "wanting"))))
+    (testing "an object wanted is named instead of pointed at: a sheet of its one field, whose
+              answer is the object, given as one pointed at is"
+      (let [naming (get-in (loop/run t ["pick"] {} {}) ["wanting" "naming"])
+            object (loop/named naming {"who" " grace "})]
+        (is (= {"object" "grace" "type" "person"} object))
+        (is (nil? (loop/named naming {"who" "  "})) "left empty: still to be pointed at")
+        (is (nil? (loop/named naming {})))
+        (is (= {"state" {"who" "grace"} "changed" true "effects" []}
+               (loop/run t (loop/give ["pick"] 0 object) {} {"who" "ada"})))
+        (is (= {"state" {"who" "object"} "changed" true "effects" []}
+               (loop/run t (loop/give ["pick"] 0 (loop/named naming {"who" "object"})) {"object" grace} {"who" "ada"}))
+            "an object whose ref is a name of what the command was given is still that object")))
     (testing "what the sheet gave is the command again: a value tagged, asked once"
       (let [again (loop/accepted t ["set-slot" "word"] {"slot" "word" "value" "lace"})]
         (is (= ["set-slot" "word" {"value" "lace"}] again) "a slot named is not a value: it is kept as typed")
@@ -106,6 +119,39 @@
     (testing "an unknown command"
       (is (= {"unknown" "nope"} (loop/run t ["nope"] {} {}))))))
 
+(deftest a-value-that-says-its-kind-is-asked-for-through-the-view-that-edits-it
+  (g/adapt! objects/adapter)
+  (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}
+        lib   (assoc (#'conformance/library)
+                     :prose-editor {:doc "prose, in a box of several lines" :edits "prose" :title "Prose"
+                                    :props {:value {:type :string}}
+                                    :value :edited
+                                    :sources {:edited {:from :box :relation :value}}
+                                    :layout [:field {:as :box :lines 4 :value [:prop :value]}]})
+        t     {"commands" {"jot" {"doc" "Jot it" "args" [["title" "any"] ["text" "any" "prose"]] "sheet" true
+                                  "do" [["set" "word" "text"]]}}}
+        asking (get (loop/run t ["jot" {"value" "a title"} {"value" "as it was"}] {} {}) "asking")
+        ;; what a port sends for the sheet, from what the loop said it lacks
+        ;; (MoldableCore's Core.specs(of:))
+        specs (vec (for [{:strs [arg type is]} (get asking "args")] (cond-> [arg type] is (conj is))))
+        view  (-> (ui/accept-panes snap lib "jot" {"title" {"value" "a title"} "text" {"value" "as it was"}}
+                                   {:specs specs :doc (get asking "doc")})
+                  json/write-str json/read-str)
+        sheet (loop/prepare-sheet asking view)]
+    (is (= [{"arg" "title" "type" "any" "value" "a title"} {"arg" "text" "type" "any" "value" "as it was" "is" "prose"}]
+           (get asking "args"))
+        "the loop says the kind with what it lacks")
+    (is (= [["title" "any"] ["text" "any" "prose"]] specs))
+    (is (= {"title" "arg-0/value" "text" "arg-1/value"} (get sheet "reads")))
+    (is (= {"arg-0/value" "a title" "arg-1/value" "as it was"} (get sheet "live"))
+        "the view's gadget holds the value, under the argument's own name")
+    (is (= ["text-field" "text-area"]
+           (->> (tree-seq coll? seq (get view "root")) (filter map?) (keep #(get % "gadget")) (map #(get % "class")))))
+    (is (= ["jot" {"value" "a title"} {"value" "rewritten"}]
+           (loop/accepted t ["jot" {"value" "a title"} {"value" "as it was"}] {"title" "a title" "text" "rewritten"})))
+    (is (= {"word" "=rewritten"}
+           (get (loop/run t ["jot" {"value" "a title"} {"value" "rewritten"}] {loop/accepted-key true} {}) "state")))))
+
 (deftest a-view-that-accepts-a-command-is-a-pane-tree-for-a-sheet
   (g/adapt! objects/adapter)
   (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}
@@ -122,7 +168,16 @@
                 gadgets))
         "the field holds the value the command had, bare; no callback, a live name")
     (is (seq (get (second gadgets) "options")) "the menu's options: its source's rows")
-    (is (nil? (ui/accept-panes snap lib "pick" {} {})) "no view accepts that command")))
+    (is (nil? (ui/accept-panes snap lib "pick" {} {})) "no view accepts that command")
+    (testing "an argument of a type some view accepts is asked for by that view, named for the argument"
+      (let [specs [["from" "place"] ["to" "place"] ["who" "person"]]
+            tree  (-> (ui/accept-panes snap lib "" {"to" "london"} {:specs specs :doc "Go"}) json/write-str json/read-str)
+            gadgets (->> (tree-seq coll? seq (get tree "root")) (filter map?) (keep #(get % "gadget")))]
+        (is (= {"from" "arg-0.chosen/value" "to" "arg-1.chosen/value" "who" "arg-2/value"} (get tree "args")))
+        (is (= [["option-pane" "arg-0.chosen/value"] ["option-pane" "arg-1.chosen/value"] ["text-field" "arg-2/value"]]
+               (map (juxt #(get % "class") #(get % "live")) gadgets)))
+        (is (some #(= "london" (get % "value")) (get (first gadgets) "options")))
+        (is (= "london" (get (second gadgets) "value")) "what the command has is chosen")))))
 
 (deftest an-address-runs-what-its-route-says
   (let [table  {"commands" {"show-page" {"args" [["page" "any"]]}
@@ -197,8 +252,8 @@
     (testing "the view's command runs from the one table: the port looks it up as any other"
       (is (= {"state" {"who" "ada"} "changed" false "effects" [["describe" inside]]}
              (loop/run t ["person-known.wave" "object"] {"object" inside} {"who" "ada"})))
-      (is (= {"wanting" {"arg" "who" "type" "entity" "index" 0 "doc" "Wave at them"}}
-             (loop/run t ["person-known.wave"] {} {}))))
+      (is (= {"arg" "who" "type" "entity" "index" 0 "doc" "Wave at them"}
+             (dissoc (get (loop/run t ["person-known.wave"] {} {}) "wanting") "naming"))))
     (testing "over a frame's table the view's are kept, each once"
       (let [frame (assoc t "translators" (vec (remove #(get % "view") (get t "translators"))))
             both  (loop/inherit t t)]

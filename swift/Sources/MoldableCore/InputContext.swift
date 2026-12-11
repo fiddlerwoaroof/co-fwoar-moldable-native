@@ -28,6 +28,9 @@ public struct Asking: Sendable {
     /// gadget that remembers: a menu beginning on what was chosen the last time).
     var remembers: [String: String] = [:]
     let fromAddress: Bool
+    /// Whether it asks for the one object wanted (named instead of pointed at): what
+    /// it gives answers that argument, and cancelled the object is still pointed at.
+    var naming = false
 }
 
 /// What gadgets that remember were last left holding, kept on the device between
@@ -71,6 +74,9 @@ public struct Wanted: Equatable, Sendable {
     public let doc: String
     public let prompt: String
     let fromAddress: Bool
+    /// What to ask in a sheet to have the object named instead of pointed at (the
+    /// command loop's: one field, the argument's), or nil for a value.
+    var naming: JSON?
 
     /// Whether it is a plain value (asked for in a sheet) rather than an object
     /// (pointed at).
@@ -187,7 +193,7 @@ extension Session {
         let prompt = type == "any" ? "\(doc): \(arg)" : ((try? core.acceptPrompt("\(doc): \(arg)", type: type)) ?? doc)
         wanted = Wanted(
             command: command, given: given, arg: arg, type: type, index: Int(wanting["index"]?.number ?? 0),
-            doc: doc, prompt: prompt, fromAddress: fromAddress)
+            doc: doc, prompt: prompt, fromAddress: fromAddress, naming: type == "any" ? nil : wanting["naming"])
         answers = [:]
         notice = nil
     }
@@ -199,10 +205,23 @@ extension Session {
         await give(.string(key), given: wanted.given.merging([key: object]) { _, new in new })
     }
 
+    /// Whether the object wanted can be named in a sheet instead of pointed at.
+    public var canNameWanted: Bool { wanted?.naming != nil && asking == nil }
+
+    /// The object wanted is named instead of pointed at — one not on the screen, or
+    /// where pointing is not to hand: the sheet the command loop said to ask (one
+    /// field: the view that accepts the argument's type, else one that completes among
+    /// its objects). Accepted, what it holds answers the argument; cancelled, or left
+    /// empty, the object is still to be pointed at.
+    public func nameWanted() async {
+        guard let wanted, let naming = wanted.naming, asking == nil else { return }
+        await ask(naming, command: wanted.command, given: wanted.given, fromAddress: wanted.fromAddress, naming: true)
+    }
+
     /// The command loop asks for a command's arguments in one sheet: the view that
     /// :accepts it (from the server; else drawn here over the copy of the graph), or a
     /// field for each argument, each holding what the command has for it.
-    func ask(_ asking: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) async {
+    func ask(_ asking: JSON, command: JSON, given: [String: JSON], fromAddress: Bool, naming: Bool = false) async {
         let name = asking["command"]?.string ?? command[0]?.string ?? ""
         let doc = asking["doc"]?.string ?? name
         let fields = (asking["args"]?.array ?? []).map {
@@ -226,7 +245,8 @@ extension Session {
         self.asking = Asking(
             command: command, given: given, doc: doc, title: prepared["title"]?.string ?? doc, fields: fields,
             tree: view.map(PaneTree.init), reads: reads,
-            remembers: (prepared["remember"]?.object ?? [:]).compactMapValues(\.string), fromAddress: fromAddress)
+            remembers: (prepared["remember"]?.object ?? [:]).compactMapValues(\.string), fromAddress: fromAddress,
+            naming: naming)
         notice = nil
     }
 
@@ -246,6 +266,16 @@ extension Session {
         }
         self.asking = nil
         live = [:]
+        if asking.naming {
+            // the object wanted, named: it answers the argument as one pointed at does
+            guard let wanted, let naming = wanted.naming else { return }
+            do {
+                if let object = try core.named(naming: naming, values: values) { await give(object, given: wanted.given) }
+            } catch {
+                notice = plainly(error)
+            }
+            return
+        }
         do {
             let again = try core.accepted(table: table, command: asking.command, values: values)
             await run(

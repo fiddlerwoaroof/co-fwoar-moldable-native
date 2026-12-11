@@ -160,13 +160,15 @@
 
     {\"state\" (the new state) \"changed\" (whether it changed)
      \"effects\" [the effects left for the host, bound]}     it ran
-    {\"asking\" {\"command\" \"doc\" \"args\" [{\"arg\" \"type\" [\"value\"]}]}}
+    {\"asking\" {\"command\" \"doc\" \"args\" [{\"arg\" \"type\" [\"value\"] [\"is\"]}]}}
         it lacks a value (type \"any\"), or always asks (:sheet): every argument is
         asked for in one sheet — the view that :accepts the command, else a field
         for each — holding what it already has (\"value\"); the host runs
         (`accepted`) what the sheet gave, once
-    {\"wanting\" {\"arg\" \"type\" \"index\" \"doc\"}}
-        it lacks an object: it is pointed at
+    {\"wanting\" {\"arg\" \"type\" \"index\" \"doc\" \"naming\"}}
+        it lacks an object: it is pointed at — or named instead, in the sheet
+        \"naming\" says to ask (as \"asking\": one field, the argument's); what
+        that sheet gives is the object (`named`), given as one pointed at is
     {\"confirming\" {\"question\" \"doc\" \"values\" [text ...]}}
         it says what to confirm (:confirm): asked of what it was given, before
         anything is done; yes runs it again with `confirmed-key` in `given`
@@ -191,12 +193,17 @@
 
         (and (not (get given accepted-key)) (interact/needs-sheet? cmd supplied))
         {"asking" {"command" name "doc" doc
-                   "args" (vec (for [[i [arg type]] (map-indexed vector specs)
+                   "args" (vec (for [[i [arg type kind]] (map-indexed vector specs)
                                      :let [v (shown-value given type (nth supplied i nil))]]
-                                 (cond-> {"arg" arg "type" type} (some? v) (assoc "value" v))))}}
+                                 ;; "is": the kind of value it says it is — asked for
+                                 ;; through the view that :edits that kind
+                                 (cond-> {"arg" arg "type" type}
+                                   (some? v) (assoc "value" v)
+                                   kind      (assoc "is" kind))))}}
 
         missing
-        {"wanting" (assoc missing "doc" doc)}
+        {"wanting" (assoc missing "doc" doc
+                          "naming" (interact/naming doc (get missing "arg") (get missing "type")))}
 
         (and (get cmd "confirm") (not (get given confirmed-key)))
         {"confirming" {"question" (get cmd "confirm") "doc" doc
@@ -224,6 +231,15 @@
   holds) -> the command to run again, with `accepted-key` in what it is given."
   [table [name & supplied] values]
   (interact/accepted-command (vec (get-in table ["commands" name "args"])) name supplied values))
+
+(defn named
+  "What the sheet that names a wanted object gave (`naming`: what `run` said to
+  ask; `values`: {argument text}, what its field holds) -> the object, as a
+  presentation to `give` the command, or nil where the field was left empty: it
+  is still to be pointed at."
+  [naming values]
+  (let [{:strs [arg type]} (first (get naming "args"))]
+    (interact/named type (get values arg))))
 
 (def prepare-sheet interact/prepare-sheet)
 

@@ -247,8 +247,8 @@ struct MenuItems: View {
     }
 }
 
-/// While a command lacks something: a line saying what to point at, with Cancel
-/// (Escape), over the UI; the sheet asking for its arguments; or its question. Put on
+/// While a command lacks something: a line saying what to point at, with Name It…
+/// (/: the object asked for in a sheet instead) and Cancel (Escape), over the UI; the sheet asking for its arguments; or its question. Put on
 /// whatever draws a session.
 struct InputContext: ViewModifier {
     let session: Session
@@ -262,6 +262,11 @@ struct InputContext: ViewModifier {
                         Image(systemName: "hand.point.up.left")
                         Text(wanted.prompt).font(.callout)
                         Spacer()
+                        // an object not on the screen, or no pointer to hand: named in a sheet
+                        if session.canNameWanted {
+                            Button("Name It…") { Task { await session.nameWanted() } }
+                                .keyboardShortcut("/", modifiers: [])
+                        }
                         Button("Cancel") { session.cancelWanted() }
                             .keyboardShortcut(.cancelAction)
                     }
