@@ -122,7 +122,7 @@ extension Session {
     public func hit(_ gesture: String, on presentation: JSON) -> JSON? {
         guard let table = commandTable else { return nil }
         return remembered("\(gesture)|\(presentation.serialized)") {
-            try core.gesture(table: table, tested: tested, on: presentation, gesture, accepting: accepting)
+            try core.gesture(table: table, tested: applying, on: presentation, gesture, accepting: accepting)
         }
     }
 
@@ -137,7 +137,7 @@ extension Session {
     /// What dropping `dragged` on `target` would run: {"command" "doc"}, or nil.
     public func dropHit(_ dragged: JSON, onto target: JSON) -> JSON? {
         guard let table = commandTable else { return nil }
-        return try? core.dropHit(table: table, tested: tested, dragged: dragged, onto: target)
+        return try? core.dropHit(table: table, tested: applying, dragged: dragged, onto: target)
     }
 
     /// One presentation dropped on another: the drop translator's command, run with
@@ -160,7 +160,7 @@ extension Session {
     public func pointerLine(on presentation: JSON) -> String? {
         guard let table = commandTable else { return nil }
         return remembered("line|\(presentation.serialized)") {
-            try core.pointerDoc(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords)
+            try core.pointerDoc(table: table, tested: applying, on: presentation, accepting: accepting, words: gestureWords)
                 .map(JSON.string)
         }?.string
     }
@@ -170,7 +170,7 @@ extension Session {
     public func menu(for presentation: JSON) -> [JSON] {
         guard let table = commandTable else { return [] }
         return remembered("menu|\(presentation.serialized)") {
-            .array(try core.menu(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords))
+            .array(try core.menu(table: table, tested: applying, on: presentation, accepting: accepting, words: gestureWords))
         }?.array ?? []
     }
 
@@ -238,7 +238,7 @@ extension Session {
     /// text runs).
     public func paletteEntries(_ text: String = "") -> [JSON] {
         guard let table = commandTable else { return [] }
-        return (try? core.palette(table: table, text: text)) ?? []
+        return (try? core.palette(table: table, text: text, tested: applying)) ?? []
     }
 
     /// A command chosen in the palette: the palette closes and the command is run with

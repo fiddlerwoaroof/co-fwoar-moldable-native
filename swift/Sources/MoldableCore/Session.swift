@@ -49,6 +49,12 @@ public final class Session {
     /// the application makes itself, with no table, still has the frame's (its router's
     /// commands, by which every address is followed). Nil before anything is shown.
     public private(set) var commandTable: JSON?
+    /// The commands of the table that may not be run now, by name: one that needs an
+    /// operation this session's capability lacks (the table's "ops"), or whose `:when`
+    /// does not hold in the state shown (`tested`'s "commands"). It is the core's to
+    /// say (`co.fwoar.moldable-native.loop/disabled`); a port draws what names one —
+    /// a gadget, a menu's entry, a toolbar's item — disabled, or not at all.
+    public private(set) var disabledCommands: Set<String> = []
     /// What the session could not do, said to the person (an effect this port does
     /// not do yet, an argument it cannot ask for yet, a server's refusal).
     public internal(set) var notice: String? { didSet { retry = nil } }
@@ -258,7 +264,8 @@ public final class Session {
         let mine = navigation
         defer { if route != nil, visit?.id == mine { visit = nil } }
         do {
-            let out = try core.run(table: table, command: command, given: .object(given), state: state)
+            let out = try core.run(
+                table: table, command: command, given: .object(given), state: state, tested: applying)
             if await pending(out, command: command, given: given, fromAddress: fromAddress) { return }
             if let next = out["state"], case .document(var d) = displayed {
                 d.state = next
@@ -428,6 +435,7 @@ extension Session {
 extension Session {
     /// The command table again, the view's over the frame's, when either changes.
     fileprivate func inheritTable() {
+        defer { enablement() }
         guard tree != nil || frameTree != nil else {
             commandTable = nil
             return
@@ -440,6 +448,18 @@ extension Session {
             commandTable = frameTree?.table ?? tree?.table
         }
     }
+
+    /// Which commands may not be run now, asked of the core again when the tree shown
+    /// (its table, and the answers it came with) or the frame's changes.
+    fileprivate func enablement() {
+        let off = commandTable.flatMap { try? core.disabled(table: $0, tested: applying) } ?? []
+        if off != disabledCommands { disabledCommands = off }
+    }
+}
+
+extension Session {
+    /// Whether the command called `name` may be run now (`disabledCommands`).
+    public func enabled(_ name: String) -> Bool { !disabledCommands.contains(name) }
 }
 
 extension Session {
@@ -463,6 +483,11 @@ extension Session {
                 values: (question["values"]?.array ?? []).map(\.text).filter { !$0.isEmpty },
                 command: command, given: given, fromAddress: fromAddress)
             notice = nil
+            return true
+        }
+        if let off = out["disabled"] {
+            // not run, whatever named it: said, since a gadget for it should not have been there
+            notice = "\(off["doc"]?.string ?? off["command"]?.string ?? "This"): not available here"
             return true
         }
         if let unknown = out["unknown"]?.string {

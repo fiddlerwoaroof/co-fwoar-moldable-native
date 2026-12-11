@@ -45,6 +45,39 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    /// ticket:47c5e005 — a command says when it is enabled; the core says which are not,
+    /// and does not run one.
+    func testACommandThatIsNotEnabledIsNotRun() throws {
+        let core = try Fixtures.core()
+        guard case .object(var table)? = try Fixtures.trees["own"]?["table"],
+            case .object(var commands)? = table["commands"], case .object(var pick)? = commands["pick"]
+        else { return XCTFail("no table") }
+        let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
+        XCTAssertFalse(try core.disabled(table: .object(table)).contains("pick"), "nothing said: nothing held back")
+        // an operation the session's capability lacks
+        pick["ops"] = ["edit"]
+        commands["pick"] = .object(pick)
+        table["commands"] = .object(commands)
+        table["ops"] = ["read"]
+        XCTAssertTrue(try core.disabled(table: .object(table)).contains("pick"))
+        XCTAssertEqual(
+            try core.run(table: .object(table), command: ["pick", "object"], given: ["object": grace], state: [:])["disabled"]?[
+                "command"], "pick")
+        XCTAssertNotEqual(try core.gesture(table: .object(table), on: grace, "select")?["command"], ["pick", "object"])
+        table["ops"] = ["edit", "read"]
+        XCTAssertFalse(try core.disabled(table: .object(table)).contains("pick"))
+        // a :when, answered with the tree
+        pick["tested"] = true
+        commands["pick"] = .object(pick)
+        table["commands"] = .object(commands)
+        XCTAssertTrue(try core.disabled(table: .object(table)).contains("pick"))
+        XCTAssertFalse(try core.disabled(table: .object(table), tested: ["commands": ["pick": true]]).contains("pick"))
+        let out = try core.run(
+            table: .object(table), command: ["pick", "object"], given: ["object": grace], state: ["who": "ada"],
+            tested: ["commands": ["pick": true]])
+        XCTAssertEqual(out["state"], ["who": "grace"])
+    }
+
     func testTheCommandLoopRunsWhatTheBrowserRuns() throws {
         let core = try Fixtures.core()
         let table = try XCTUnwrap(try Fixtures.trees["own"]?["table"])
@@ -169,6 +202,8 @@ extension PaneTree {
             "problems": .array(problems), "regions": .array(regions.map(JSON.string)),
         ]
         if let root { o["root"] = root }
+        // (which of its commands that say :when apply: it came with the tree)
+        if let tested = extras["tested"] { o["tested"] = tested }
         return .object(o)
     }
 }

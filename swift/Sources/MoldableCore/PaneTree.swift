@@ -44,6 +44,11 @@ public struct PaneTree: Hashable, Sendable {
         return .object(o)
     }
 
+    /// Which of its commands that say `:when` apply in the state it was drawn in
+    /// ({name true}; co.fwoar.moldable.ui/enabled-commands): what came with the tree
+    /// as "tested", answered by whoever drew it — the server, or the core.
+    public var enabledCommands: JSON { extras["tested"]?["commands"] ?? [:] }
+
     /// Every object a presentation in the tree stands for, as the server is asked
     /// about it (a ref; a plain value with its mark), once each, in order.
     public var objects: [String] {

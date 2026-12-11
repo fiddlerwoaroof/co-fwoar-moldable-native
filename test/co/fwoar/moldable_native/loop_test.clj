@@ -130,6 +130,16 @@
         (is (= ["pick"] (map #(get % "command") (loop/palette t "whom they know" false))))
         (is (= "⇧⌘H" (get (first (loop/palette t "show-home" true)) "key")))
         (is (= "Ctrl+Shift+H" (get (first (loop/palette t "show-home" false)) "key")))))
+    (testing "given the port's answers, a command that is not enabled is not offered by name"
+      (let [t'    (-> t (assoc "ops" ["read"])
+                      (assoc-in ["commands" "pick" "tested"] true)
+                      (assoc-in ["commands" "show-home" "ops"] ["edit"]))
+            names (fn [tested] (set (map #(get % "command") (loop/palette t' "" false tested))))]
+        (is (not (contains? (names {}) "pick")) "its :when is not answered yet")
+        (is (contains? (names {"commands" {"pick" true}}) "pick"))
+        (is (not (contains? (names {"commands" {"pick" false}}) "pick")))
+        (is (not (contains? (names {"commands" {"pick" true}}) "show-home")) "an operation the session lacks")
+        (is (contains? (set (map #(get % "command") (loop/palette t' "" false))) "pick") "no answers given: the whole list")))
     (testing "the command of the palette is in the table, and leaves its effect to the port"
       (is (= {"state" {} "changed" false "effects" [["palette"]]} (loop/run t ["command-palette"] {} {}))))
     (testing "what a command was pointed at with joins the history, the newest first"
@@ -373,3 +383,32 @@
         (is (= {"target" "/noted#ann:x" "address" "/noted#ann:x" "back" ["/a"] "forward" []} f1))
         (is (nil? (loop/history-step s0 {"op" "back"})))))))
 
+
+(deftest a-command-that-is-not-enabled-is-not-run
+  ;; ticket:47c5e005: the operations the session holds are the table's "ops"; a
+  ;; command's :when is answered with the tree ("tested"'s "commands")
+  (g/adapt! objects/adapter)
+  (let [t (-> (table)
+              (assoc-in ["commands" "pick" "ops"] ["edit"])
+              (assoc-in ["commands" "set-slot" "tested"] true))]
+    (testing "an operation the session lacks: no gesture runs it, no menu offers it, and it is not run"
+      (let [t (assoc t "ops" ["read"])]
+        (is (= ["open" "object"] (get (loop/gesture t {} grace "select") "command"))
+            "the document's translator does not apply: the global one does")
+        (is (not-any? #(= "pick" (first (get % "command"))) (loop/menu t {} grace)))
+        (is (= {"disabled" {"command" "pick" "doc" "Show whom they know"}}
+               (loop/run t ["pick" "object"] {"object" grace} {"who" "ada"} {})))
+        (is (some #{"pick"} (loop/disabled t {})))
+        (is (not (loop/enabled? t {} "pick")))))
+    (testing "held, or not said: it runs as it always did"
+      (is (= {"who" "grace"} (get (loop/run (assoc t "ops" ["edit" "read"]) ["pick" "object"] {"object" grace} {"who" "ada"} {}) "state")))
+      (is (= {"who" "grace"} (get (loop/run t ["pick" "object"] {"object" grace} {"who" "ada"}) "state"))))
+    (testing "a :when: enabled only where the answers say so"
+      (is (= {"disabled" {"command" "set-slot" "doc" "Put a value in a slot"}}
+             (loop/run t ["set-slot" "word" {"value" "lace"}] {} {})))
+      (is (= {"word" "=lace"}
+             (get (loop/run t ["set-slot" "word" {"value" "lace"}] {} {} {"commands" {"set-slot" true}}) "state")))
+      (is (= ["set-slot"] (filter #{"set-slot"} (loop/disabled t {}))))
+      (is (empty? (filter #{"set-slot"} (loop/disabled t {"commands" {"set-slot" true}})))))
+    (testing "a table that inherits keeps what the session may do"
+      (is (= ["read"] (get (loop/inherit {"ops" ["read"] "commands" {}} {"commands" {"x" {}}}) "ops"))))))

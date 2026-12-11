@@ -160,6 +160,15 @@ extension Session {
         return [:]
     }
 
+    /// The answers the interaction model reads: the tested translators' (`tested`) and,
+    /// under "commands", which commands that say `:when` apply in the state shown
+    /// ({name true}) — what the tree came with, drawn in that state.
+    public var applying: JSON {
+        var all = tested.object ?? [:]
+        all["commands"] = tree?.enabledCommands ?? [:]
+        return .object(all)
+    }
+
     /// The part of the page an address pointed at (its fragment), for the view to
     /// scroll to once it is drawn.
     public var fragment: String? { displayed.scroll.fragment }

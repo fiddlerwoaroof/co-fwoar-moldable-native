@@ -23,10 +23,16 @@
     menu(table, tested, presentation, context, labels)       the menu it raises
     pointerDoc(table, tested, presentation, context, labels) the line said while it is pointed at
     acceptPrompt(prompt, type)                               what to say while an argument is wanted
-    run(table, command, given, state)              what running a command does
-    applicable(source, objects)                    the document's tested translators
-                                                   answered for objects (refs), as
-                                                   the server's /api/ui-applicable
+    run(table, command, given, state, tested)      what running a command does (one
+                                                   that is not enabled is not run)
+    disabled(table, tested)                        the commands that may not be run
+                                                   now, by name: drawn disabled, or
+                                                   not at all
+    applicable(source, objects, state)             the document's tested translators
+                                                   answered for objects (refs) and,
+                                                   given the state, its commands
+                                                   that say :when — as the server's
+                                                   /api/ui-applicable
     address(table, frame, path)                    the command an address runs, by
                                                    the route table of the frame
                                                    (a UI document's EDN text)
@@ -202,19 +208,35 @@
   "JSON strings in, JSON out: what running a command does to the state. What the
   command was pointed at with (the presentations `given` holds for it) joins the
   history of presentations, and an object it lacks is offered from it
-  (\"wanting\"'s \"default\"; a sheet's field proposed)."
-  [table command given state]
-  (let [command (in command)
-        given   (in (or given "{}"))]
-    (swap! presented loop/pointed command given)
-    (out (loop/run (in table) command (assoc given loop/history-key @presented) (in (or state "{}"))))))
+  (\"wanting\"'s \"default\"; a sheet's field proposed). `tested`: the answers
+  the port holds (as `gesture` takes them); a command that is not enabled is not
+  run ({\"disabled\" …}), and what it was pointed at with is not remembered."
+  ([table command given state] (run table command given state nil))
+  ([table command given state tested]
+   (let [table   (in table)
+         command (in command)
+         given   (in (or given "{}"))
+         tested  (in (or tested "{}"))
+         out'    (loop/run table command (assoc given loop/history-key @presented) (in (or state "{}")) tested)]
+     (when-not (contains? out' "disabled")
+       (swap! presented loop/pointed command given))
+     (out out'))))
+
+(defn ^:export disabled
+  "JSON strings in, JSON out: the commands of the table that may not be run now,
+  by name (loop/disabled)."
+  [table tested]
+  (out (loop/disabled (in table) (in (or tested "{}")))))
 
 (defn ^:export palette
-  "The command table (JSON) and what was typed -> the commands offered by name
-  that it finds, as JSON ([{\"command\" \"doc\" [\"key\"] \"args\"} ...]): what
-  a port's palette lists. `apple`: whether keys read in Apple's signs."
-  [table text apple]
-  (out (loop/palette (in table) (or text "") (boolean apple))))
+  "The command table (JSON), what was typed and the answers the port holds
+  (`tested`, JSON, as `run` takes them) -> the commands offered by name that it
+  finds, as JSON ([{\"command\" \"doc\" [\"key\"] \"args\"} ...]): what a
+  port's palette lists — none that may not be run now. `apple`: whether keys read
+  in Apple's signs."
+  ([table text apple] (palette table text apple nil))
+  ([table text apple tested]
+   (out (loop/palette (in table) (or text "") (boolean apple) (in (or tested "{}"))))))
 
 (defn ^:export presented-history
   "The history of presentations as it stands (JSON, the newest first): for a
@@ -277,9 +299,12 @@
 (defn ^:export applicable
   "A UI document (its EDN text) and the objects shown (refs, JSON) -> which of its
   tested translators apply to which ({id {ref answer}}), as JSON: what the server
-  answers, asked of the graph loaded here."
-  [source objects]
-  (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)) (:library @loaded))))
+  answers, asked of the graph loaded here. Given the state the UI is in (JSON),
+  also which of its commands that say :when apply (\"commands\")."
+  ([source objects] (applicable source objects nil))
+  ([source objects state]
+   (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)) (:library @loaded)
+                       (when (seq state) (in state))))))
 
 (defn ^:export inherit
   "JSON strings in, JSON out: a command table that inherits from another — the
@@ -350,6 +375,7 @@
              :run          run
              :palette      palette
              :presented    presented-history
+             :disabled     disabled
              :accepted     accepted
              :named        named
              :prepareSheet prepare-sheet

@@ -5,7 +5,9 @@ import SwiftUI
 // or `:toolbar` (`:label`, else its doc; `:symbol` SF Symbol; `:keys` e.g.
 // "cmd+opt+i"; `:sheet` true when it opens a sheet; `:order` sort key) becomes an
 // item in `MoldableCommands` or `TableCommand.toolbarGroup(_:in:)`: chosen, it runs
-// through the session like any other command, and asks for what it lacks.
+// through the session like any other command, and asks for what it lacks. One that
+// is not enabled now (`Session.enabled`: the command says when it applies) is drawn
+// disabled in the menu bar; an application's toolbar does the same with its items.
 
 extension FocusedValues {
     /// The session of the window in front: what the menu bar's commands run in.
@@ -170,11 +172,13 @@ public struct MoldableCommands: Commands {
                         Task { await session.run([.string(c.name)]) }
                     }
                     .keyboardShortcut(c.shortcut)
+                    .disabled(!session.enabled(c.name))
                 } else {
                     Button(c.menuTitle) {
                         Task { await session.run([.string(c.name)]) }
                     }
                     .keyboardShortcut(c.shortcut)
+                    .disabled(!session.enabled(c.name))
                 }
             }
         }
