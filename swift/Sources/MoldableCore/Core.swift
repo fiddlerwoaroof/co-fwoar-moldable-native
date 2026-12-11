@@ -252,12 +252,23 @@ public final class Core {
         return tree.isNull ? nil : tree
     }
 
-    /// A command's signature as the sheet's maker takes it — [[argument, type] ...] —
-    /// from what the command loop said it lacks ({"args" [{"arg" "type"}]}); nil where
-    /// there is none.
+    /// The view that :edits a kind of value, drawn over the graph loaded here: its pane
+    /// tree with "title" and "value" (the live name the edited value is read under), or
+    /// nil where no view a port can draw edits that kind. `value` is the value as it
+    /// stands, as written.
+    public func editPanes(kind: String, value: String? = nil) throws -> JSON? {
+        let tree = try json("editPanes", value.map { [kind, $0] } ?? [kind])
+        return tree.isNull ? nil : tree
+    }
+
+    /// A command's signature as the sheet's maker takes it — [[argument, type] ...], a
+    /// value that says its kind as [argument, "any", kind] (it is asked for through the
+    /// view that :edits that kind) — from what the command loop said it lacks
+    /// ({"args" [{"arg" "type" "is"}]}); nil where there is none.
     public static func specs(of asking: JSON?) -> JSON? {
         let specs: [JSON] = (asking?["args"]?.array ?? []).compactMap { field in
             guard let arg = field["arg"]?.string, let type = field["type"]?.string else { return nil }
+            if let kind = field["is"]?.string { return .array([.string(arg), .string(type), .string(kind)]) }
             return .array([.string(arg), .string(type)])
         }
         return specs.isEmpty ? nil : .array(specs)

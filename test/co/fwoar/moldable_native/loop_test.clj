@@ -106,6 +106,39 @@
     (testing "an unknown command"
       (is (= {"unknown" "nope"} (loop/run t ["nope"] {} {}))))))
 
+(deftest a-value-that-says-its-kind-is-asked-for-through-the-view-that-edits-it
+  (g/adapt! objects/adapter)
+  (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}
+        lib   (assoc (#'conformance/library)
+                     :prose-editor {:doc "prose, in a box of several lines" :edits "prose" :title "Prose"
+                                    :props {:value {:type :string}}
+                                    :value :edited
+                                    :sources {:edited {:from :box :relation :value}}
+                                    :layout [:field {:as :box :lines 4 :value [:prop :value]}]})
+        t     {"commands" {"jot" {"doc" "Jot it" "args" [["title" "any"] ["text" "any" "prose"]] "sheet" true
+                                  "do" [["set" "word" "text"]]}}}
+        asking (get (loop/run t ["jot" {"value" "a title"} {"value" "as it was"}] {} {}) "asking")
+        ;; what a port sends for the sheet, from what the loop said it lacks
+        ;; (MoldableCore's Core.specs(of:))
+        specs (vec (for [{:strs [arg type is]} (get asking "args")] (cond-> [arg type] is (conj is))))
+        view  (-> (ui/accept-panes snap lib "jot" {"title" {"value" "a title"} "text" {"value" "as it was"}}
+                                   {:specs specs :doc (get asking "doc")})
+                  json/write-str json/read-str)
+        sheet (loop/prepare-sheet asking view)]
+    (is (= [{"arg" "title" "type" "any" "value" "a title"} {"arg" "text" "type" "any" "value" "as it was" "is" "prose"}]
+           (get asking "args"))
+        "the loop says the kind with what it lacks")
+    (is (= [["title" "any"] ["text" "any" "prose"]] specs))
+    (is (= {"title" "arg-0/value" "text" "arg-1/value"} (get sheet "reads")))
+    (is (= {"arg-0/value" "a title" "arg-1/value" "as it was"} (get sheet "live"))
+        "the view's gadget holds the value, under the argument's own name")
+    (is (= ["text-field" "text-area"]
+           (->> (tree-seq coll? seq (get view "root")) (filter map?) (keep #(get % "gadget")) (map #(get % "class")))))
+    (is (= ["jot" {"value" "a title"} {"value" "rewritten"}]
+           (loop/accepted t ["jot" {"value" "a title"} {"value" "as it was"}] {"title" "a title" "text" "rewritten"})))
+    (is (= {"word" "=rewritten"}
+           (get (loop/run t ["jot" {"value" "a title"} {"value" "rewritten"}] {loop/accepted-key true} {}) "state")))))
+
 (deftest a-view-that-accepts-a-command-is-a-pane-tree-for-a-sheet
   (g/adapt! objects/adapter)
   (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}

@@ -146,7 +146,7 @@
 
     {\"state\" (the new state) \"changed\" (whether it changed)
      \"effects\" [the effects left for the host, bound]}     it ran
-    {\"asking\" {\"command\" \"doc\" \"args\" [{\"arg\" \"type\" [\"value\"]}]}}
+    {\"asking\" {\"command\" \"doc\" \"args\" [{\"arg\" \"type\" [\"value\"] [\"is\"]}]}}
         it lacks a value (type \"any\"), or always asks (:sheet): every argument is
         asked for in one sheet — the view that :accepts the command, else a field
         for each — holding what it already has (\"value\"); the host runs
@@ -169,9 +169,13 @@
       (cond
         (and (not (get given accepted-key)) (interact/needs-sheet? cmd supplied))
         {"asking" {"command" name "doc" doc
-                   "args" (vec (for [[i [arg type]] (map-indexed vector specs)
+                   "args" (vec (for [[i [arg type kind]] (map-indexed vector specs)
                                      :let [v (shown-value given type (nth supplied i nil))]]
-                                 (cond-> {"arg" arg "type" type} (some? v) (assoc "value" v))))}}
+                                 ;; "is": the kind of value it says it is — asked for
+                                 ;; through the view that :edits that kind
+                                 (cond-> {"arg" arg "type" type}
+                                   (some? v) (assoc "value" v)
+                                   kind      (assoc "is" kind))))}}
 
         missing
         {"wanting" (assoc missing "doc" doc)}
