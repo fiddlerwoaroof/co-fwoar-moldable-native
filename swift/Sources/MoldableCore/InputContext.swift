@@ -216,9 +216,9 @@ extension Session {
                 uniquingKeysWith: { a, _ in a }))
         var view: JSON?
         do {
-            view = try await transport.acceptPanes(command: name, supplied: supplied)
+            view = try await transport.acceptPanes(command: name, supplied: supplied, asking: asking)
         } catch {
-            if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied) }
+            if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking) }
         }
         let prepared = (try? core.prepareSheet(asking: asking, view: view, remembered: Remembered.all)) ?? [:]
         let reads = (prepared["reads"]?.object ?? [:]).compactMapValues(\.string)

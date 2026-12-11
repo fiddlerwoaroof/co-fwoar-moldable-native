@@ -113,7 +113,13 @@ public struct GadgetView: View {
         case "push-button":
             Button(gadget.label ?? "") { ctx.activate(gadget) }
         case "text-field", "text-area":
-            TextGadget(gadget: gadget, label: label, ctx: ctx).id(gadget.spec["value"]?.string)
+            // a field that accepts only what it offers (an object of a type, in a
+            // command's sheet) is a menu of them: nothing else can be chosen
+            if gadget.spec["strict"]?.bool == true, !(gadget.spec["options"]?.array ?? []).isEmpty {
+                OptionGadget(gadget: gadget, label: label, ctx: ctx, orNone: "")
+            } else {
+                TextGadget(gadget: gadget, label: label, ctx: ctx).id(gadget.spec["value"]?.string)
+            }
         case "option-pane":
             OptionGadget(gadget: gadget, label: label, ctx: ctx)
         case "toggle-button":
@@ -264,10 +270,12 @@ private struct OptionGadget: View {
     let gadget: Gadget
     let label: String?
     let ctx: PaneContext
+    /// What choosing nothing gives, where the gadget does not say (a field that completes).
+    var orNone: String?
 
     var body: some View {
         let options = gadget.spec["options"]?.array ?? []
-        let none = gadget.spec["none"]?.string
+        let none = gadget.spec["none"]?.string ?? orNone
         let selection = Binding<String>(
             get: { ctx.held(gadget) ?? none ?? "" },
             set: { ctx.change(gadget, to: $0) })

@@ -219,11 +219,17 @@
 (defn ^:export accept-panes
   "The view that :accepts a command, drawn over the graph loaded here as a pane
   tree for a sheet -> JSON ({...the tree \"title\" \"args\"}), or null where no view
-  accepts it. `supplied` is {argument value} (JSON)."
-  [command supplied]
-  (let [{:keys [snapshot library]} @loaded
-        {:keys [given around]} @application]
-    (out (around #(ui/accept-panes snapshot library command (in (or supplied "{}")) (given snapshot))))))
+  accepts it. `supplied` is {argument value} (JSON). Given the command's signature
+  (`specs`: JSON, [[argument type] ...]) and what it is called (`doc`), a command
+  no view accepts has the sheet its signature makes, and the answer is not null."
+  ([command supplied] (accept-panes command supplied nil nil))
+  ([command supplied specs doc]
+   (let [{:keys [snapshot library]} @loaded
+         {:keys [given around]} @application
+         specs (when (seq specs) (in specs))]
+     (out (around #(ui/accept-panes snapshot library command (in (or supplied "{}"))
+                                    (cond-> (given snapshot)
+                                      (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc)))))))))
 
 (defn ^:export applicable
   "A UI document (its EDN text) and the objects shown (refs, JSON) -> which of its

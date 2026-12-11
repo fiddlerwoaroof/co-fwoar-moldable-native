@@ -49,14 +49,16 @@ final class PortTests: XCTestCase {
         // a gadget: a ✕ empties the slot
         await s.run(["clear-slot", "who"])
         XCTAssertEqual(s.state["who"], .null)
-        // a command lacking a value asks for all its arguments in a sheet (a field each:
-        // no view accepts it), holding what it has, and runs once it is accepted
+        // a command lacking a value asks for all its arguments in a sheet — no view
+        // accepts it, so the one its signature makes: a field each — holding what it
+        // has, and runs once it is accepted
         await s.run(["set-slot", "word"])
         XCTAssertEqual(s.asking?.fields.map(\.arg), ["slot", "value"])
-        XCTAssertNil(s.asking?.tree)
-        XCTAssertEqual(s.live["slot"], "word")
+        XCTAssertEqual(s.asking?.reads, ["slot": "arg-0/value", "value": "arg-1/value"])
+        XCTAssertEqual(s.asking?.tree?.root?.children.map(\.tag), ["field", "field"])
+        XCTAssertEqual(s.live["arg-0/value"], "word")
         XCTAssertNil(s.accepting)
-        s.setLive("value", "engine")
+        s.setLive("arg-1/value", "engine")
         await s.acceptSheet()
         XCTAssertNil(s.asking)
         XCTAssertNil(s.wanted)

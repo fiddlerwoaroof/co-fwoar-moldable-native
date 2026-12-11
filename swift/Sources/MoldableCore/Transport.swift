@@ -16,7 +16,9 @@ public protocol Transport: Sendable {
     func library() async throws -> [String: String]
     /// The view that :accepts a command, as a pane tree for a sheet (with "title" and
     /// "args"), given the arguments it already has: nil where no view accepts it.
-    func acceptPanes(command: String, supplied: JSON) async throws -> JSON?
+    /// `asking` is what the command loop said it lacks ({"doc" "args" [{"arg" "type"}]}):
+    /// given it, a command no view accepts has the sheet its signature makes.
+    func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON?
     /// Ask the server to write something (an application's own route: a note filed) ->
     /// its answer. A transport with no server to write to refuses.
     func write(_ path: String, _ body: JSON) async throws -> JSON
@@ -75,7 +77,7 @@ extension Transport {
     }
     public func sources() async throws -> [String: String]? { nil }
     /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
-    public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? { nil }
+    public func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? { nil }
     public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
     public func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON { throw NotWritable() }
     public func bytes(_ path: String, _ query: [URLQueryItem]) async throws -> Data { throw NotWritable() }
@@ -264,15 +266,18 @@ public struct HTTPTransport: Transport {
     }
 
     /// `GET /api/ui-accept?format=panes`: 404 where no view accepts the command.
-    public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? {
+    public func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? {
         do {
-            return try await get(
-                "/api/ui-accept",
-                [
-                    URLQueryItem(name: "format", value: "panes"),
-                    URLQueryItem(name: "command", value: command),
-                    URLQueryItem(name: "args", value: supplied.serialized),
-                ])
+            var query = [
+                URLQueryItem(name: "format", value: "panes"),
+                URLQueryItem(name: "command", value: command),
+                URLQueryItem(name: "args", value: supplied.serialized),
+            ]
+            if let specs = Core.specs(of: asking) {
+                query.append(URLQueryItem(name: "specs", value: specs.serialized))
+                if let doc = asking?["doc"]?.string { query.append(URLQueryItem(name: "doc", value: doc)) }
+            }
+            return try await get("/api/ui-accept", query)
         } catch let refused as Refused where refused.status == 404 {
             return nil
         }
@@ -320,8 +325,8 @@ public final class LocalTransport: Transport, @unchecked Sendable {
     }
 
     /// The accepting view, drawn by the core over the graph it was given.
-    public func acceptPanes(command: String, supplied: JSON) async throws -> JSON? {
-        try lock.withLock { try core.acceptPanes(command: command, supplied: supplied) }
+    public func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? {
+        try lock.withLock { try core.acceptPanes(command: command, supplied: supplied, asking: asking) }
     }
 
     public func panes(name: String, state: JSON) async throws -> PaneTree {

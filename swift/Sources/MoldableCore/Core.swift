@@ -241,9 +241,26 @@ public final class Core {
 
     /// The view that :accepts a command, drawn over the graph loaded here: its pane tree
     /// with "title" and "args" ({argument live-name}), or nil where no view accepts it.
-    public func acceptPanes(command: String, supplied: JSON) throws -> JSON? {
-        let tree = try json("acceptPanes", [command, supplied.serialized])
+    /// Given what the command loop said it lacks (`asking`), a command no view accepts
+    /// has the sheet its signature makes: a field for each argument.
+    public func acceptPanes(command: String, supplied: JSON, asking: JSON? = nil) throws -> JSON? {
+        var args = [command, supplied.serialized]
+        if let specs = Self.specs(of: asking) {
+            args += [specs.serialized, asking?["doc"]?.string ?? command]
+        }
+        let tree = try json("acceptPanes", args)
         return tree.isNull ? nil : tree
+    }
+
+    /// A command's signature as the sheet's maker takes it — [[argument, type] ...] —
+    /// from what the command loop said it lacks ({"args" [{"arg" "type"}]}); nil where
+    /// there is none.
+    public static func specs(of asking: JSON?) -> JSON? {
+        let specs: [JSON] = (asking?["args"]?.array ?? []).compactMap { field in
+            guard let arg = field["arg"]?.string, let type = field["type"]?.string else { return nil }
+            return .array([.string(arg), .string(type)])
+        }
+        return specs.isEmpty ? nil : .array(specs)
     }
 }
 

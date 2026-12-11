@@ -65,7 +65,8 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
             menu: menu,
             toolbar: toolbar,
             symbol: c["symbol"]?.string.flatMap { $0.isEmpty ? nil : $0 },
-            keys: c["keys"]?.string,
+            // a chord (:keys, "cmd+shift+h"), else the one character of :key with no modifier
+            keys: c["keys"]?.string ?? c["key"]?.string,
             order: c["order"]?.number ?? 50,
             asks: !(c["args"]?.array ?? []).isEmpty || c["sheet"]?.bool == true
         )
@@ -108,7 +109,7 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
     public var barShortcut: BarShortcut? {
         guard let keys else { return nil }
         let parts = keys.lowercased().split(separator: "+").map(String.init)
-        guard parts.count >= 2, let last = parts.last, last.count == 1, let char = last.first else { return nil }
+        guard let last = parts.last, last.count == 1, let char = last.first else { return nil }
         var modifiers: BarShortcut.Modifiers = []
         for part in parts.dropLast() {
             switch part {

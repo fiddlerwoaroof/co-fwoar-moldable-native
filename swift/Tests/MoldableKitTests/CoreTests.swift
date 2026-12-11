@@ -62,6 +62,19 @@ final class CoreTests: XCTestCase {
             ["set-slot", "word", .value("lace")])
         XCTAssertNotNil(try core.acceptPanes(command: "note", supplied: [:])?["root"])
         XCTAssertNil(try core.acceptPanes(command: "pick", supplied: [:]))
+        // no view accepts it, but its signature makes a sheet: a field for each argument,
+        // an object's completing among the objects of its type and accepting nothing else
+        let lacking: JSON = ["doc": "Pick", "args": [["arg": "who", "type": "person"], ["arg": "why", "type": "any"]]]
+        XCTAssertEqual(Core.specs(of: lacking), [["who", "person"], ["why", "any"]])
+        XCTAssertNil(Core.specs(of: nil))
+        let made = try XCTUnwrap(try core.acceptPanes(command: "pick", supplied: ["why": .value("because")], asking: lacking))
+        XCTAssertEqual(made["title"], "Pick")
+        XCTAssertEqual(made["args"], ["who": "arg-0/value", "why": "arg-1/value"])
+        let who = try XCTUnwrap(made["root"]?["children"]?[0]?["gadget"])
+        XCTAssertEqual(who["strict"], true)
+        XCTAssertFalse((who["options"]?.array ?? []).isEmpty, "the people there are")
+        XCTAssertEqual(made["root"]?["children"]?[1]?["gadget"]?["value"], "because")
+        XCTAssertNil(made["root"]?["children"]?[1]?["gadget"]?["options"])
         XCTAssertEqual(try core.menu(table: table, on: grace).first?["label"], "Show whom they know")
     }
 
