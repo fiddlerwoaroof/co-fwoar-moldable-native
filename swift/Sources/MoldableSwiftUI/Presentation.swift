@@ -347,7 +347,10 @@ extension View {
     /// The input context drawn over a session's UI: what to point at, the sheet asking
     /// for a command's arguments, or its question. `manager` draws the accepting view.
     public func inputContext(_ session: Session, manager: FrameManager? = nil) -> some View {
-        modifier(InputContext(session: session, manager: manager ?? .standard()))
+        let manager = manager ?? .standard()
+        // (and an object described: the sheet the session's `describe` raises)
+        return modifier(InputContext(session: session, manager: manager))
+            .modifier(Describing(session: session, manager: manager))
     }
 }
 

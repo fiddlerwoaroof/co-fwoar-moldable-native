@@ -236,7 +236,7 @@
   tested translators apply to which ({id {ref answer}}), as JSON: what the server
   answers, asked of the graph loaded here."
   [source objects]
-  (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)))))
+  (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)) (:library @loaded))))
 
 (defn ^:export inherit
   "JSON strings in, JSON out: a command table that inherits from another — the

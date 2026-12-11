@@ -19,8 +19,9 @@ import UIKit
 /// Given an `OfflineCache`, it reads without the server: `sync()` copies the graph,
 /// the components, the listing and every UI's source; each UI drawn online keeps its
 /// source too. When the server cannot be reached, the core draws the tree from the
-/// copy (`offline` says so). Either way the document's tested translators are
-/// answered by the core over the copy of the graph, for the objects shown.
+/// copy (`offline` says so). The document's tested translators are answered for the
+/// objects shown by the server, over the graph as it is now (`/api/ui-applicable`) —
+/// by the core over the copy only when the server cannot be asked.
 @MainActor
 @Observable
 public final class Session {
@@ -55,10 +56,10 @@ public final class Session {
     /// (offered beside it as Retry); nil for any other notice.
     public internal(set) var retry: (@MainActor () async -> Void)?
     /// Whether a tree is being fetched.
-    public private(set) var loading = false
+    public internal(set) var loading = false
     /// Whether the tree being fetched is another screen's (`show`), not the one shown
     /// drawn again (`redraw`): what is shown meanwhile is the screen being left.
-    public private(set) var arriving = false
+    public internal(set) var arriving = false
     /// The application's frame (its shell document's EDN text), whose route table
     /// says what an address shows; set by the app. With none, an address inside the
     /// application is not followed.
@@ -109,6 +110,17 @@ public final class Session {
     public internal(set) var live: [String: String] = [:]
     /// The question a command asks before it runs (its :confirm), or nil.
     public internal(set) var confirming: Confirming?
+    /// The server being asked which tested translators apply to what is shown: `tested`
+    /// is its answer once this ends (nothing shown waits on it).
+    @ObservationIgnored public internal(set) var answering: Task<Void, Never>?
+    /// An object described (the framework's `describe`: every fact about it), for the
+    /// port to show over what is shown; nil when none is.
+    public var described: DescribedObject?
+    /// Where an object is explored (the browser's host says the same: `:explore-href`),
+    /// followed through the route table by `moldable/explore`.
+    public var exploreAddress: @MainActor (String) -> String = { ref in
+        "/graph?ent=" + (ref.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ref)
+    }
     /// The port's words for its gestures, for the menu and the pointer's line ({gesture
     /// words}): a gesture it has no way of making is left out, its commands reached by
     /// the menu.
@@ -310,21 +322,14 @@ public final class Session {
                 notice = "copied"
                 return false
             }
-        case "copy-link":
-            // the address shown, at that place on the page
-            if let id = arg?.text {
-                let page = (address ?? "").split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
-                Self.copy(page + "#" + id)
-                notice = "link copied"
-                return false
-            }
         case "open-url":
             if let address = arg?.text, let url = URL(string: address), url.scheme != nil {
                 Self.open(url)
                 return false
             }
         default:
-            break
+            // the rest of the framework's own (Session+Effects)
+            if let drew = await frameworkEffect(what, args) { return drew }
         }
         notice = "not done here yet: \(what)\(arg.map { " " + ($0.title ?? $0.text) } ?? "")"
         return false
@@ -418,110 +423,6 @@ extension Session {
 }
 
 extension Session {
-    fileprivate func fetchDocument(
-        name: String,
-        state: JSON,
-        scroll: ScreenScrollState,
-        arriving: Bool = false,
-        onRetry: @escaping @MainActor () async -> Void
-    ) async {
-        generation += 1
-        let mine = generation
-        loading = true
-        self.arriving = arriving
-        defer {
-            if mine == generation {
-                loading = false
-                self.arriving = false
-            }
-        }
-        let start = ContinuousClock.now
-        let atHand = arriving ? showAtHand(name: name, state: state, scroll: scroll, since: start) : nil
-        do {
-            let tree = try await transport.panes(name: name, state: state)
-            guard mine == generation else { return }
-            let fetched = RequestLog.since(start)
-            if let source = tree.source { try? cache?.saveSource(name, source) }
-            received?(name, tree)
-            if let atHand {
-                // where the reader has scrolled to meanwhile is kept
-                if !atHand.sameDrawing(as: tree), case .document(let now) = displayed {
-                    shown(name: name, tree, offline: false, scroll: now.scroll)
-                }
-            } else {
-                shown(name: name, tree, offline: false, scroll: scroll)
-                logDrawn(name, state, fetch: fetched, since: start)
-            }
-            if arriving { ahead.begin(from: tree, shown: Ahead.key(name, state), in: self) }
-        } catch {
-            // (shown already, from what was fetched ahead: it stays)
-            guard mine == generation, atHand == nil else { return }
-            drawFromCopy(name: name, state: state, scroll: scroll, since: start, after: error)
-            retry = onRetry
-        }
-    }
-
-    /// Another screen gone to: what was fetched ahead of the one being left is dropped —
-    /// but for this one's tree, if it is there. It is shown at once (the server is still
-    /// asked: its answer takes the tree's place only where it differs) -> the tree, or nil.
-    private func showAtHand(name: String, state: JSON, scroll: ScreenScrollState, since start: ContinuousClock.Instant) -> PaneTree? {
-        guard let atHand = ahead.take(name: name, state: state) else { return nil }
-        shown(name: name, atHand, offline: false, scroll: scroll)
-        loading = false
-        arriving = false
-        logDrawn(name, state, fetch: 0, since: start)
-        return atHand
-    }
-
-    /// The server did not answer: the tree drawn by the core from the copy, where there
-    /// is one, and what went wrong said.
-    private func drawFromCopy(
-        name: String, state: JSON, scroll: ScreenScrollState, since start: ContinuousClock.Instant, after error: Error
-    ) {
-        guard hasGraph, let source = cache?.source(name) else {
-            notice = "Couldn't show this. \(plainly(error))"
-            return
-        }
-        do {
-            var tree = try core.panes(source: source, state: state)
-            tree.source = source
-            shown(name: name, tree, offline: true, scroll: scroll)
-            logDrawn(name, state, fetch: nil, since: start)
-            notice = offlineNotice(error)
-        } catch {
-            notice = "Couldn't draw this from the offline copy. \(plainly(error))"
-        }
-    }
-
-    private func logDrawn(_ name: String, _ state: JSON, fetch: Double?, since start: ContinuousClock.Instant) {
-        RequestLog.drawn(
-            name, state: state, fetch: fetch, total: RequestLog.since(start),
-            sinceTap: visit.map { RequestLog.since($0.started) })
-    }
-
-    /// A tree to show: its state taken, and its tested translators answered for the
-    /// objects in it (by the core, over the copy of the graph, where there is one).
-    private func shown(name: String, _ tree: PaneTree, offline: Bool, scroll: ScreenScrollState) {
-        answers = [:]
-        if asking == nil { live = live.filter { !$0.key.hasPrefix("form:") } }
-        var nextTested: JSON = [:]
-        let asks = (tree.table["translators"]?.array ?? []).contains { $0["tested"]?.bool == true }
-        if asks, hasGraph, let source = tree.source {
-            let objects = tree.objects
-            if !objects.isEmpty, let answer = try? core.applicable(source: source, objects: objects) { nextTested = answer }
-        }
-        displayed = .document(
-            Displayed.Document(
-                name: name,
-                state: tree.state,
-                tree: tree,
-                offline: offline,
-                tested: nextTested,
-                scroll: scroll
-            )
-        )
-    }
-
     /// The command table again, the view's over the frame's, when either changes.
     fileprivate func inheritTable() {
         guard tree != nil || frameTree != nil else {
