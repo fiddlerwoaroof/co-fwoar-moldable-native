@@ -304,6 +304,35 @@
         (is (= ["person-known.wave" "object"] (get (loop/gesture (loop/inherit t {}) {} inside "select") "command"))
             "a view with no table of its own shown in a frame: the frame's, the views' with it")))))
 
+(deftest a-documents-toolbar-command-is-in-the-toolbar-while-it-is-shown
+  ;; the frame's table, and a document's whose own command names a toolbar group
+  (let [doc   (fn [commands] (ui/parse (str "{:ui/title \"T\" :ui/state {:x nil} :ui/sources {} :ui/commands "
+                                            commands " :ui/layout [:stack]}")))
+        frame (ui/table (doc "{}"))
+        shown (ui/table (doc (str "{:start-over {:doc \"Start over\" :args [] :do [[:clear :x]]"
+                                  " :toolbar \"recipes\" :label \"Start Over\" :symbol \"arrow.counterclockwise\" :order 5}"
+                                  " :quiet {:doc \"Names no group\" :args [] :do [[:clear :x]]}}")))
+        names (fn [t] (mapv first (loop/toolbar t)))]
+    (is (empty? (ui/check (doc "{:start-over {:doc \"Start over\" :args [] :do [[:clear :x]] :toolbar \"recipes\" :symbol \"star\"}}"))))
+    (testing "the frame alone: its own (the palette's), the last"
+      (is (= ["command-palette"] (names frame))))
+    (testing "a document shown: its table over the frame's — its command that names a group is in the toolbar, before the frame's own"
+      (let [t (loop/inherit frame shown)]
+        (is (= ["start-over" "command-palette"] (names t)))
+        (is (= ["start-over" "recipes" "Start Over" "Start over" "arrow.counterclockwise" false]
+               (first (loop/toolbar t))))
+        (is (not-any? #{"quiet"} (names t)) "one that names no group is in no toolbar")))
+    (testing "the document left: the frame's table is in force again, and the command is gone"
+      (is (= ["command-palette"] (names (loop/inherit frame nil)))))
+    (testing "a view's own command takes no place in the frame, whatever it says"
+      (let [t (assoc-in (loop/inherit frame shown) ["commands" "card.wave"]
+                        {"doc" "Wave" "view" "card" "toolbar" "recipes" "symbol" "hand.wave"})]
+        (is (= ["start-over" "command-palette"] (names t)))))
+    (testing "one with a condition says so: a port asks whether it applies (`disabled`)"
+      (let [t (assoc-in (loop/inherit frame shown) ["commands" "start-over" "ops"] ["edit"])]
+        (is (true? (last (first (loop/toolbar t)))))
+        (is (some #{"start-over"} (loop/disabled (assoc t "ops" ["read"]) {})))))))
+
 ;; A view's table inherits from its frame's: its own commands and translators first,
 ;; the frame's beneath them — the router's commands reachable from any view, even one
 ;; with no table of its own.

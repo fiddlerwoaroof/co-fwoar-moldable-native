@@ -25,7 +25,8 @@
   ask for it (a value in a sheet, an object by pointing) and run it again."
   (:require [clojure.string :as str]
             [co.fwoar.moldable.interact :as interact]
-            [co.fwoar.moldable.routes :as routes]))
+            [co.fwoar.moldable.routes :as routes]
+            [co.fwoar.moldable.toolbar :as toolbar]))
 
 (def presentation interact/presentation)
 
@@ -185,6 +186,18 @@
   (as `run` takes them) — a command that may not be run now is not offered."
   ([table text apple?] (interact/palette table text apple?))
   ([table text apple? tested] (interact/palette (env table tested) text apple?)))
+
+(defn toolbar
+  "The commands of `table` that take a place in a toolbar -> [[command group label
+  title symbol gated] ...] (co.fwoar.moldable.toolbar/rows: the browser's bar
+  holds the same): those that name a group (\"toolbar\") and are not a view's
+  own, by group — the frame's own (\"primary\") last — then by their order. Asked
+  of the table in force (`inherit`: the shown document's over the frame's), a
+  document's command that names a group is among them while it is shown, and not
+  once the frame's table is in force alone. A port makes its platform's toolbar of
+  them; whether each may be run now is `disabled`'s to say."
+  [table]
+  (toolbar/rows table))
 
 (defn run
   "Run a command `[name arg ...]` from `table` on `state`, as the browser's command

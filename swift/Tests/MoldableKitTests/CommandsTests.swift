@@ -71,6 +71,23 @@ final class CommandsTests: XCTestCase {
         XCTAssertEqual(pageGroup.first?.barShortcut, BarShortcut("e", modifiers: .command))
         XCTAssertNil(pageGroup.first?.toolbarShortcut, "a command in a menu has its key there, not on the toolbar too")
 
+        // the groups, by name, the frame's own last; one a shown document's command names
+        // is among them while its table is in force (the document's over the frame's)
+        XCTAssertEqual(TableCommand.toolbarGroups(in: richTable), ["annotate", "page"])
+        var shown = richTable
+        if case .object(var top) = shown, case .object(var commands)? = top["commands"] {
+            commands["command-palette"] = ["doc": "Run a command by name", "toolbar": "primary", "symbol": "command"]
+            commands["start-over"] = ["doc": "Start over", "toolbar": "recipes", "symbol": "arrow.counterclockwise"]
+            top["commands"] = .object(commands)
+            shown = .object(top)
+        }
+        XCTAssertEqual(TableCommand.toolbarGroups(in: shown), ["annotate", "page", "recipes", "primary"])
+        XCTAssertEqual(TableCommand.toolbarGroup("recipes", in: shown).map(\.name), ["start-over"])
+        XCTAssertEqual(
+            TableCommand.barGroups(in: shown, without: ["annotate", "page"]).map(\.name), ["start-over", "command-palette"],
+            "a bar that leaves a page's groups to a menu: the document's own, then the frame's")
+        XCTAssertEqual(TableCommand.barGroups(in: richTable, without: ["annotate", "page"]), [], "the document left: gone")
+
         let annotateGroup = TableCommand.toolbarGroup("annotate", in: richTable)
         XCTAssertEqual(annotateGroup.map(\.menuTitle), ["Annotate a Passage…"])
         XCTAssertEqual(annotateGroup.first?.shortTitle, "Annotate")
