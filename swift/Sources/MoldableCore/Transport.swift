@@ -7,6 +7,16 @@ public protocol Transport: Sendable {
     func listing() async throws -> [UIEntry]
     /// One UI's pane tree in a state.
     func panes(name: String, state: JSON) async throws -> PaneTree
+    /// The same, drawn again for a port that holds panes of an earlier drawing (`known`:
+    /// {uid token}, `PaneTree.tokens`): a server that keeps output records leaves those
+    /// out (`{"uid" "token" "reuse": true}`), and the caller puts them back
+    /// (`PaneTree.reusing`). Where nothing leaves any out, it is the whole tree.
+    func panes(name: String, state: JSON, known: JSON) async throws -> PaneTree
+    /// Which of a UI's tested translators (a `:when` or a `:value` query) apply to which
+    /// of the objects shown -> {id {object answer}}, asked of the server's graph as it
+    /// is now (`POST /api/ui-applicable`); nil where the transport has nothing to ask
+    /// (the session then asks the core, over its copy).
+    func applicable(name: String, objects: [String]) async throws -> JSON?
     /// The graph snapshot, as JSON text ({db, schema, …}): what the core draws from offline.
     func snapshot() async throws -> String
     /// The snapshot unless the version held is still the server's -> its text (nil:
@@ -76,6 +86,10 @@ extension Transport {
         (try await snapshot(), nil)
     }
     public func sources() async throws -> [String: String]? { nil }
+    public func panes(name: String, state: JSON, known: JSON) async throws -> PaneTree {
+        try await panes(name: name, state: state)
+    }
+    public func applicable(name: String, objects: [String]) async throws -> JSON? { nil }
     /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
     public func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? { nil }
     public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
@@ -126,6 +140,10 @@ public struct HTTPTransport: Transport {
     /// What the application asks to come with one tree in particular, given its UI's name
     /// and state (the wiki's: the version of a page's text it holds already).
     public var panesQueryFor: (@Sendable (String, JSON) -> [URLQueryItem])?
+    /// Whether trees are asked for as output records (`tokens=1`: each pane that can be
+    /// kept says its uid and token), so one drawn again is sent without the panes still
+    /// held. A server that does not know the parameter sends its trees as it always did.
+    public var keepsPanes = true
 
     public init(base: URL, token: String? = nil, exchange: any HTTPExchange = URLSessionExchange()) {
         self.base = base
@@ -292,7 +310,24 @@ public struct HTTPTransport: Transport {
                 [
                     URLQueryItem(name: "format", value: "panes"),
                     URLQueryItem(name: "state", value: state.serialized),
-                ] + panesQuery + (panesQueryFor?(name, state) ?? [])))
+                ] + (keepsPanes ? [URLQueryItem(name: "tokens", value: "1")] : []) + panesQuery
+                    + (panesQueryFor?(name, state) ?? [])))
+    }
+
+    /// `POST /api/ui-panes` with the tokens held: the tree without the panes they name.
+    public func panes(name: String, state: JSON, known: JSON) async throws -> PaneTree {
+        guard keepsPanes, known.object?.isEmpty == false else { return try await panes(name: name, state: state) }
+        let body: JSON = ["name": .string(name), "state": state, "known": known]
+        return PaneTree(
+            try JSON.parse(
+                try await fetch(
+                    "/api/ui-panes", panesQuery + (panesQueryFor?(name, state) ?? []), method: "POST",
+                    body: Data(body.serialized.utf8))))
+    }
+
+    /// `POST /api/ui-applicable`: the server's answer, over the graph as it is now.
+    public func applicable(name: String, objects: [String]) async throws -> JSON? {
+        try await post("/api/ui-applicable", ["name": .string(name), "objects": .array(objects.map(JSON.string))])
     }
 }
 
@@ -327,6 +362,12 @@ public final class LocalTransport: Transport, @unchecked Sendable {
     /// The accepting view, drawn by the core over the graph it was given.
     public func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? {
         try lock.withLock { try core.acceptPanes(command: command, supplied: supplied, asking: asking) }
+    }
+
+    /// The document's tested translators, answered by the core over the graph it was given.
+    public func applicable(name: String, objects: [String]) async throws -> JSON? {
+        guard let doc = documents[name] else { return nil }
+        return try lock.withLock { try core.applicable(source: doc.source, objects: objects) }
     }
 
     public func panes(name: String, state: JSON) async throws -> PaneTree {

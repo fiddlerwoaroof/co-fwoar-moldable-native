@@ -27,6 +27,21 @@ public final class ScreenScrollState {
     }
 }
 
+/// An object described (the framework's `describe`): what it is called, and the UI
+/// `describe` drawn for it.
+public struct DescribedObject: Identifiable, Sendable {
+    public let object: String
+    public let title: String
+    public let tree: PaneTree
+    public var id: String { object }
+
+    public init(object: String, title: String, tree: PaneTree) {
+        self.object = object
+        self.title = title
+        self.tree = tree
+    }
+}
+
 /// What a `Session` currently displays: one sum type so screen transitions atomically
 /// replace all per-screen state (`offline`, `tested`, `scroll`, and custom
 /// screen models) without parallel fields or static side-tables.
