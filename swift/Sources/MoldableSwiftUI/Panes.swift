@@ -226,7 +226,8 @@ private struct TreeNode: View {
     var body: some View {
         let children = node["children"]?.array ?? []
         let item = HStack(spacing: 4) {
-            Cell(cell: node["item"] ?? .null, ctx: ctx)
+            // a node shown by a view of its object, where the tree names one
+            if let view = node["pane"] { ctx.draw(view) } else { Cell(cell: node["item"] ?? .null, ctx: ctx) }
             if node["cycle"]?.bool == true { Text("(again)").font(.caption).foregroundStyle(.secondary) }
         }
         if children.isEmpty {
