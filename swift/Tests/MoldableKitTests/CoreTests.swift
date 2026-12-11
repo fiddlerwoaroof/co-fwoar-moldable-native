@@ -90,6 +90,46 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(try core.named(naming: naming, values: ["who": ""]))
     }
 
+    /// A value that says its kind is asked for through the view that :edits that kind:
+    /// the loop says the kind with what it lacks, and the sheet holds the view's gadget
+    /// under the argument's own name.
+    func testAValueThatSaysItsKindIsAskedForThroughTheViewThatEditsIt() throws {
+        let core = try Fixtures.core()
+        var library = (try Fixtures.inputs["library"]?.object ?? [:]).compactMapValues(\.string)
+        library["prose-editor"] = """
+            {:doc "prose, in a box of several lines" :edits "prose" :title "Prose"
+             :props {:value {:type :string}}
+             :value :edited
+             :sources {:edited {:from :box :relation :value}}
+             :layout [:field {:as :box :lines 4 :value [:prop :value]}]}
+            """
+        try core.setLibrary(library)
+        let table: JSON = [
+            "commands": [
+                "jot": [
+                    "doc": "Jot it", "args": [["title", "any"], ["text", "any", "prose"]], "sheet": true, "do": [["set", "word", "text"]],
+                ]
+            ]
+        ]
+        let command: JSON = ["jot", .value("a title"), .value("as it was")]
+        let asking = try XCTUnwrap(try core.run(table: table, command: command, state: [:])["asking"])
+        XCTAssertEqual(asking["args"]?[1]?["is"], "prose")
+        XCTAssertEqual(Core.specs(of: asking), [["title", "any"], ["text", "any", "prose"]])
+        let made = try XCTUnwrap(
+            try core.acceptPanes(command: "jot", supplied: ["title": .value("a title"), "text": .value("as it was")], asking: asking))
+        XCTAssertEqual(made["args"], ["title": "arg-0/value", "text": "arg-1/value"])
+        let editor = try XCTUnwrap(made["root"]?["children"]?[1]?["children"]?[1]?["gadget"])
+        XCTAssertEqual(editor["class"], "text-area")
+        XCTAssertEqual(editor["live"], "arg-1/value")
+        XCTAssertEqual(editor["value"], "as it was")
+        // the view by itself
+        let alone = try XCTUnwrap(try core.editPanes(kind: "prose", value: "said"))
+        XCTAssertEqual(alone["title"], "Prose")
+        XCTAssertEqual(alone["value"], "box/value")
+        XCTAssertEqual(alone["root"]?["gadget"]?["value"], "said")
+        XCTAssertNil(try core.editPanes(kind: "no-such"))
+    }
+
     func testBoundArgAndSessionTransitionsAreTypedAndLossless() throws {
         let core = try Fixtures.core()
         XCTAssertEqual(BoundArg(json: .value("=x + 1")), .value("=x + 1"))

@@ -238,6 +238,17 @@
                                     (cond-> (given snapshot)
                                       (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc)))))))))
 
+(defn ^:export edit-panes
+  "The view that :edits a kind of value, drawn over the graph loaded here as a
+  pane tree -> JSON ({...the tree \"title\" \"value\"}: the live name the edited
+  value is read under), or null where no view a port can draw edits that kind.
+  `value` is the value as it stands, as written (or nothing)."
+  ([kind] (edit-panes kind nil))
+  ([kind value]
+   (let [{:keys [snapshot library]} @loaded
+         {:keys [given around]} @application]
+     (out (around #(ui/edit-panes snapshot library kind (not-empty value) (given snapshot)))))))
+
 (defn ^:export applicable
   "A UI document (its EDN text) and the objects shown (refs, JSON) -> which of its
   tested translators apply to which ({id {ref answer}}), as JSON: what the server
@@ -317,6 +328,7 @@
              :prepareSheet prepare-sheet
              :give         give
              :acceptPanes  accept-panes
+             :editPanes    edit-panes
              :applicable   applicable
              :inherit      inherit
              :address      address
