@@ -106,6 +106,39 @@
     (testing "an unknown command"
       (is (= {"unknown" "nope"} (loop/run t ["nope"] {} {}))))))
 
+(deftest a-value-that-says-its-kind-is-asked-for-through-the-view-that-edits-it
+  (g/adapt! objects/adapter)
+  (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}
+        lib   (assoc (#'conformance/library)
+                     :prose-editor {:doc "prose, in a box of several lines" :edits "prose" :title "Prose"
+                                    :props {:value {:type :string}}
+                                    :value :edited
+                                    :sources {:edited {:from :box :relation :value}}
+                                    :layout [:field {:as :box :lines 4 :value [:prop :value]}]})
+        t     {"commands" {"jot" {"doc" "Jot it" "args" [["title" "any"] ["text" "any" "prose"]] "sheet" true
+                                  "do" [["set" "word" "text"]]}}}
+        asking (get (loop/run t ["jot" {"value" "a title"} {"value" "as it was"}] {} {}) "asking")
+        ;; what a port sends for the sheet, from what the loop said it lacks
+        ;; (MoldableCore's Core.specs(of:))
+        specs (vec (for [{:strs [arg type is]} (get asking "args")] (cond-> [arg type] is (conj is))))
+        view  (-> (ui/accept-panes snap lib "jot" {"title" {"value" "a title"} "text" {"value" "as it was"}}
+                                   {:specs specs :doc (get asking "doc")})
+                  json/write-str json/read-str)
+        sheet (loop/prepare-sheet asking view)]
+    (is (= [{"arg" "title" "type" "any" "value" "a title"} {"arg" "text" "type" "any" "value" "as it was" "is" "prose"}]
+           (get asking "args"))
+        "the loop says the kind with what it lacks")
+    (is (= [["title" "any"] ["text" "any" "prose"]] specs))
+    (is (= {"title" "arg-0/value" "text" "arg-1/value"} (get sheet "reads")))
+    (is (= {"arg-0/value" "a title" "arg-1/value" "as it was"} (get sheet "live"))
+        "the view's gadget holds the value, under the argument's own name")
+    (is (= ["text-field" "text-area"]
+           (->> (tree-seq coll? seq (get view "root")) (filter map?) (keep #(get % "gadget")) (map #(get % "class")))))
+    (is (= ["jot" {"value" "a title"} {"value" "rewritten"}]
+           (loop/accepted t ["jot" {"value" "a title"} {"value" "as it was"}] {"title" "a title" "text" "rewritten"})))
+    (is (= {"word" "=rewritten"}
+           (get (loop/run t ["jot" {"value" "a title"} {"value" "rewritten"}] {loop/accepted-key true} {}) "state")))))
+
 (deftest a-view-that-accepts-a-command-is-a-pane-tree-for-a-sheet
   (g/adapt! objects/adapter)
   (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}
@@ -153,6 +186,59 @@
         "an argument given by a gesture: its object")
     (is (nil? (loop/executed table rows ["inspect" "x"] {})) "no route is for it")
     (is (nil? (loop/executed table rows ["show-page"] {})) "an argument missing")))
+
+;; What can be done inside a view is the view's: a presentation of a pane says the
+;; views it is drawn inside ("views"), and a gesture on it is resolved against their
+;; translators over the document's, over the frame's.
+(deftest a-gesture-inside-a-view-runs-the-views-own
+  (g/adapt! objects/adapter)
+  (let [tree   (conformance/scoped-tree)
+        t      (get tree "table")
+        kids   (get-in tree ["root" "children"])
+        ;; the same person three times: in the document's table, in the view, in a view around the view
+        of     (fn [pane] (first (filter #(and (map? %) (= "london" (get % "object")) (get % "type"))
+                                         (tree-seq coll? #(if (map? %) (vals %) %) pane))))
+        outer  {"eid" 4 "type" "person" "title" "Grace Hopper" "object" "grace"}
+        inside (of (nth kids 1))
+        around (of (nth kids 2))]
+    (is (= ["person-known"] (get inside "views")))
+    (is (= ["person-known" "person-around"] (get around "views")))
+    (testing "outside any view: the document's translator, then the global table's"
+      (is (= ["pick" "object"] (get (loop/gesture t {} outer "select") "command")))
+      (is (= ["open" "object"] (get (loop/gesture t {} (dissoc inside "views") "select") "command")))
+      (is (= ["describe" "object"] (get (loop/gesture t {} outer "describe") "command"))))
+    (testing "inside the view: its own outranks the document's and the global table's"
+      (is (= ["person-known.wave" "object"] (get (loop/gesture t {} inside "select") "command")))
+      (is (= ["person-known.wave" "object"] (get (loop/gesture t {} (assoc outer "views" ["person-known"]) "select") "command"))
+          "the document says what a click on a person does; inside the view the view says")
+      (is (= ["describe" "object"] (get (loop/gesture t {} inside "describe") "command")) "what it does not say is as it was"))
+    (testing "in a view around the view: the inner one's first, the outer's where the inner says nothing"
+      (is (= ["person-known.wave" "object"] (get (loop/gesture t {} around "select") "command")))
+      (is (= ["inspect" "object"] (get (loop/gesture t {} around "describe") "command"))))
+    (testing "the menu and the pointer's line are the view's there"
+      (is (= "Wave at them" (get (first (loop/menu t {} inside)) "label")))
+      (is (not-any? #(= "Wave at them" (get % "label")) (loop/menu t {} outer)))
+      (is (re-find #"click: Wave at them" (loop/pointer-doc t {} inside nil nil))))
+    (testing "a tested translator of the view's applies where the server says, and only inside"
+      (let [id      (str (some #(when (and (get % "tested") (get % "view")) (get % "id")) (get t "translators")))
+            tested  {id {"grace" true}}
+            by-view (fn [p] (some #(= ["inspect" "object"] (get % "command"))
+                                  (filter #(= (get % "translator") (parse-long id)) (loop/menu t tested p))))]
+        (is (by-view (assoc outer "views" ["person-known"])))
+        (is (not (by-view outer)))
+        (is (not (some #(= (get % "translator") (parse-long id)) (loop/menu t {} (assoc outer "views" ["person-known"])))))))
+    (testing "the view's command runs from the one table: the port looks it up as any other"
+      (is (= {"state" {"who" "ada"} "changed" false "effects" [["describe" inside]]}
+             (loop/run t ["person-known.wave" "object"] {"object" inside} {"who" "ada"})))
+      (is (= {"wanting" {"arg" "who" "type" "entity" "index" 0 "doc" "Wave at them"}}
+             (loop/run t ["person-known.wave"] {} {}))))
+    (testing "over a frame's table the view's are kept, each once"
+      (let [frame (assoc t "translators" (vec (remove #(get % "view") (get t "translators"))))
+            both  (loop/inherit t t)]
+        (is (= ["person-known.wave" "object"] (get (loop/gesture (loop/inherit frame t) {} inside "select") "command")))
+        (is (= (count (get t "translators")) (count (get both "translators"))))
+        (is (= ["person-known.wave" "object"] (get (loop/gesture (loop/inherit t {}) {} inside "select") "command"))
+            "a view with no table of its own shown in a frame: the frame's, the views' with it")))))
 
 ;; A view's table inherits from its frame's: its own commands and translators first,
 ;; the frame's beneath them — the router's commands reachable from any view, even one
