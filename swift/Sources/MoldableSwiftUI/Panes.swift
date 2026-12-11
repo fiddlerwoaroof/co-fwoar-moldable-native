@@ -388,6 +388,16 @@ struct InspectedObject: View {
 
     var body: some View {
         let views = inspecting["views"]?.array ?? []
+        // where the document keeps which view is shown in a slot, a tab is a command
+        // and only the view shown has a pane; otherwise the choice is this view's own
+        let tabs = (inspecting["tabs"]?.array ?? []).map(Gadget.init)
+        let shown = inspecting["shown"]?.number.map { Int($0) }
+        let tab = shown ?? self.tab
+        let selection = Binding(
+            get: { tab },
+            set: { at in
+                if shown == nil { self.tab = at } else if tabs.indices.contains(at) { ctx.activate(tabs[at]) }
+            })
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -406,7 +416,7 @@ struct InspectedObject: View {
                     if let close { DismissGadget(gadget: Gadget(close), ctx: ctx, symbol: "xmark.circle.fill").foregroundStyle(.secondary) }
                 }
                 if views.count > 1 {
-                    Picker("View", selection: $tab) {
+                    Picker("View", selection: selection) {
                         ForEach(Array(views.enumerated()), id: \.offset) { i, v in Text(v["title"]?.string ?? "").tag(i) }
                     }
                     .pickerStyle(.segmented).labelsHidden()
