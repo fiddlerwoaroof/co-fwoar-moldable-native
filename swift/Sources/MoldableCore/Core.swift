@@ -192,16 +192,50 @@ public final class Core {
 
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
     /// or what it lacks — {"asking" {"command" "doc" "args"}} (a sheet of all its
-    /// arguments), {"wanting" {"arg" "type" "index" "doc"}} (an object to point at),
-    /// {"confirming" {"question" "doc" "values"}} — or {"unknown" name}.
-    public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON) throws -> JSON {
-        try json("run", [table.serialized, command.serialized, given.serialized, state.serialized])
+    /// arguments), {"wanting" {"arg" "type" "index" "doc" "naming" ["default"]}} (an
+    /// object to point at, or to name in the sheet "naming" says to ask; "default": the
+    /// presentation last pointed at that fits, to offer),
+    /// {"confirming" {"question" "doc" "values"}} — or {"unknown" name}; or, for a
+    /// command that is not enabled (an operation the session lacks, a `:when` that
+    /// does not hold by `tested`'s answers), {"disabled" {"command" "doc"}}.
+    public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON, tested: JSON = [:]) throws -> JSON {
+        try json(
+            "run", [table.serialized, command.serialized, given.serialized, state.serialized, tested.serialized])
     }
+
+    /// The commands of a table that may not be run now, by name
+    /// (`co.fwoar.moldable-native.loop/disabled`): what a port draws disabled, or not
+    /// at all — a gadget, a menu's entry, a toolbar's item.
+    public func disabled(table: JSON, tested: JSON = [:]) throws -> Set<String> {
+        Set((try json("disabled", [table.serialized, tested.serialized]).array ?? []).compactMap(\.string))
+    }
+
+    /// Every command of `table` offered by name, narrowed to what was typed (`text`:
+    /// every word of it in the command's name, what it does or its label) ->
+    /// [{"command" "doc" ["key"] "args"}], the first what accepting the text runs: what
+    /// a palette lists, as the browser's does (its keys read in Apple's signs). None
+    /// that may not be run now, by `tested`'s answers, is among them.
+    public func palette(table: JSON, text: String = "", tested: JSON = [:]) throws -> [JSON] {
+        try json("palette", [table.serialized, text, true, tested.serialized]).array ?? []
+    }
+
+    /// The history of presentations as the core holds it: what was last pointed at —
+    /// what a command was run on, what answered an argument — the newest first. `run`
+    /// keeps it, and offers an object a command lacks from it ("wanting"'s "default").
+    public func presented() throws -> [JSON] { try json("presented", []).array ?? [] }
 
     /// What a command's sheet gave ({argument text}) -> the command to run again, as the
     /// browser's command loop makes it.
     public func accepted(table: JSON, command: JSON, values: [String: String]) throws -> JSON {
         try json("accepted", [table.serialized, command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
+    }
+
+    /// What the sheet naming a wanted object gave ({argument text}; `naming` is what
+    /// the command loop said to ask) -> the object to give the command, or nil where
+    /// its field was left empty: it is still to be pointed at.
+    public func named(naming: JSON, values: [String: String]) throws -> JSON? {
+        let object = try json("named", [naming.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
+        return object.isNull ? nil : object
     }
 
     /// Prepare a sheet's title, `reads` ({arg live-name}), initial `live` gadget state —
@@ -252,12 +286,23 @@ public final class Core {
         return tree.isNull ? nil : tree
     }
 
-    /// A command's signature as the sheet's maker takes it — [[argument, type] ...] —
-    /// from what the command loop said it lacks ({"args" [{"arg" "type"}]}); nil where
-    /// there is none.
+    /// The view that :edits a kind of value, drawn over the graph loaded here: its pane
+    /// tree with "title" and "value" (the live name the edited value is read under), or
+    /// nil where no view a port can draw edits that kind. `value` is the value as it
+    /// stands, as written.
+    public func editPanes(kind: String, value: String? = nil) throws -> JSON? {
+        let tree = try json("editPanes", value.map { [kind, $0] } ?? [kind])
+        return tree.isNull ? nil : tree
+    }
+
+    /// A command's signature as the sheet's maker takes it — [[argument, type] ...], a
+    /// value that says its kind as [argument, "any", kind] (it is asked for through the
+    /// view that :edits that kind) — from what the command loop said it lacks
+    /// ({"args" [{"arg" "type" "is"}]}); nil where there is none.
     public static func specs(of asking: JSON?) -> JSON? {
         let specs: [JSON] = (asking?["args"]?.array ?? []).compactMap { field in
             guard let arg = field["arg"]?.string, let type = field["type"]?.string else { return nil }
+            if let kind = field["is"]?.string { return .array([.string(arg), .string(type), .string(kind)]) }
             return .array([.string(arg), .string(type)])
         }
         return specs.isEmpty ? nil : .array(specs)

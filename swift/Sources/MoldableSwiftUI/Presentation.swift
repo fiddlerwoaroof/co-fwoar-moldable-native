@@ -247,8 +247,8 @@ struct MenuItems: View {
     }
 }
 
-/// While a command lacks something: a line saying what to point at, with Cancel
-/// (Escape), over the UI; the sheet asking for its arguments; or its question. Put on
+/// While a command lacks something: a line saying what to point at, with Name It…
+/// (/: the object asked for in a sheet instead) and Cancel (Escape), over the UI; the sheet asking for its arguments; or its question. Put on
 /// whatever draws a session.
 struct InputContext: ViewModifier {
     let session: Session
@@ -262,6 +262,16 @@ struct InputContext: ViewModifier {
                         Image(systemName: "hand.point.up.left")
                         Text(wanted.prompt).font(.callout)
                         Spacer()
+                        // the last pointed at that can be one: offered, taken only when said
+                        if let title = wanted.offeredTitle {
+                            Button("Use \(title)") { Task { await session.takeOffered() } }
+                                .keyboardShortcut(.defaultAction)
+                        }
+                        // an object not on the screen, or no pointer to hand: named in a sheet
+                        if session.canNameWanted {
+                            Button("Name It…") { Task { await session.nameWanted() } }
+                                .keyboardShortcut("/", modifiers: [])
+                        }
                         Button("Cancel") { session.cancelWanted() }
                             .keyboardShortcut(.cancelAction)
                     }
@@ -278,6 +288,13 @@ struct InputContext: ViewModifier {
                 if let asking = session.asking {
                     ArgumentsSheet(asking: asking, ctx: PaneContext(session: session, manager: manager))
                 }
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { session.paletteOpen },
+                    set: { if !$0 { session.closePalette() } })
+            ) {
+                PaletteSheet(session: session)
             }
             .confirmationDialog(
                 session.confirming?.question ?? "",
@@ -343,11 +360,74 @@ private struct ArgumentsSheet: View {
     }
 }
 
+/// The palette: every command by name. A field, and under it the commands of the table
+/// in force that what is typed finds (the command loop's list) — what each does, its
+/// name, its key. One chosen, or Return for the first, is run as its menu item would
+/// run it; what it lacks is then asked for as any command's is.
+struct PaletteSheet: View {
+    let session: Session
+    @State private var text = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        let entries = session.paletteEntries(text)
+        NavigationStack {
+            VStack(spacing: 0) {
+                TextField("A command's name, or what it does", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    #if !os(macOS)
+                .textInputAutocapitalization(.never)
+                    #endif
+                    .focused($typing)
+                    .onSubmit { Task { await session.acceptPalette(text) } }
+                    .padding()
+                    .accessibilityLabel("Command")
+                if entries.isEmpty {
+                    Text("No command is called that").foregroundStyle(.secondary).padding()
+                    Spacer()
+                } else {
+                    List {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                            let name = entry["command"]?.string ?? ""
+                            Button {
+                                Task { await session.runFromPalette(name) }
+                            } label: {
+                                HStack {
+                                    Text(entry["doc"]?.string ?? name)
+                                    Spacer()
+                                    Text(name).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    if let key = entry["key"]?.string {
+                                        Text(key).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Commands")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { session.closePalette() } }
+            }
+        }
+        .onAppear { typing = true }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 420)
+        #endif
+    }
+}
+
 extension View {
     /// The input context drawn over a session's UI: what to point at, the sheet asking
     /// for a command's arguments, or its question. `manager` draws the accepting view.
     public func inputContext(_ session: Session, manager: FrameManager? = nil) -> some View {
-        modifier(InputContext(session: session, manager: manager ?? .standard()))
+        let manager = manager ?? .standard()
+        // (and an object described: the sheet the session's `describe` raises)
+        return modifier(InputContext(session: session, manager: manager))
+            .modifier(Describing(session: session, manager: manager))
     }
 }
 

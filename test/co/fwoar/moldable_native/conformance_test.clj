@@ -106,7 +106,8 @@
 (def ^:private own-components
   "Composites of the tests' own, beside the framework's: a view that :accepts a
   command (the own document's :note), asking with a field and a menu; a brief view
-  of a person, and a view of a plain value (a year)."
+  of a person, a view of a plain value (a year), and a view that accepts a type (a
+  place)."
   {"person-brief"
    (pr-str
     '{:doc      "a person, briefly: the year they were born"
@@ -136,27 +137,108 @@
                 :years  {:query [:find ?b :where [_ :person/born ?b]]}}
       :layout  [:stack
                 [:field {:as :word-field :label "word" :value [:prop :word]}]
-                [:menu {:as :year-menu :source :years :label "year" :remember "note-year"}]]})})
+                [:menu {:as :year-menu :source :years :label "year" :remember "note-year"}]]})
+   ;; a view that accepts a presentation type: how an argument that is a place is
+   ;; asked for in a sheet (a menu of the places there are)
+   "a-place"
+   (pr-str
+    '{:doc     "a place, chosen among those there are"
+      :accepts {:type :place}
+      :props   {:label {:type :string} :value {:type :string}}
+      :value   :picked
+      :sources {:places {:query [:find ?e :where [?e :entity/isa "place"]]}
+                :held   {:query [:find ?r :in $ ?r] :inputs [[:prop :value]]}
+                :picked {:from :chosen :relation :value}}
+      :layout  [:menu {:as :chosen :source :places :label [:prop :label] :initial :held}]})})
 
 (defn components
   "The composites the tests draw with: the framework's and the tests' own."
   []
   (merge (builtin/components) own-components))
 
+(def ^:private scoped-components
+  "A view with a table of its own (`:commands`, `:translators`), and one that is
+  all of its drawing with another: what is done inside a view is the view's. They
+  are kept out of `components` — every document's table would hold them, and the
+  Swift fixtures with it — and drawn with by the tests of scoping alone."
+  {"person-known"
+   (pr-str
+    '{:doc      "whom a person knows; inside it a click waves at one"
+      :presents :person
+      :title    "Knows"
+      :order    70
+      :props    {:object {:type :object :required true}}
+      :sources  {:known {:query [:find ?k :in $ ?p :where [?p :object/links ?k]] :inputs [[:prop :object]]}}
+      :commands {:wave {:doc "Wave at them" :args [[:who :entity]] :do [[:describe :who]]}}
+      :translators [{:from :entity :gesture :select :command [:wave :object]}
+                    ;; tested: only someone born in a year we know
+                    {:from :person :gesture :menu :command [:inspect :object]
+                     :when [:find ?b . :in $ ?p :where [?p :person/born ?b]]}]
+      :layout   [:stack
+                 [:list {:source :known}]
+                 [:button {:command [:wave [:prop :object]] :label "Wave"}]
+                 [:markdown {:text "An *island*."}]]})
+   "person-around"
+   (pr-str
+    '{:doc      "a person's acquaintances, described on alt-click"
+      :presents :person
+      :title    "Around"
+      :order    80
+      :props    {:object {:type :object :required true}}
+      :translators [{:from :entity :gesture :describe :command [:inspect :object]}]
+      :layout   [:person-known {:object [:prop :object]}]})
+   ;; a view whose whole drawing is an HTML island: its markup says the scope
+   "person-note"
+   (pr-str
+    '{:doc      "a note beside a person"
+      :presents :person
+      :title    "Note"
+      :order    90
+      :props    {:object {:type :object :required true}}
+      :translators [{:from :entity :gesture :describe :command [:inspect :object]}]
+      :layout   [:grid {:columns ["word" "year"] :rows "[[\"lace\" 1815]]"}]})})
+
+(def ^:private scoped-document
+  "A document that draws those views each way a view is drawn: placed in the
+  layout, found by an :object-view, as a list's items, in an inspector."
+  (pr-str
+   '{:ui/title "Scoped"
+     :ui/state {:who "ada"}
+     :ui/sources {:people {:query [:find ?p ?b :where [?p :person/born ?b]]}}
+     :ui/commands {:pick {:doc "Show whom they know" :args [[:who :person]] :do [[:set :who :who]]}}
+     :ui/translators [{:from :person :gesture :select :command [:pick :object]}]
+     :ui/layout [:stack
+                 [:table {:source :people}]
+                 [:person-known {:object "ada"}]
+                 [:person-around {:object "ada"}]
+                 [:object-view {:object [:state :who] :view "person-known"}]
+                 [:list {:source :people :view "person-known"}]
+                 [:inspector {:slot :who}]
+                 [:person-note {:object "ada"}]]}))
+
+(defn scoped
+  "The document of the tests of scoping, and the composites it is drawn with."
+  []
+  {:document {"name" "scoped" "source" scoped-document "state" {}}
+   :components (merge (components) scoped-components)})
+
 (defn- library [] (ui/load-library (components)))
 
-(defn- on-the-jvm [{:strs [source state]}]
-  (-> (ui/panes {:db db :schema schema} (ui/parse source)
-                {:library (library) :state (into {} (for [[k v] state] [(keyword k) v]))})
-      json/write-str json/read-str))
+(defn- on-the-jvm
+  ([doc] (on-the-jvm doc (library)))
+  ([{:strs [source state]} library]
+   (-> (ui/panes {:db db :schema schema} (ui/parse source)
+                 {:library library :state (into {} (for [[k v] state] [(keyword k) v]))})
+       json/write-str json/read-str)))
 
 (defn inputs
   "What the core is given: the graph, the library and the documents (with their
   states) — as the Swift tests are given it too (co.fwoar.moldable-native.fixtures)."
-  [docs]
-  {"snapshot" {"db" (d/serializable db) "schema" schema}
-   "library"  (components)
-   "documents" docs})
+  ([docs] (inputs docs (components)))
+  ([docs components]
+   {"snapshot" {"db" (d/serializable db) "schema" schema}
+    "library"  components
+    "documents" docs}))
 
 (defn trees
   "Each document's pane tree as the server makes it, by name."
@@ -165,36 +247,96 @@
 
 (defn all-documents [] (documents))
 
-(defn- in-the-core [docs]
+(defn- in-the-core
+  ([docs] (in-the-core docs (components)))
+  ([docs components]
   (let [inputs (java.io.File/createTempFile "conformance" ".json")
         bundle "resources/co/fwoar/moldable_native/moldable-core.js"]
     (try
-      (spit inputs (json/write-str (co.fwoar.moldable-native.conformance-test/inputs docs)))
+      (spit inputs (json/write-str (co.fwoar.moldable-native.conformance-test/inputs docs components)))
       (let [p   (.start (ProcessBuilder. ["node" "test/conformance.mjs" bundle (str inputs)]))
             out (slurp (.getInputStream p))
             err (slurp (.getErrorStream p))]
         (when-not (zero? (.waitFor p)) (throw (ex-info (str "node failed: " err) {})))
         (json/read-str out))
-      (finally (.delete inputs)))))
+      (finally (.delete inputs))))))
 
 (defn- applicable-in-the-core
-  "What the core answers for the own document's tested translators."
-  [refs]
+  "What the core answers for a document's tested translators (the own document's;
+  or `source`, drawn with `components`)."
+  ([refs] (applicable-in-the-core refs own-document {}))
+  ([refs source components]
   (let [inputs (java.io.File/createTempFile "applicable" ".json")
         script (java.io.File/createTempFile "applicable" ".mjs")]
     (try
       (spit inputs (json/write-str {"snapshot" {"db" (d/serializable db) "schema" schema}
-                                    "source" own-document "refs" refs}))
+                                    "source" source "refs" refs "library" components}))
       (spit script (str "import fs from 'node:fs'; import vm from 'node:vm';\n"
                         "vm.runInThisContext(fs.readFileSync(process.argv[2], 'utf8'));\n"
                         "const i = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));\n"
                         "moldableCore.load(JSON.stringify(i.snapshot));\n"
+                        "moldableCore.setLibrary(i.library);\n"
                         "process.stdout.write(moldableCore.applicable(i.source, JSON.stringify(i.refs)));\n"))
       (let [p   (.start (ProcessBuilder. ["node" (str script) "resources/co/fwoar/moldable_native/moldable-core.js" (str inputs)]))
             out (slurp (.getInputStream p))]
         (.waitFor p)
         (json/read-str out))
-      (finally (.delete inputs) (.delete script)))))
+      (finally (.delete inputs) (.delete script))))))
+
+(defn scoped-tree
+  "The scoped document's pane tree as the server makes it."
+  []
+  (let [{:keys [document components]} (scoped)]
+    (on-the-jvm document (ui/load-library components))))
+
+(defn- presentations
+  "Every presentation of a pane tree ({\"object\" \"type\" …}), in the order they come."
+  [pane]
+  (filter #(and (map? %) (contains? % "object") (contains? % "type"))
+          (tree-seq coll? #(if (map? %) (vals %) %) pane)))
+
+(deftest a-views-own-table-is-in-the-cores-pane-tree-too
+  (g/adapt! objects/adapter)
+  (let [{:keys [document components]} (scoped)
+        here  (on-the-jvm document (ui/load-library components))
+        there (get (in-the-core [document] components) "scoped")
+        kids  (get-in here ["root" "children"])]
+    (is (some? (get here "root")))
+    (is (empty? (get here "problems")))
+    (is (= here there) "the core's tree is the server's: the table, and each presentation's views")
+    (testing "the table holds the views' commands and translators"
+      (is (= "Wave at them" (get-in here ["table" "commands" "person-known.wave" "doc"])))
+      (is (= [["person-known" ["person-known.wave" "object"]] ["person-known" ["inspect" "object"]]
+              ["person-around" ["inspect" "object"]] ["person-note" ["inspect" "object"]]]
+             (sort-by (comp {"person-known" 0 "person-around" 1 "person-note" 2} first)
+                      (for [t (get-in here ["table" "translators"]) :when (get t "view")]
+                        [(get t "view") (get t "command")])))))
+    (testing "a presentation says the views it is drawn inside, however the view came to be drawn"
+      (is (every? #(nil? (get % "views")) (presentations (nth kids 0))) "the document's own table: none")
+      (is (= #{["person-known"]} (set (map #(get % "views") (presentations (nth kids 1))))) "placed in the layout")
+      (is (= #{["person-known" "person-around"]} (set (map #(get % "views") (presentations (nth kids 2)))))
+          "a view that is all of another's drawing: the inner first")
+      (is (= #{["person-known"]} (set (map #(get % "views") (presentations (get (nth kids 3) "pane"))))) "found by an :object-view")
+      (is (= #{["person-known"]} (set (mapcat #(map (fn [p] (get p "views")) (presentations (get % "pane")))
+                                              (get (nth kids 4) "items"))))
+          "a list's items by the view")
+      (is (every? #(nil? (get-in % ["item" "views"])) (get (nth kids 4) "items")) "the item itself is the list's")
+      (is (some #(= ["person-known"] (get % "views")) (presentations (nth kids 5))) "in an inspector's tab"))
+    (testing "a view that is an HTML island: its markup says the scope, the same from the core as from the server"
+      (is (re-find #"^<[a-z]+ data-scope=\"person-note\" " (get (nth kids 6) "html")))
+      (is (= (get (nth kids 6) "html") (get-in there ["root" "children" 6 "html"]))))
+    (testing "a gadget in the view names the view's own command"
+      (is (= ["person-known.wave" "ada"] (get-in (nth kids 1) ["children" 1 "gadget" "activate"]))))
+    (testing "drawn as HTML the same views are said on the elements, as the browser reads them"
+      (let [html (:html (ui/render {:db db :schema schema} (ui/parse scoped-document) {:library (ui/load-library components)}))]
+        (is (re-find #"<div data-scope=\"person-known\" class=\"ui-stack\">" html))
+        (is (re-find #"<div data-scope=\"person-known person-around\" class=\"ui-stack\">" html))))
+    (testing "the views' tested translators are answered as the server answers them"
+      (let [refs ["ada" "grace" "london"]
+            ours (-> (ui/applicable {:db db :schema schema} (ui/parse scoped-document) refs (ui/load-library components))
+                     json/write-str json/read-str)]
+        (is (= [{"ada" true "grace" true}] (vals ours)) "the people, not the place")
+        (is (= ours (applicable-in-the-core refs scoped-document components)))))))
 
 (deftest the-core-tests-translators-as-the-server-does
   (g/adapt! objects/adapter)

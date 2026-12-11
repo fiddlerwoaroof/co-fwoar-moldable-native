@@ -33,6 +33,13 @@ public struct Gadget {
     /// The command its activation runs (a push-button's).
     public var activation: JSON? { spec["activate"] }
 
+    /// The name of the command it issues — its activation's, else its new value's —
+    /// or nil where it issues none (it holds its value for a sheet): a gadget whose
+    /// command is not enabled is drawn disabled (`Session.enabled`).
+    public var commandName: String? {
+        activation?.array?.first?.string ?? spec["value-changed"]?.array?.first?.string
+    }
+
     /// The command a push-button that sends a form runs: its activation with the
     /// fields' values last, read through `held` (a field's live name -> what the
     /// session holds); nil where it sends no form.
@@ -90,6 +97,12 @@ extension PaneContext {
         }
     }
 
+    /// Whether a gadget can be used: its command, if it issues one, is enabled.
+    @MainActor
+    public func enabled(_ gadget: Gadget) -> Bool {
+        gadget.commandName.map(session.enabled) ?? true
+    }
+
     /// What a gadget holds: its live value, else what it was drawn with.
     func held(_ gadget: Gadget) -> String? {
         gadget.live.flatMap { session.live[$0] } ?? gadget.spec["value"]?.string
@@ -109,6 +122,11 @@ public struct GadgetView: View {
     }
 
     public var body: some View {
+        // a gadget naming a command that is not enabled cannot be used
+        control.disabled(!ctx.enabled(gadget))
+    }
+
+    @ViewBuilder private var control: some View {
         switch gadget.kind {
         case "push-button":
             Button(gadget.label ?? "") { ctx.activate(gadget) }
@@ -147,6 +165,7 @@ struct DismissGadget: View {
         .help(gadget.label ?? "")
         .accessibilityLabel(gadget.label ?? "")
         .fingerSized()
+        .disabled(!ctx.enabled(gadget))
     }
 }
 

@@ -10,6 +10,13 @@
   ({\"object\" \"type\" \"eid\" \"also\"}, or a plain value with \"value\" true), and
   the state is {slot value}.
 
+  A presentation drawn inside a view that has a table of its own says so
+  (\"views\": such views' names, the innermost first — a pane has no elements to
+  read it off, so the pane tree puts it on the presentation). Handed here as the
+  pane gave it, a gesture on it is resolved against those views' translators over
+  the document's, over the frame's; their commands are in the one table under the
+  view's name (\"<view>.<name>\"), run as any other. A port does nothing for it.
+
   `run` does what the browser's command loop does with a command whose
   arguments are all in hand: it binds them, applies the effects on the state
   (set, clear, assign, unassign, drill) and hands every other effect back to the
@@ -87,6 +94,20 @@
   [table tested p context labels]
   (interact/pointer-doc (env table tested context labels) (presentation p) (and context (not= "command" context))))
 
+(defn enabled?
+  "May the command called `name` be run now (co.fwoar.moldable.interact/enabled?):
+  the session holds the operations it names (the table's \"ops\"), and its :when,
+  if it has one, was answered yes (`tested`'s \"commands\")?"
+  [table tested name]
+  (interact/enabled? (env table tested) name))
+
+(defn disabled
+  "The commands of the table that may not be run now, by name: what a port draws
+  disabled or not at all — a gadget, a menu's entry, a toolbar's item. (Their
+  translators already do not apply: `gesture` and `menu` leave them out.)"
+  [table tested]
+  (interact/disabled (env table tested)))
+
 (defn accept-prompt
   "What to say while an argument is wanted: pointed at (an object of `type`)."
   [prompt type]
@@ -132,6 +153,39 @@
 
 (def ^:private shown-value interact/shown-value)
 
+;; The history of presentations (co.fwoar.moldable.interact): what was last
+;; pointed at, the newest first, JSON-shaped as a pane gives a presentation. The
+;; loop is a function, so whoever calls it holds the history (the core:
+;; co.fwoar.moldable-native.api) and hands it to `run` in `given`.
+
+(def history-key
+  "The key of `given` holding the history of presentations: what an object a
+  command lacks is offered from."
+  "moldable/history")
+
+(defn pointed
+  "`history` after `command` is run with `given`: every presentation the command
+  holds — one it names in `given` (a translator's \"object\", a drop's \"target\",
+  an argument answered by pointing), or one given as itself (an object named in a
+  sheet) — was pointed at, and is now the newest: the first argument last, so it is
+  the first. A value (`{\"value\" text}`) is typed, not pointed at."
+  [history [_ & supplied] given]
+  (reduce interact/remember
+          (vec history)
+          (reverse (for [v supplied
+                         :let [p (cond (string? v) (get given v) (map? v) v)]
+                         :when (and (map? p) (contains? p "object"))]
+                     p))))
+
+(defn palette
+  "Every command of `table` offered by name, narrowed to what was typed ->
+  [{\"command\" \"doc\" [\"key\"] \"args\"} ...], the first what accepting the
+  text runs (interact/palette: the browser's palette lists the same). `apple?`:
+  whether the key is read in Apple's signs. `tested`: the answers the port holds
+  (as `run` takes them) — a command that may not be run now is not offered."
+  ([table text apple?] (interact/palette table text apple?))
+  ([table text apple? tested] (interact/palette (env table tested) text apple?)))
+
 (defn run
   "Run a command `[name arg ...]` from `table` on `state`, as the browser's command
   loop runs it. An argument is a name in `given` (a translator's \"object\" is the
@@ -139,35 +193,61 @@
 
     {\"state\" (the new state) \"changed\" (whether it changed)
      \"effects\" [the effects left for the host, bound]}     it ran
-    {\"asking\" {\"command\" \"doc\" \"args\" [{\"arg\" \"type\" [\"value\"]}]}}
+    {\"asking\" {\"command\" \"doc\" \"args\" [{\"arg\" \"type\" [\"value\"] [\"is\"]}]}}
         it lacks a value (type \"any\"), or always asks (:sheet): every argument is
         asked for in one sheet — the view that :accepts the command, else a field
         for each — holding what it already has (\"value\"); the host runs
         (`accepted`) what the sheet gave, once
-    {\"wanting\" {\"arg\" \"type\" \"index\" \"doc\"}}
-        it lacks an object: it is pointed at
+    {\"wanting\" {\"arg\" \"type\" \"index\" \"doc\" \"naming\" [\"default\"]}}
+        it lacks an object: it is pointed at — or named instead, in the sheet
+        \"naming\" says to ask (as \"asking\": one field, the argument's); what
+        that sheet gives is the object (`named`), given as one pointed at is.
+        \"default\": the presentation last pointed at that fits (of the history
+        `given` holds under `history-key`), to offer — given as one pointed at
+        is, where the person takes it
     {\"confirming\" {\"question\" \"doc\" \"values\" [text ...]}}
         it says what to confirm (:confirm): asked of what it was given, before
         anything is done; yes runs it again with `confirmed-key` in `given`
+    {\"disabled\" {\"command\" \"doc\"}}
+        it does not apply now (`enabled?`: an operation the session lacks, a :when
+        that does not hold): it is not run, whatever named it
     {\"unknown\" name}
 
   and nothing run but in the first. `given` may hold \"depth\": the pane of a
-  drill-down the gesture was made in."
-  [table [name & supplied] given state]
+  drill-down the gesture was made in. `tested` is the server's answers (as
+  `gesture` takes them): without them a command that says :when is not enabled."
+  ([table command given state] (run table command given state nil))
+  ([table [name & supplied] given state tested]
   (if-let [cmd (get-in table ["commands" name])]
     (let [specs   (vec (get cmd "args"))
           doc     (or (get cmd "doc") name)
+          history (get given history-key)
+          ;; what its arguments already are: not proposed for another of them
+          taken   (for [v supplied :let [p (when (string? v) (get given v))] :when (map? p)] p)
+          proposed (interact/default-args table history specs (vec supplied))
         missing (first (keep-indexed (fn [i [arg type]] (when (nil? (nth supplied i nil)) {"arg" arg "type" type "index" i}))
                                      specs))]
       (cond
+        (not (enabled? table tested name))
+        {"disabled" {"command" name "doc" doc}}
+
         (and (not (get given accepted-key)) (interact/needs-sheet? cmd supplied))
         {"asking" {"command" name "doc" doc
-                   "args" (vec (for [[i [arg type]] (map-indexed vector specs)
-                                     :let [v (shown-value given type (nth supplied i nil))]]
-                                 (cond-> {"arg" arg "type" type} (some? v) (assoc "value" v))))}}
+                   "args" (vec (for [[i [arg type kind]] (map-indexed vector specs)
+                                     :let [v (or (shown-value given type (nth supplied i nil))
+                                                 ;; an object it lacks: the last pointed at that fits
+                                                 (get proposed arg))]]
+                                 ;; "is": the kind of value it says it is — asked for
+                                 ;; through the view that :edits that kind
+                                 (cond-> {"arg" arg "type" type}
+                                   (some? v) (assoc "value" v)
+                                   kind      (assoc "is" kind))))}}
 
         missing
-        {"wanting" (assoc missing "doc" doc)}
+        {"wanting" (let [default (interact/default-object table history (get missing "type") taken)]
+                     (cond-> (assoc missing "doc" doc
+                                    "naming" (interact/naming doc (get missing "arg") (get missing "type")))
+                       default (assoc "default" default)))}
 
         (and (get cmd "confirm") (not (get given confirmed-key)))
         {"confirming" {"question" (get cmd "confirm") "doc" doc
@@ -188,13 +268,22 @@
                       [state []]
                       (get cmd "do"))]
           {"state" state' "changed" (not= state state') "effects" effects})))
-    {"unknown" name}))
+    {"unknown" name})))
 
 (defn accepted
   "What a command's sheet gave (`values`: {argument text}, what each of its fields
   holds) -> the command to run again, with `accepted-key` in what it is given."
   [table [name & supplied] values]
   (interact/accepted-command (vec (get-in table ["commands" name "args"])) name supplied values))
+
+(defn named
+  "What the sheet that names a wanted object gave (`naming`: what `run` said to
+  ask; `values`: {argument text}, what its field holds) -> the object, as a
+  presentation to `give` the command, or nil where the field was left empty: it
+  is still to be pointed at."
+  [naming values]
+  (let [{:strs [arg type]} (first (get naming "args"))]
+    (interact/named type (get values arg))))
 
 (def prepare-sheet interact/prepare-sheet)
 

@@ -28,6 +28,9 @@ public struct Asking: Sendable {
     /// gadget that remembers: a menu beginning on what was chosen the last time).
     var remembers: [String: String] = [:]
     let fromAddress: Bool
+    /// Whether it asks for the one object wanted (named instead of pointed at): what
+    /// it gives answers that argument, and cancelled the object is still pointed at.
+    var naming = false
 }
 
 /// What gadgets that remember were last left holding, kept on the device between
@@ -71,6 +74,19 @@ public struct Wanted: Equatable, Sendable {
     public let doc: String
     public let prompt: String
     let fromAddress: Bool
+    /// What to ask in a sheet to have the object named instead of pointed at (the
+    /// command loop's: one field, the argument's), or nil for a value.
+    var naming: JSON?
+    /// The presentation last pointed at that can be what is wanted (the command loop's
+    /// "default", from its history of presentations), or nil: offered, and given as
+    /// one pointed at is only when the person takes it (`takeOffered`).
+    public var offered: JSON?
+
+    /// What the object offered is called: its title, else its ref.
+    public var offeredTitle: String? {
+        guard let offered else { return nil }
+        return offered["title"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? offered["object"]?.string
+    }
 
     /// Whether it is a plain value (asked for in a sheet) rather than an object
     /// (pointed at).
@@ -106,7 +122,7 @@ extension Session {
     public func hit(_ gesture: String, on presentation: JSON) -> JSON? {
         guard let table = commandTable else { return nil }
         return remembered("\(gesture)|\(presentation.serialized)") {
-            try core.gesture(table: table, tested: tested, on: presentation, gesture, accepting: accepting)
+            try core.gesture(table: table, tested: applying, on: presentation, gesture, accepting: accepting)
         }
     }
 
@@ -121,7 +137,7 @@ extension Session {
     /// What dropping `dragged` on `target` would run: {"command" "doc"}, or nil.
     public func dropHit(_ dragged: JSON, onto target: JSON) -> JSON? {
         guard let table = commandTable else { return nil }
-        return try? core.dropHit(table: table, tested: tested, dragged: dragged, onto: target)
+        return try? core.dropHit(table: table, tested: applying, dragged: dragged, onto: target)
     }
 
     /// One presentation dropped on another: the drop translator's command, run with
@@ -144,7 +160,7 @@ extension Session {
     public func pointerLine(on presentation: JSON) -> String? {
         guard let table = commandTable else { return nil }
         return remembered("line|\(presentation.serialized)") {
-            try core.pointerDoc(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords)
+            try core.pointerDoc(table: table, tested: applying, on: presentation, accepting: accepting, words: gestureWords)
                 .map(JSON.string)
         }?.string
     }
@@ -154,7 +170,7 @@ extension Session {
     public func menu(for presentation: JSON) -> [JSON] {
         guard let table = commandTable else { return [] }
         return remembered("menu|\(presentation.serialized)") {
-            .array(try core.menu(table: table, tested: tested, on: presentation, accepting: accepting, words: gestureWords))
+            .array(try core.menu(table: table, tested: applying, on: presentation, accepting: accepting, words: gestureWords))
         }?.array ?? []
     }
 
@@ -187,7 +203,8 @@ extension Session {
         let prompt = type == "any" ? "\(doc): \(arg)" : ((try? core.acceptPrompt("\(doc): \(arg)", type: type)) ?? doc)
         wanted = Wanted(
             command: command, given: given, arg: arg, type: type, index: Int(wanting["index"]?.number ?? 0),
-            doc: doc, prompt: prompt, fromAddress: fromAddress)
+            doc: doc, prompt: prompt, fromAddress: fromAddress, naming: type == "any" ? nil : wanting["naming"],
+            offered: type == "any" ? nil : wanting["default"])
         answers = [:]
         notice = nil
     }
@@ -199,10 +216,65 @@ extension Session {
         await give(.string(key), given: wanted.given.merging([key: object]) { _, new in new })
     }
 
+    /// The object offered for the argument wanted — the last pointed at that fits — is
+    /// taken: it answers the argument as one pointed at does.
+    public func takeOffered() async {
+        guard let offered = wanted?.offered else { return }
+        await answer(offered)
+    }
+
+    /// The palette is opened: every command by name (the effect of `command-palette`).
+    /// Not while an object is pointed at or a sheet is asking.
+    func openPalette() {
+        guard wanted == nil, asking == nil, confirming == nil else { return }
+        paletteOpen = true
+    }
+
+    /// The palette is closed with nothing chosen.
+    public func closePalette() { paletteOpen = false }
+
+    /// What the palette lists for what was typed: the commands of the table in force
+    /// offered by name, as the command loop finds them (the first is what accepting the
+    /// text runs).
+    public func paletteEntries(_ text: String = "") -> [JSON] {
+        guard let table = commandTable else { return [] }
+        return (try? core.palette(table: table, text: text, tested: applying)) ?? []
+    }
+
+    /// A command chosen in the palette: the palette closes and the command is run with
+    /// nothing given, as its menu item or its key would run it — what it lacks is asked
+    /// for as any command's is.
+    public func runFromPalette(_ name: String) async {
+        paletteOpen = false
+        await run([.string(name)])
+    }
+
+    /// The palette's text accepted: the first command it finds is run; with nothing
+    /// typed, or nothing found, nothing is.
+    public func acceptPalette(_ text: String) async {
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty,
+            let name = paletteEntries(text).first?["command"]?.string
+        else { return }
+        await runFromPalette(name)
+    }
+
+    /// Whether the object wanted can be named in a sheet instead of pointed at.
+    public var canNameWanted: Bool { wanted?.naming != nil && asking == nil }
+
+    /// The object wanted is named instead of pointed at — one not on the screen, or
+    /// where pointing is not to hand: the sheet the command loop said to ask (one
+    /// field: the view that accepts the argument's type, else one that completes among
+    /// its objects). Accepted, what it holds answers the argument; cancelled, or left
+    /// empty, the object is still to be pointed at.
+    public func nameWanted() async {
+        guard let wanted, let naming = wanted.naming, asking == nil else { return }
+        await ask(naming, command: wanted.command, given: wanted.given, fromAddress: wanted.fromAddress, naming: true)
+    }
+
     /// The command loop asks for a command's arguments in one sheet: the view that
     /// :accepts it (from the server; else drawn here over the copy of the graph), or a
     /// field for each argument, each holding what the command has for it.
-    func ask(_ asking: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) async {
+    func ask(_ asking: JSON, command: JSON, given: [String: JSON], fromAddress: Bool, naming: Bool = false) async {
         let name = asking["command"]?.string ?? command[0]?.string ?? ""
         let doc = asking["doc"]?.string ?? name
         let fields = (asking["args"]?.array ?? []).map {
@@ -226,7 +298,8 @@ extension Session {
         self.asking = Asking(
             command: command, given: given, doc: doc, title: prepared["title"]?.string ?? doc, fields: fields,
             tree: view.map(PaneTree.init), reads: reads,
-            remembers: (prepared["remember"]?.object ?? [:]).compactMapValues(\.string), fromAddress: fromAddress)
+            remembers: (prepared["remember"]?.object ?? [:]).compactMapValues(\.string), fromAddress: fromAddress,
+            naming: naming)
         notice = nil
     }
 
@@ -246,6 +319,16 @@ extension Session {
         }
         self.asking = nil
         live = [:]
+        if asking.naming {
+            // the object wanted, named: it answers the argument as one pointed at does
+            guard let wanted, let naming = wanted.naming else { return }
+            do {
+                if let object = try core.named(naming: naming, values: values) { await give(object, given: wanted.given) }
+            } catch {
+                notice = plainly(error)
+            }
+            return
+        }
         do {
             let again = try core.accepted(table: table, command: asking.command, values: values)
             await run(

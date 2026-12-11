@@ -86,8 +86,21 @@
              (loop/run t ["set-slot" "word"] {} {})))
       (is (= "lace" (get-in (loop/run t ["note" {"value" "lace"}] {} {}) ["asking" "args" 0 "value"])))
       (is (= "=lace" (get-in (loop/run t ["note" {"value" "=lace"}] {} {}) ["asking" "args" 0 "value"])))
-      (is (= {"arg" "who" "type" "person" "index" 0 "doc" "Show whom they know"}
+      (is (= {"arg" "who" "type" "person" "index" 0 "doc" "Show whom they know"
+              "naming" {"command" "" "doc" "Show whom they know: who" "args" [{"arg" "who" "type" "person"}]}}
              (get (loop/run t ["pick"] {} {}) "wanting"))))
+    (testing "an object wanted is named instead of pointed at: a sheet of its one field, whose
+              answer is the object, given as one pointed at is"
+      (let [naming (get-in (loop/run t ["pick"] {} {}) ["wanting" "naming"])
+            object (loop/named naming {"who" " grace "})]
+        (is (= {"object" "grace" "type" "person"} object))
+        (is (nil? (loop/named naming {"who" "  "})) "left empty: still to be pointed at")
+        (is (nil? (loop/named naming {})))
+        (is (= {"state" {"who" "grace"} "changed" true "effects" []}
+               (loop/run t (loop/give ["pick"] 0 object) {} {"who" "ada"})))
+        (is (= {"state" {"who" "object"} "changed" true "effects" []}
+               (loop/run t (loop/give ["pick"] 0 (loop/named naming {"who" "object"})) {"object" grace} {"who" "ada"}))
+            "an object whose ref is a name of what the command was given is still that object")))
     (testing "what the sheet gave is the command again: a value tagged, asked once"
       (let [again (loop/accepted t ["set-slot" "word"] {"slot" "word" "value" "lace"})]
         (is (= ["set-slot" "word" {"value" "lace"}] again) "a slot named is not a value: it is kept as typed")
@@ -106,6 +119,81 @@
     (testing "an unknown command"
       (is (= {"unknown" "nope"} (loop/run t ["nope"] {} {}))))))
 
+(deftest the-palette-and-the-history-of-presentations
+  (g/adapt! objects/adapter)
+  (let [t (table)]
+    (testing "the palette lists what the browser's lists: the commands offered by name, narrowed by what is typed"
+      (let [all (loop/palette t "" false)]
+        (is (some #(= "pick" (get % "command")) all))
+        (is (some #(= "show-home" (get % "command")) all))
+        (is (not-any? #(#{"sheet-accept" "set-slot" "command-palette" "palette-run"} (get % "command")) all))
+        (is (= ["pick"] (map #(get % "command") (loop/palette t "whom they know" false))))
+        (is (= "⇧⌘H" (get (first (loop/palette t "show-home" true)) "key")))
+        (is (= "Ctrl+Shift+H" (get (first (loop/palette t "show-home" false)) "key")))))
+    (testing "given the port's answers, a command that is not enabled is not offered by name"
+      (let [t'    (-> t (assoc "ops" ["read"])
+                      (assoc-in ["commands" "pick" "tested"] true)
+                      (assoc-in ["commands" "show-home" "ops"] ["edit"]))
+            names (fn [tested] (set (map #(get % "command") (loop/palette t' "" false tested))))]
+        (is (not (contains? (names {}) "pick")) "its :when is not answered yet")
+        (is (contains? (names {"commands" {"pick" true}}) "pick"))
+        (is (not (contains? (names {"commands" {"pick" false}}) "pick")))
+        (is (not (contains? (names {"commands" {"pick" true}}) "show-home")) "an operation the session lacks")
+        (is (contains? (set (map #(get % "command") (loop/palette t' "" false))) "pick") "no answers given: the whole list")))
+    (testing "the command of the palette is in the table, and leaves its effect to the port"
+      (is (= {"state" {} "changed" false "effects" [["palette"]]} (loop/run t ["command-palette"] {} {}))))
+    (testing "what a command was pointed at with joins the history, the newest first"
+      (let [h (-> [] (loop/pointed ["open" "object"] {"object" london}) (loop/pointed ["pick" "object"] {"object" grace}))]
+        (is (= [grace london] h))
+        (is (= [london grace] (loop/pointed h ["open" "object"] {"object" london})) "pointed at again: it moves up, once")
+        (is (= h (loop/pointed h ["pick"] {})) "a command that names nothing pointed at adds nothing")
+        (is (= h (loop/pointed h ["show-ui" {"value" "x"}] {})))
+        (is (= [{"object" "ada" "type" "person"} grace london] (loop/pointed h ["pick" {"object" "ada" "type" "person"}] {}))
+            "an object named in a sheet is given as itself")
+        (testing "an object a command lacks is offered the last of them that fits its type"
+          (is (= grace (get-in (loop/run t ["pick"] {loop/history-key h} {}) ["wanting" "default"])))
+          (is (= london (get-in (loop/run t ["open"] {loop/history-key (loop/pointed h ["open" "object"] {"object" london})} {})
+                                ["wanting" "default"]))
+              "any entity fits an entity: the newest")
+          (is (nil? (get-in (loop/run t ["pick"] {loop/history-key [london]} {}) ["wanting" "default"]))
+              "a place is no person")
+          (is (not (contains? (get (loop/run t ["pick"] {} {}) "wanting") "default")) "no history: none")
+          (is (= {"who" "grace"} (get (loop/run t ["pick" "default"] {"default" grace loop/history-key h} {}) "state"))
+              "taken, it is given as one pointed at is"))))))
+
+(deftest a-value-that-says-its-kind-is-asked-for-through-the-view-that-edits-it
+  (g/adapt! objects/adapter)
+  (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}
+        lib   (assoc (#'conformance/library)
+                     :prose-editor {:doc "prose, in a box of several lines" :edits "prose" :title "Prose"
+                                    :props {:value {:type :string}}
+                                    :value :edited
+                                    :sources {:edited {:from :box :relation :value}}
+                                    :layout [:field {:as :box :lines 4 :value [:prop :value]}]})
+        t     {"commands" {"jot" {"doc" "Jot it" "args" [["title" "any"] ["text" "any" "prose"]] "sheet" true
+                                  "do" [["set" "word" "text"]]}}}
+        asking (get (loop/run t ["jot" {"value" "a title"} {"value" "as it was"}] {} {}) "asking")
+        ;; what a port sends for the sheet, from what the loop said it lacks
+        ;; (MoldableCore's Core.specs(of:))
+        specs (vec (for [{:strs [arg type is]} (get asking "args")] (cond-> [arg type] is (conj is))))
+        view  (-> (ui/accept-panes snap lib "jot" {"title" {"value" "a title"} "text" {"value" "as it was"}}
+                                   {:specs specs :doc (get asking "doc")})
+                  json/write-str json/read-str)
+        sheet (loop/prepare-sheet asking view)]
+    (is (= [{"arg" "title" "type" "any" "value" "a title"} {"arg" "text" "type" "any" "value" "as it was" "is" "prose"}]
+           (get asking "args"))
+        "the loop says the kind with what it lacks")
+    (is (= [["title" "any"] ["text" "any" "prose"]] specs))
+    (is (= {"title" "arg-0/value" "text" "arg-1/value"} (get sheet "reads")))
+    (is (= {"arg-0/value" "a title" "arg-1/value" "as it was"} (get sheet "live"))
+        "the view's gadget holds the value, under the argument's own name")
+    (is (= ["text-field" "text-area"]
+           (->> (tree-seq coll? seq (get view "root")) (filter map?) (keep #(get % "gadget")) (map #(get % "class")))))
+    (is (= ["jot" {"value" "a title"} {"value" "rewritten"}]
+           (loop/accepted t ["jot" {"value" "a title"} {"value" "as it was"}] {"title" "a title" "text" "rewritten"})))
+    (is (= {"word" "=rewritten"}
+           (get (loop/run t ["jot" {"value" "a title"} {"value" "rewritten"}] {loop/accepted-key true} {}) "state")))))
+
 (deftest a-view-that-accepts-a-command-is-a-pane-tree-for-a-sheet
   (g/adapt! objects/adapter)
   (let [snap  {:db @#'conformance/db :schema @#'conformance/schema}
@@ -122,7 +210,16 @@
                 gadgets))
         "the field holds the value the command had, bare; no callback, a live name")
     (is (seq (get (second gadgets) "options")) "the menu's options: its source's rows")
-    (is (nil? (ui/accept-panes snap lib "pick" {} {})) "no view accepts that command")))
+    (is (nil? (ui/accept-panes snap lib "pick" {} {})) "no view accepts that command")
+    (testing "an argument of a type some view accepts is asked for by that view, named for the argument"
+      (let [specs [["from" "place"] ["to" "place"] ["who" "person"]]
+            tree  (-> (ui/accept-panes snap lib "" {"to" "london"} {:specs specs :doc "Go"}) json/write-str json/read-str)
+            gadgets (->> (tree-seq coll? seq (get tree "root")) (filter map?) (keep #(get % "gadget")))]
+        (is (= {"from" "arg-0.chosen/value" "to" "arg-1.chosen/value" "who" "arg-2/value"} (get tree "args")))
+        (is (= [["option-pane" "arg-0.chosen/value"] ["option-pane" "arg-1.chosen/value"] ["text-field" "arg-2/value"]]
+               (map (juxt #(get % "class") #(get % "live")) gadgets)))
+        (is (some #(= "london" (get % "value")) (get (first gadgets) "options")))
+        (is (= "london" (get (second gadgets) "value")) "what the command has is chosen")))))
 
 (deftest an-address-runs-what-its-route-says
   (let [table  {"commands" {"show-page" {"args" [["page" "any"]]}
@@ -153,6 +250,59 @@
         "an argument given by a gesture: its object")
     (is (nil? (loop/executed table rows ["inspect" "x"] {})) "no route is for it")
     (is (nil? (loop/executed table rows ["show-page"] {})) "an argument missing")))
+
+;; What can be done inside a view is the view's: a presentation of a pane says the
+;; views it is drawn inside ("views"), and a gesture on it is resolved against their
+;; translators over the document's, over the frame's.
+(deftest a-gesture-inside-a-view-runs-the-views-own
+  (g/adapt! objects/adapter)
+  (let [tree   (conformance/scoped-tree)
+        t      (get tree "table")
+        kids   (get-in tree ["root" "children"])
+        ;; the same person three times: in the document's table, in the view, in a view around the view
+        of     (fn [pane] (first (filter #(and (map? %) (= "london" (get % "object")) (get % "type"))
+                                         (tree-seq coll? #(if (map? %) (vals %) %) pane))))
+        outer  {"eid" 4 "type" "person" "title" "Grace Hopper" "object" "grace"}
+        inside (of (nth kids 1))
+        around (of (nth kids 2))]
+    (is (= ["person-known"] (get inside "views")))
+    (is (= ["person-known" "person-around"] (get around "views")))
+    (testing "outside any view: the document's translator, then the global table's"
+      (is (= ["pick" "object"] (get (loop/gesture t {} outer "select") "command")))
+      (is (= ["open" "object"] (get (loop/gesture t {} (dissoc inside "views") "select") "command")))
+      (is (= ["describe" "object"] (get (loop/gesture t {} outer "describe") "command"))))
+    (testing "inside the view: its own outranks the document's and the global table's"
+      (is (= ["person-known.wave" "object"] (get (loop/gesture t {} inside "select") "command")))
+      (is (= ["person-known.wave" "object"] (get (loop/gesture t {} (assoc outer "views" ["person-known"]) "select") "command"))
+          "the document says what a click on a person does; inside the view the view says")
+      (is (= ["describe" "object"] (get (loop/gesture t {} inside "describe") "command")) "what it does not say is as it was"))
+    (testing "in a view around the view: the inner one's first, the outer's where the inner says nothing"
+      (is (= ["person-known.wave" "object"] (get (loop/gesture t {} around "select") "command")))
+      (is (= ["inspect" "object"] (get (loop/gesture t {} around "describe") "command"))))
+    (testing "the menu and the pointer's line are the view's there"
+      (is (= "Wave at them" (get (first (loop/menu t {} inside)) "label")))
+      (is (not-any? #(= "Wave at them" (get % "label")) (loop/menu t {} outer)))
+      (is (re-find #"click: Wave at them" (loop/pointer-doc t {} inside nil nil))))
+    (testing "a tested translator of the view's applies where the server says, and only inside"
+      (let [id      (str (some #(when (and (get % "tested") (get % "view")) (get % "id")) (get t "translators")))
+            tested  {id {"grace" true}}
+            by-view (fn [p] (some #(= ["inspect" "object"] (get % "command"))
+                                  (filter #(= (get % "translator") (parse-long id)) (loop/menu t tested p))))]
+        (is (by-view (assoc outer "views" ["person-known"])))
+        (is (not (by-view outer)))
+        (is (not (some #(= (get % "translator") (parse-long id)) (loop/menu t {} (assoc outer "views" ["person-known"])))))))
+    (testing "the view's command runs from the one table: the port looks it up as any other"
+      (is (= {"state" {"who" "ada"} "changed" false "effects" [["describe" inside]]}
+             (loop/run t ["person-known.wave" "object"] {"object" inside} {"who" "ada"})))
+      (is (= {"arg" "who" "type" "entity" "index" 0 "doc" "Wave at them"}
+             (dissoc (get (loop/run t ["person-known.wave"] {} {}) "wanting") "naming"))))
+    (testing "over a frame's table the view's are kept, each once"
+      (let [frame (assoc t "translators" (vec (remove #(get % "view") (get t "translators"))))
+            both  (loop/inherit t t)]
+        (is (= ["person-known.wave" "object"] (get (loop/gesture (loop/inherit frame t) {} inside "select") "command")))
+        (is (= (count (get t "translators")) (count (get both "translators"))))
+        (is (= ["person-known.wave" "object"] (get (loop/gesture (loop/inherit t {}) {} inside "select") "command"))
+            "a view with no table of its own shown in a frame: the frame's, the views' with it")))))
 
 ;; A view's table inherits from its frame's: its own commands and translators first,
 ;; the frame's beneath them — the router's commands reachable from any view, even one
@@ -233,3 +383,32 @@
         (is (= {"target" "/noted#ann:x" "address" "/noted#ann:x" "back" ["/a"] "forward" []} f1))
         (is (nil? (loop/history-step s0 {"op" "back"})))))))
 
+
+(deftest a-command-that-is-not-enabled-is-not-run
+  ;; ticket:47c5e005: the operations the session holds are the table's "ops"; a
+  ;; command's :when is answered with the tree ("tested"'s "commands")
+  (g/adapt! objects/adapter)
+  (let [t (-> (table)
+              (assoc-in ["commands" "pick" "ops"] ["edit"])
+              (assoc-in ["commands" "set-slot" "tested"] true))]
+    (testing "an operation the session lacks: no gesture runs it, no menu offers it, and it is not run"
+      (let [t (assoc t "ops" ["read"])]
+        (is (= ["open" "object"] (get (loop/gesture t {} grace "select") "command"))
+            "the document's translator does not apply: the global one does")
+        (is (not-any? #(= "pick" (first (get % "command"))) (loop/menu t {} grace)))
+        (is (= {"disabled" {"command" "pick" "doc" "Show whom they know"}}
+               (loop/run t ["pick" "object"] {"object" grace} {"who" "ada"} {})))
+        (is (some #{"pick"} (loop/disabled t {})))
+        (is (not (loop/enabled? t {} "pick")))))
+    (testing "held, or not said: it runs as it always did"
+      (is (= {"who" "grace"} (get (loop/run (assoc t "ops" ["edit" "read"]) ["pick" "object"] {"object" grace} {"who" "ada"} {}) "state")))
+      (is (= {"who" "grace"} (get (loop/run t ["pick" "object"] {"object" grace} {"who" "ada"}) "state"))))
+    (testing "a :when: enabled only where the answers say so"
+      (is (= {"disabled" {"command" "set-slot" "doc" "Put a value in a slot"}}
+             (loop/run t ["set-slot" "word" {"value" "lace"}] {} {})))
+      (is (= {"word" "=lace"}
+             (get (loop/run t ["set-slot" "word" {"value" "lace"}] {} {} {"commands" {"set-slot" true}}) "state")))
+      (is (= ["set-slot"] (filter #{"set-slot"} (loop/disabled t {}))))
+      (is (empty? (filter #{"set-slot"} (loop/disabled t {"commands" {"set-slot" true}})))))
+    (testing "a table that inherits keeps what the session may do"
+      (is (= ["read"] (get (loop/inherit {"ops" ["read"] "commands" {}} {"commands" {"x" {}}}) "ops"))))))
