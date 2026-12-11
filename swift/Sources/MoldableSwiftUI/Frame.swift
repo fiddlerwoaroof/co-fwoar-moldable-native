@@ -11,6 +11,9 @@ extension FrameManager {
     func registerFramePanes() {
         for part in FrameParts.tags { register(part) { p, c in AnyView(FramePartPane(pane: p, ctx: c)) } }
         register("links") { p, c in AnyView(LinksPane(pane: p, ctx: c)) }
+        // the browser's bar of the commands in force: a port's toolbar is its platform's,
+        // made of the same commands (`TableCommand.toolbarGroups`, `toolbarGroup`)
+        register("toolbar") { _, _ in AnyView(EmptyView()) }
         registerSidebar("links") { pane in
             let items: [SidebarItem] = (pane.props["items"]?.array ?? []).compactMap { item in
                 guard let label = item[0]?.string, let address = item[1]?.string else { return nil }
