@@ -38,7 +38,7 @@
   an HTML island (:markdown, :choose) and the document's own commands."
   (pr-str
    '{:ui/title "People"
-     :ui/state {:who "ada" :where nil :path "ada|london" :word nil :tab nil}
+     :ui/state {:who "ada" :where nil :path "ada|london" :word nil :tab nil :order nil}
      :ui/sources {:people {:query [:find ?p ?b :where [?p :person/born ?b]]}
                   :count  {:query [:find (count ?p) . :where [?p :entity/isa "person"]]}
                   :known  {:query [:find ?k :in $ ?p :where [?p :object/links ?k]] :inputs [[:state :who]]}
@@ -90,6 +90,8 @@
                  [:tiles {:source :people :view ["year-people" "person-brief"]}]
                  [:object-view {:value "1815" :presents :year}]
                  [:object-view {:object [:state :who] :view "year-people"}]
+                 ;; a table's column by a view of its type, sorted by what a slot holds
+                 [:table {:source :people :views ["person-brief"] :sort :order}]
                  [:inspector {:slot :who :tab :tab}]]}))
 
 (defn- documents []
@@ -98,7 +100,8 @@
            {"name" "own-grace" "source" own-document "state" {"who" "grace"}}
            {"name" "own-empty" "source" own-document "state" {"who" nil "path" nil}}
            {"name" "own-missing" "source" own-document "state" {"who" "nobody" "word" "lace"}}
-           {"name" "own-tab" "source" own-document "state" {"tab" "=person-brief"}}]))
+           {"name" "own-tab" "source" own-document "state" {"tab" "=person-brief"}}
+           {"name" "own-sorted" "source" own-document "state" {"order" "=1 desc 1"}}]))
 
 (def ^:private own-components
   "Composites of the tests' own, beside the framework's: a view that :accepts a
@@ -215,10 +218,10 @@
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
         (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region" "tabs" "details" "object-view"
-                "list" "tiles" "object-view" "object-view" "inspector"]
+                "list" "tiles" "object-view" "object-view" "table" "inspector"]
                (map #(get % "tag") (get root "children"))))
         (testing "items by a view of their type, a value by a view of its type, and lazy tabs"
-          (let [[viewed tiles year misfit lazy] (drop 12 (get root "children"))
+          (let [[viewed tiles year misfit table lazy] (drop 12 (get root "children"))
                 tabbed (last (get-in there ["own-tab" "root" "children"]))]
             (is (seq (get viewed "items")))
             (is (every? #(= "person-brief" (get % "view")) (get viewed "items")))
@@ -227,6 +230,12 @@
             (is (= "year-people" (get year "view")))
             (is (= "=1815" (get year "object")))
             (is (= "no-view" (get-in misfit ["problem" "kind"])))
+            (testing "a table's column by a view: the cell is the object still, with the view's pane"
+              (is (seq (get table "rows")))
+              (is (every? #(= "person-brief" (get-in % [0 "view"])) (get table "rows")))
+              (is (every? #(= "stat" (get-in % [0 "pane" "tag"])) (get table "rows")))
+              (is (every? #(string? (get-in % [0 "object"])) (get table "rows")))
+              (is (every? #(not (map? (get % 1))) (get table "rows")) "a column with no view is as it was"))
             (is (= 0 (get-in lazy ["inspecting" "shown"])))
             (is (= 1 (count (filter #(contains? % "pane") (get-in lazy ["inspecting" "views"])))))
             (is (= "person-brief" (get-in tabbed ["inspecting" "views" (get-in tabbed ["inspecting" "shown"]) "tag"])))))

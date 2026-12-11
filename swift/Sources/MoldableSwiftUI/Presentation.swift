@@ -357,7 +357,10 @@ struct Cell: View {
     let ctx: PaneContext
 
     var body: some View {
-        if cell.isPresentation {
+        if let view = cell["pane"] {
+            // a cell shown by a view of its type (the table's :views) is that view's pane
+            ctx.draw(view)
+        } else if cell.isPresentation {
             PresentationView(cell, ctx: ctx)
         } else {
             Text(cell.text).textSelection(.enabled)
