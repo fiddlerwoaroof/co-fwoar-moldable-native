@@ -106,6 +106,29 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
         .sorted(by: ordered)
     }
 
+    /// The group a frame's own toolbar commands are in (the palette's): the last in a bar,
+    /// as the framework's own toolbar has it (`co.fwoar.moldable.toolbar/frame-group`).
+    public static let frameToolbarGroup = "primary"
+
+    /// The toolbar groups the table's commands name, by name — the frame's own
+    /// (`frameToolbarGroup`) last, so what a shown document adds comes before what is
+    /// always there. The table is the one in force (the shown document's over the
+    /// frame's), so a document's command that names a group is among them while it is shown.
+    public static func toolbarGroups(in table: JSON?) -> [String] {
+        guard case .object(let commands)? = table?["commands"] else { return [] }
+        let named = Set(commands.compactMap { name, c in TableCommand(name: name, json: c)?.toolbar })
+        return named.sorted {
+            ($0 == frameToolbarGroup ? 1 : 0, $0) < ($1 == frameToolbarGroup ? 1 : 0, $1)
+        }
+    }
+
+    /// The commands a bar holds that leaves out the groups `without` (those the application
+    /// places elsewhere): every other group's, in the groups' order and each group's own —
+    /// so a shown document's command that names a group is a bar item while it is shown.
+    public static func barGroups(in table: JSON?, without: [String] = []) -> [TableCommand] {
+        toolbarGroups(in: table).filter { !without.contains($0) }.flatMap { toolbarGroup($0, in: table) }
+    }
+
     /// Its key parsed into `BarShortcut` (`"cmd+shift+l"` -> `⇧⌘L`), or nil where none is
     /// named or it cannot be read.
     public var barShortcut: BarShortcut? {
