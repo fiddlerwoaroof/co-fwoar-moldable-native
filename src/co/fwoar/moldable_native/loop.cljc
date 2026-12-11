@@ -10,6 +10,13 @@
   ({\"object\" \"type\" \"eid\" \"also\"}, or a plain value with \"value\" true), and
   the state is {slot value}.
 
+  A presentation drawn inside a view that has a table of its own says so
+  (\"views\": such views' names, the innermost first — a pane has no elements to
+  read it off, so the pane tree puts it on the presentation). Handed here as the
+  pane gave it, a gesture on it is resolved against those views' translators over
+  the document's, over the frame's; their commands are in the one table under the
+  view's name (\"<view>.<name>\"), run as any other. A port does nothing for it.
+
   `run` does what the browser's command loop does with a command whose
   arguments are all in hand: it binds them, applies the effects on the state
   (set, clear, assign, unassign, drill) and hands every other effect back to the
