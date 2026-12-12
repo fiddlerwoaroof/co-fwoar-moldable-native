@@ -192,7 +192,7 @@ public extension Session {
 
     /// The commands of the table in force that take a place in a toolbar, as the core
     /// has them (`co.fwoar.moldable-native.loop/toolbar`: by group, the frame's own last,
-    /// and in each by their order) -> [[command, group, label, title, symbol, gated] ...].
+    /// and in each by their order) -> [[command, group, label, title, symbol, gated, key, other-key] ...].
     /// Kept until the table changes: a bar asks at every drawing.
     internal var tableToolbar: [[JSON]]? {
         guard let table = commandTable else { return nil }

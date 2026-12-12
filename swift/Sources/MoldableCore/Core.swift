@@ -213,7 +213,7 @@ public final class Core {
 
     /// The commands of a table that take a place in a toolbar
     /// (`co.fwoar.moldable-native.loop/toolbar`) -> the rows [[command, group, label,
-    /// title, symbol, gated] ...] of a `:commands` component's live `:toolbar`.
+    /// title, symbol, gated, key, other-key] ...] of a `:commands` component's live `:toolbar`.
     public func toolbar(table: JSON) throws -> [[JSON]] {
         (try json("toolbar", [table.serialized]).array ?? []).compactMap(\.array)
     }
