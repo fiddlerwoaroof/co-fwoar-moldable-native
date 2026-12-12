@@ -13,6 +13,10 @@ final class Flaky: Transport, @unchecked Sendable {
     func panes(name: String, state: JSON) async throws -> PaneTree { try check(); return try await inner.panes(name: name, state: state) }
     func snapshot() async throws -> String { try check(); return try await inner.snapshot() }
     func library() async throws -> [String: String] { try check(); return try await inner.library() }
+    func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON {
+        try check()
+        return try await inner.read(path, query)
+    }
     func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? {
         try check()
         return try await inner.acceptPanes(command: command, supplied: supplied, asking: asking)
