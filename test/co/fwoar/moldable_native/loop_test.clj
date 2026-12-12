@@ -556,3 +556,44 @@
                               {loop/accepted-key true} {"who" "grace"})
                     "effects"))
             "what the sheet gave is run, whatever the slot holds by then")))))
+
+(deftest a-command-about-the-object-it-is-given-is-enabled-for-that-object
+  ;; ticket:3d1df84d: "about" — the argument its :when asks about; the answers are
+  ;; one for each object ({name {object-key true}})
+  (g/adapt! objects/adapter)
+  (let [t (-> (table)
+              (assoc-in ["commands" "card.call"] {"doc" "Call on them" "args" [["who" "person"]] "view" "card"
+                                                  "do" [["describe" "who"]] "tested" true "about" "who"})
+              (assoc-in ["commands" "ring"] {"doc" "Ring" "args" [["who" "person" {"slot" "who"}]]
+                                             "do" [["describe" "who"]] "tested" true "about" "who"})
+              (update "translators" conj {"id" 98 "from" "person" "to" "command" "gesture" "menu" "priority" 0
+                                          "view" "card" "command" ["card.call" "object"] "doc" "Call on them"}))
+        answers {"commands" {"card.call" {"grace" true} "ring" {"grace" true}}}
+        ada     {"eid" 3 "type" "person" "object" "ada"}
+        inside  (fn [p] (assoc p "views" ["card"]))
+        offers? (fn [p] (boolean (some #(= "card.call" (first (get % "command"))) (loop/menu t answers (inside p)))))]
+    (testing "run with the object, it is run where the answer for that object says so"
+      (is (= [["describe" grace]] (get (loop/run t ["card.call" "object"] {"object" grace} {} answers) "effects")))
+      (is (= {"disabled" {"command" "card.call" "doc" "Call on them"}}
+             (loop/run t ["card.call" "object"] {"object" ada} {} answers)))
+      (is (= {"disabled" {"command" "card.call" "doc" "Call on them"}}
+             (loop/run t ["card.call" "ada"] {} {} answers))
+          "a gadget's command, the object written in it"))
+    (testing "lacking the object, it is asked for — and asked about once it is given"
+      (is (contains? (loop/run t ["card.call"] {} {} answers) "wanting"))
+      (is (contains? (loop/run t (loop/give ["card.call"] 0 ada) {} {} answers) "disabled")))
+    (testing "a view's translator applies by the presentation the gesture is on"
+      (is (offers? grace))
+      (is (not (offers? ada))))
+    (testing "asked of a command as written"
+      (is (loop/enabled? t answers ["card.call" "grace"] {} {}))
+      (is (not (loop/enabled? t answers ["card.call" "ada"] {} {})))
+      (is (loop/enabled? t answers ["card.call" "object"] {"object" grace} {})))
+    (testing "an argument taken from a slot: answered for what the slot holds, by name too"
+      (is (= [["describe" {"type" "person" "object" "grace"}]]
+             (get (loop/run t ["ring"] {} {"who" "grace"} answers) "effects")))
+      (is (contains? (loop/run t ["ring"] {} {"who" "ada"} answers) "disabled"))
+      (is (some #{"ring"} (loop/disabled t answers {"who" "ada"})))
+      (is (not-any? #{"ring"} (loop/disabled t answers {"who" "grace"})))
+      (is (not-any? #{"ring" "card.call"} (loop/disabled t answers))
+          "with no state, which object is not known: not held back by name"))))

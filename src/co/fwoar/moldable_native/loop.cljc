@@ -98,16 +98,22 @@
 (defn enabled?
   "May the command called `name` be run now (co.fwoar.moldable.interact/enabled?):
   the session holds the operations it names (the table's \"ops\"), and its :when,
-  if it has one, was answered yes (`tested`'s \"commands\")?"
-  [table tested name]
-  (interact/enabled? (env table tested) name))
+  if it has one, was answered yes (`tested`'s \"commands\")? Asked of a command
+  as it is written (`command`: [name arg ...], `given` what its arguments' names
+  stand for, `state` what the slots hold), one whose :when is about an object it
+  is given is answered for that object."
+  ([table tested name] (interact/enabled? (env table tested) name))
+  ([table tested [name & supplied] given state]
+   (interact/enabled? (assoc (env table tested) :state state) name supplied given)))
 
 (defn disabled
   "The commands of the table that may not be run now, by name: what a port draws
   disabled or not at all — a gadget, a menu's entry, a toolbar's item. (Their
-  translators already do not apply: `gesture` and `menu` leave them out.)"
-  [table tested]
-  (interact/disabled (env table tested)))
+  translators already do not apply: `gesture` and `menu` leave them out.) With the
+  `state`, a command about what a slot holds (an argument taken from the slot,
+  its :when asking about it) is answered for that object."
+  ([table tested] (interact/disabled (env table tested)))
+  ([table tested state] (interact/disabled (assoc (env table tested) :state state))))
 
 (defn accept-prompt
   "What to say while an argument is wanted: pointed at (an object of `type`)."
@@ -264,7 +270,8 @@
         missing (first (keep-indexed (fn [i [arg type]] (when (nil? (nth supplied i nil)) {"arg" arg "type" type "index" i}))
                                      specs))]
       (cond
-        (not (enabled? table tested name))
+        ;; (asked of the command as it is given: a :when about an object it has)
+        (not (enabled? table tested (into [name] supplied) given state))
         {"disabled" {"command" name "doc" doc}}
 
         (and (not (get given accepted-key)) (interact/needs-sheet? cmd supplied))

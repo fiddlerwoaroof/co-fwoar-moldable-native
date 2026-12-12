@@ -25,9 +25,14 @@
     acceptPrompt(prompt, type)                               what to say while an argument is wanted
     run(table, command, given, state, tested)      what running a command does (one
                                                    that is not enabled is not run)
-    disabled(table, tested)                        the commands that may not be run
+    disabled(table, tested, state)                 the commands that may not be run
                                                    now, by name: drawn disabled, or
                                                    not at all
+    enabledCommand(table, tested, command, given, state)
+                                                   whether a command as written may
+                                                   be run (true or false): one whose
+                                                   :when is about an object it is
+                                                   given, asked with that object
     applicable(source, objects, state)             the document's tested translators
                                                    answered for objects (refs) and,
                                                    given the state, its commands
@@ -224,9 +229,19 @@
 
 (defn ^:export disabled
   "JSON strings in, JSON out: the commands of the table that may not be run now,
-  by name (loop/disabled)."
-  [table tested]
-  (out (loop/disabled (in table) (in (or tested "{}")))))
+  by name (loop/disabled). `state` (JSON, optional): what the slots hold — a
+  command about what a slot holds is answered for that object."
+  ([table tested] (disabled table tested nil))
+  ([table tested state]
+   (out (loop/disabled (in table) (in (or tested "{}")) (in (or state "{}"))))))
+
+(defn ^:export enabled-command
+  "JSON strings in -> whether a command as it is written (`command`: [name arg
+  ...]; `given`: what its arguments' names stand for; `state`: what the slots
+  hold) may be run now (loop/enabled?): a gadget's own command, asked with the
+  object it gives."
+  [table tested command given state]
+  (boolean (loop/enabled? (in table) (in (or tested "{}")) (in command) (in (or given "{}")) (in (or state "{}")))))
 
 (defn ^:export palette
   "The command table (JSON), what was typed and the answers the port holds
@@ -430,6 +445,7 @@
              :completions  completions
              :presented    presented-history
              :disabled     disabled
+             :enabledCommand enabled-command
              :accepted     accepted
              :named        named
              :prepareSheet prepare-sheet

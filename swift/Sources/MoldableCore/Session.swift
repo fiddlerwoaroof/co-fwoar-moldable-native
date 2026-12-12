@@ -470,7 +470,7 @@ extension Session {
     /// Which commands may not be run now, asked of the core again when the tree shown
     /// (its table, and the answers it came with) or the frame's changes.
     fileprivate func enablement() {
-        let off = commandTable.flatMap { try? core.disabled(table: $0, tested: applying) } ?? []
+        let off = commandTable.flatMap { try? core.disabled(table: $0, tested: applying, state: state) } ?? []
         if off != disabledCommands { disabledCommands = off }
     }
 }

@@ -222,8 +222,12 @@ public final class Core {
     /// The commands of a table that may not be run now, by name
     /// (`co.fwoar.moldable-native.loop/disabled`): what a port draws disabled, or not
     /// at all — a gadget, a menu's entry, a toolbar's item.
-    public func disabled(table: JSON, tested: JSON = [:]) throws -> Set<String> {
-        Set((try json("disabled", [table.serialized, tested.serialized]).array ?? []).compactMap(\.string))
+    /// `state`: what the slots hold — a command about what a slot holds (an argument it
+    /// takes from the slot, its `:when` asking about that object) is answered for it.
+    public func disabled(table: JSON, tested: JSON = [:], state: JSON = [:]) throws -> Set<String> {
+        Set(
+            (try json("disabled", [table.serialized, tested.serialized, state.serialized]).array ?? [])
+                .compactMap(\.string))
     }
 
     /// Every command of `table` offered by name, narrowed to what was typed (`text`:
