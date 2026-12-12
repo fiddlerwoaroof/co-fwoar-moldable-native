@@ -34,8 +34,8 @@
    ":person/born"  {":graph/doc" "the year a person was born"}})
 
 (def ^:private own-document
-  "One document using every pane the framework draws natively, a waiting source,
-  an HTML island (:markdown, :choose) and the document's own commands."
+  "One document using every pane the framework draws natively, a waiting source
+  and the document's own commands."
   (pr-str
    '{:ui/title "People"
      :ui/state {:who "ada" :where nil :path "ada|london" :word nil :tab nil :order nil}
@@ -92,11 +92,31 @@
                  [:object-view {:object [:state :who] :view "year-people"}]
                  ;; a table's column by a view of its type, sorted by what a slot holds
                  [:table {:source :people :views ["person-brief"] :sort :order}]
+                 ;; rows edited in place (a gadget of its own class), a column of data
+                 [:grid {:as :rows :columns ["word" ["year" :edn]] :rows "[[\"lace\" 1815] [\"moth\"]]"}]
+                 ;; a file to import: nothing here reads files, and it says so
+                 [:import {:slot :word}]
                  [:inspector {:slot :who :tab :tab}]]}))
+
+(def ^:private live-document
+  "A frame's live data: what provides it (a :router's :current, a :commands'
+  :toolbar, a :scroll-observer's :reading) and what follows each."
+  (pr-str
+   '{:ui/title "Live"
+     :ui/sources {:years    {:query [:find ?b :where [_ :person/born ?b]]}
+                  :current  {:from :route :relation :current}
+                  :in-force {:from :commands :relation :toolbar}}
+     :ui/layout [:stack {}
+                 [:router {:as :route :routes [["/" "show-home"] ["/ui" "show-ui" {:name ""}] ["/ui/{name*}" "show-ui"]]}]
+                 [:commands {:as :commands}]
+                 [:toolbar {:source :in-force :without ["ask"]}]
+                 [:links {:follows :current :items [["Home" "/" "ui:main"] ["UIs" "/ui" "ui:"]]}]
+                 [:scroll-observer {:as :scroll :source :years}]]}))
 
 (defn- documents []
   (concat (for [[n text] (merge (builtin/documents) (builtin/guide))] {"name" n "source" text "state" {}})
-          [{"name" "own" "source" own-document "state" {}}
+          [{"name" "live" "source" live-document "state" {}}
+           {"name" "own" "source" own-document "state" {}}
            {"name" "own-grace" "source" own-document "state" {"who" "grace"}}
            {"name" "own-empty" "source" own-document "state" {"who" nil "path" nil}}
            {"name" "own-missing" "source" own-document "state" {"who" "nobody" "word" "lace"}}
@@ -187,7 +207,9 @@
       :props    {:object {:type :object :required true}}
       :translators [{:from :entity :gesture :describe :command [:inspect :object]}]
       :layout   [:person-known {:object [:prop :object]}]})
-   ;; a view whose whole drawing is an HTML island: its markup says the scope
+   ;; a view whose whole drawing is one invisible component (:grid, an HTML island,
+   ;; stood here until ticket:2240f78f made it a gadget; the behaviours' marks are
+   ;; panes since ticket:50b2307d, so the framework has no island left)
    "person-note"
    (pr-str
     '{:doc      "a note beside a person"
@@ -196,7 +218,7 @@
       :order    90
       :props    {:object {:type :object :required true}}
       :translators [{:from :entity :gesture :describe :command [:inspect :object]}]
-      :layout   [:grid {:columns ["word" "year"] :rows "[[\"lace\" 1815]]"}]})})
+      :layout   [:router {:routes [["/note" "show-ui"]]}]})})
 
 (def ^:private scoped-document
   "A document that draws those views each way a view is drawn: placed in the
@@ -322,9 +344,13 @@
           "a list's items by the view")
       (is (every? #(nil? (get-in % ["item" "views"])) (get (nth kids 4) "items")) "the item itself is the list's")
       (is (some #(= ["person-known"] (get % "views")) (presentations (nth kids 5))) "in an inspector's tab"))
-    (testing "a view that is an HTML island: its markup says the scope, the same from the core as from the server"
-      (is (re-find #"^<[a-z]+ data-scope=\"person-note\" " (get (nth kids 6) "html")))
-      (is (= (get (nth kids 6) "html") (get-in there ["root" "children" 6 "html"]))))
+    (testing "a view that is all one invisible component: its pane says the view it is of, the same from the core as from the server"
+      ;; no component of the framework's is an HTML island any more (ticket:2240f78f made
+      ;; :grid a gadget, ticket:50b2307d gave the behaviours' marks panes): an application's
+      ;; islands say their scope in their markup, which the wiki's own conformance test holds
+      (is (= "person-note" (get (nth kids 6) "of")))
+      (is (nil? (get (nth kids 6) "html")) "nothing a port has no script to read")
+      (is (= (nth kids 6) (get-in there ["root" "children" 6]))))
     (testing "a gadget in the view names the view's own command"
       (is (= ["person-known.wave" "ada"] (get-in (nth kids 1) ["children" 1 "gadget" "activate"]))))
     (testing "drawn as HTML the same views are said on the elements, as the browser reads them"
@@ -337,6 +363,24 @@
                      json/write-str json/read-str)]
         (is (= [{"ada" true "grace" true}] (vals ours)) "the people, not the place")
         (is (= ours (applicable-in-the-core refs scoped-document components)))))))
+
+(deftest what-provides-live-data-says-its-name-and-what-follows-it-says-whose
+  (g/adapt! objects/adapter)
+  (let [tree  (on-the-jvm {"source" live-document "state" {}})
+        panes (->> (tree-seq coll? #(if (map? %) (vals %) %) (get tree "root"))
+                   (filter #(and (map? %) (get % "tag")))
+                   (into {} (map (juxt #(get % "tag") identity))))]
+    (is (= "route/current" (get-in panes ["router" "live"])) "the router's :current")
+    (is (= "commands/toolbar" (get-in panes ["commands" "live"])) "the commands' :toolbar")
+    (is (= {"live" "scroll/reading" "ids" ["1815" "1906"]}
+           (select-keys (panes "scroll-observer") ["live" "ids"]))
+        "the scroll observer's :reading, and the ids it watches")
+    (is (every? #(nil? (get % "html")) (map panes ["router" "commands" "scroll-observer"]))
+        "none is an island: a port has no script to read a mark")
+    (is (= "route/current" (get-in panes ["links" "follows"])) "a follower whose rows are marked")
+    (is (= {"follows" "commands/toolbar" "rows" "toolbar"} (select-keys (panes "toolbar") ["follows" "rows"]))
+        "a follower drawn from the rows says the kind: a port makes its platform's toolbar of them")
+    (is (nil? (get (panes "toolbar") "html")) "and nothing is drawn in its place")))
 
 (deftest the-core-tests-translators-as-the-server-does
   (g/adapt! objects/adapter)
@@ -360,10 +404,10 @@
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
         (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region" "tabs" "details" "object-view"
-                "list" "tiles" "object-view" "object-view" "table" "inspector"]
+                "list" "tiles" "object-view" "object-view" "table" "grid" "import" "inspector"]
                (map #(get % "tag") (get root "children"))))
         (testing "items by a view of their type, a value by a view of its type, and lazy tabs"
-          (let [[viewed tiles year misfit table lazy] (drop 12 (get root "children"))
+          (let [[viewed tiles year misfit table grid import lazy] (drop 12 (get root "children"))
                 tabbed (last (get-in there ["own-tab" "root" "children"]))]
             (is (seq (get viewed "items")))
             (is (every? #(= "person-brief" (get % "view")) (get viewed "items")))
@@ -378,6 +422,21 @@
               (is (every? #(= "stat" (get-in % [0 "pane" "tag"])) (get table "rows")))
               (is (every? #(string? (get-in % [0 "object"])) (get table "rows")))
               (is (every? #(not (map? (get % 1))) (get table "rows")) "a column with no view is as it was"))
+            (testing "how the table stands is the slot's: its rows in that order, no more than are shown, a gadget a heading"
+              (let [sorted (nth (get-in there ["own-sorted" "root" "children"]) 16)]
+                (is (= {"column" 1 "desc" true "shown" 2 "total" 2} (dissoc (get table "order") "heads"))
+                    "the slot empty: by its last column, a column of numbers from the largest")
+                (is (= [1906 1815] (map second (get table "rows"))))
+                (is (= ["set-slot" "order" "=1 asc"] (get-in table ["order" "heads" 1 "activate"])))
+                (is (= [1906] (map second (get sorted "rows"))) "\"=1 desc 1\": the latest, and one row")
+                (is (= {"column" 1 "desc" true "shown" 1 "total" 2} (select-keys (get sorted "order") ["column" "desc" "shown" "total"])))
+                (is (= ["set-slot" "order" "=1 desc 101"] (get-in sorted ["order" "more" "activate"])))))
+            (testing "rows to edit and a file to import are gadgets, not HTML"
+              (is (= {"class" "grid" "live" "rows/value" "value" "[[\"lace\" 1815] [\"moth\"]]"
+                      "columns" [{"name" "word"} {"name" "year" "edn" true}] "rows" [["lace" "1815"] ["moth" ""]]}
+                     (get grid "gadget")))
+              (is (= true (get import "unsupported")) "nothing in the core reads files")
+              (is (not-any? #(contains? % "html") [grid import])))
             (is (= 0 (get-in lazy ["inspecting" "shown"])))
             (is (= 1 (count (filter #(contains? % "pane") (get-in lazy ["inspecting" "views"])))))
             (is (= "person-brief" (get-in tabbed ["inspecting" "views" (get-in tabbed ["inspecting" "shown"]) "tag"])))))

@@ -190,6 +190,22 @@ public final class Core {
         return at.isNull ? nil : at
     }
 
+    /// What is being shown at an address (a decoded path), as the frame's `:router`
+    /// provides it live (its `:current`: `co.fwoar.moldable-native.loop/current`) ->
+    /// the rows [[key, kind, path] ...], the most particular first: one keyed by the
+    /// page's ref, one `ui:<name>` where a UI is shown, one `route:<part>`. What
+    /// follows the router marks its own entry by these keys.
+    public func current(table: JSON, frame: String, path: String) throws -> [[JSON]] {
+        (try json("current", [table.serialized, frame, path]).array ?? []).compactMap(\.array)
+    }
+
+    /// The commands of a table that take a place in a toolbar
+    /// (`co.fwoar.moldable-native.loop/toolbar`) -> the rows [[command, group, label,
+    /// title, symbol, gated] ...] of a `:commands` component's live `:toolbar`.
+    public func toolbar(table: JSON) throws -> [[JSON]] {
+        (try json("toolbar", [table.serialized]).array ?? []).compactMap(\.array)
+    }
+
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
     /// or what it lacks — {"asking" {"command" "doc" "args"}} (a sheet of all its
     /// arguments), {"wanting" {"arg" "type" "index" "doc" "naming" ["default"]}} (an
@@ -295,6 +311,13 @@ public final class Core {
         return tree.isNull ? nil : tree
     }
 
+    /// A grid gadget's rows as written (EDN text), made of its columns (the gadget's)
+    /// and each row's cells as the text in their boxes: a cell of a column of data is
+    /// what its text reads as, empty cells at a row's end and empty rows are left out.
+    public func gridValue(columns: JSON, rows: [[String]]) throws -> String {
+        try string("gridValue", [columns.serialized, JSON.array(rows.map { .array($0.map(JSON.string)) }).serialized]) ?? "[]"
+    }
+
     /// A command's signature as the sheet's maker takes it — [[argument, type] ...], a
     /// value that says its kind as [argument, "any", kind] (it is asked for through the
     /// view that :edits that kind) — from what the command loop said it lacks
@@ -316,6 +339,10 @@ extension Session {
     /// What the application's core offers beyond the framework's own (`Core.offered`):
     /// the wiki's, a formula as MathML -> its answer, or nil.
     public func offered(_ name: String, _ args: [String]) -> String? { try? core.offered(name, args) }
+
+    /// A grid gadget's rows as written, by the core (`Core.gridValue`); nil where the
+    /// core could not make them.
+    public func gridValue(columns: JSON, rows: [[String]]) -> String? { try? core.gridValue(columns: columns, rows: rows) }
 
     /// Same as `offered(_:_:)`, propagating any exception thrown by the core (such as
     /// missing host data like `namespaces.json`).

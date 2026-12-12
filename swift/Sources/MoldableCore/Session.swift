@@ -114,6 +114,13 @@ public final class Session {
     /// What the gadgets of the sheet hold, by the name each provides it under (a live
     /// source's name): read when the sheet is accepted.
     public internal(set) var live: [String: String] = [:]
+    /// The rows of the live sources the application says itself (`publish`), by the
+    /// name each goes by. What the port can work out — what is being shown, the heading
+    /// being read — is not kept here: it is asked for when it is read (`rows(of:)`).
+    public internal(set) var published: [String: [[JSON]]] = [:]
+    /// How the application answers for a component of its own that provides live data
+    /// (`provide(live:)`), by the component's tag.
+    @ObservationIgnored var liveProviders: [String: LiveProvider] = [:]
     /// The question a command asks before it runs (its :confirm), or nil.
     public internal(set) var confirming: Confirming?
     /// Whether the palette — every command by name — is open (`openPalette`): the port
@@ -125,6 +132,10 @@ public final class Session {
     /// An object described (the framework's `describe`: every fact about it), for the
     /// port to show over what is shown; nil when none is.
     public var described: DescribedObject?
+    /// A view being molded where it is (the framework's `design`): the designer's
+    /// address, for the port to show over what is shown; nil when none is. Set to nil
+    /// through `molded()`, which draws what is shown again.
+    public internal(set) var molding: MoldedView?
     /// Where an object is explored (the browser's host says the same: `:explore-href`),
     /// followed through the route table by `moldable/explore`.
     public var exploreAddress: @MainActor (String) -> String = { ref in
@@ -337,6 +348,12 @@ public final class Session {
                 Self.open(url)
                 return false
             }
+        case "sort":
+            // nothing for a session to do. A table whose document holds its order (a
+            // `:sort` slot) is sorted by `set-slot`, its headings' command, and drawn
+            // again; one that holds none is sorted by the port's own table, where it
+            // is — this effect is the browser's way of asking its server for that.
+            return false
         default:
             // the rest of the framework's own (Session+Effects)
             if let drew = await frameworkEffect(what, args) { return drew }

@@ -6,6 +6,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
+            [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable-native.conformance-test :as conformance]
             [co.fwoar.moldable-native.loop :as loop]
             [co.fwoar.moldable.ui :as ui]
@@ -232,6 +233,52 @@
     (is (= ["show-page" "wp:Alan_Turing"] (loop/address table rows "/wp:Alan_Turing")))
     (is (= ["show-page" "source:a/b.txt"] (loop/address table rows "/source:a/b.txt")))
     (is (nil? (loop/address table [["/ui/{name}" "show-ui"]] "/elsewhere")))))
+
+(deftest what-is-being-shown-is-the-routers-live-data
+  (let [table {"commands" {"show-page" {"args" [["page" "any"]]}
+                           "show-ui"   {"args" [["name" "any"]]}
+                           "show-home" {"args" []}}}
+        rows  [["/" "show-home"] ["/ui" "show-ui" {:name ""}] ["/ui/{name*}" "show-ui"]
+               ["/m/ingest" "show-ui" {:name "ingest"}] ["/{page*}" "show-page"]]
+        ;; an application's own: a page is of the part "page", home is the index
+        app   (fn [[command page]]
+                (case command
+                  "show-home" {"part" "index" "kind" "index" "path" "index.md"}
+                  "show-page" {"ref" page "part" "page" "kind" "page" "path" (str "wiki/" page ".md")}
+                  nil))]
+    (testing "a UI shown: its name and the part, as the browser's router publishes them"
+      (is (= [["ui:browse" "ui" nil] ["route:ui" "ui" nil]] (loop/current table rows "/ui/browse")))
+      (is (= [["route:ui" "ui" nil] ["ui:" "ui" nil]] (loop/current table rows "/ui"))
+          "the list of UIs: the route's own row first, and its key once")
+      (is (= [["route:ui" "ui" nil] ["ui:" "ui" nil]] (loop/current table rows "/ui/")) "a slash ending it is not read"))
+    (testing "a route at a fixed address is called by its last segment, before the rest (facts#1505cace)"
+      (is (= [["route:ingest" "ui" nil] ["ui:ingest" "ui" nil] ["route:ui" "ui" nil]]
+             (loop/current table rows "/m/ingest" app))
+          "a UI at an address of its own: the route, then the UI, then the part")
+      (is (= [["ui:ingest" "ui" nil] ["route:ui" "ui" nil]] (loop/current table rows "/ui/ingest" app))
+          "the same UI at the address every UI has is of the UIs' part alone")
+      (is (= [["route:index" "index" "index.md"]] (loop/current table rows "/" app))
+          "the root has no segment to be called by: what the application says, and no more")
+      (is (= [] (loop/current table rows "/")) "and nothing, where no application says"))
+    (testing "what the framework cannot say is the application's"
+      (is (= [] (loop/current table rows "/usury")) "nothing, with no application to say")
+      (is (= [["usury" "page" "wiki/usury.md"] ["route:page" "page" "wiki/usury.md"]]
+             (loop/current table rows "/usury" app)))
+      (is (= [["route:index" "index" "index.md"]] (loop/current table rows "/" app))))
+    (testing "the most particular row first: a port that marks one entry takes the first it has"
+      (is (= ["usury" "route:page"] (map first (loop/current table rows "/usury" app)))))
+    (is (= [] (loop/current table [["/ui/{name}" "show-ui"]] "/elsewhere" app)) "no route fits")
+    (testing "the rows are the ones the browser's router makes (routes/current-rows)"
+      (is (= [["a" "page" "p"] ["route:page" "page" "p"]]
+             (routes/current-rows {"ref" "a" "part" "page" "kind" "page" "path" "p"})))
+      (is (= [["route:graph" "graph" nil]]
+             (routes/current-rows {"route" "route:graph" "part" "graph" "kind" "graph"}))
+          "a route called what its part is: one row")
+      (is (= "route:ingest" (routes/own (routes/compile-routes rows) "/m/ingest")))
+      (is (nil? (routes/own (routes/compile-routes rows) "/ui/browse")) "a pattern that catches something")
+      (is (nil? (routes/own (routes/compile-routes rows) "/")) "no segment to be called by")
+      (is (nil? (routes/own (routes/compile-routes rows) "/usury")))
+      (is (= [] (routes/current-rows {}))))))
 
 (deftest a-command-run-is-shown-at-its-address
   (let [table {"commands" {"show-page" {"args" [["page" "any"]]}

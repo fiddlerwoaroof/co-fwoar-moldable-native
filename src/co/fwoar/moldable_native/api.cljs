@@ -319,6 +319,35 @@
   [table frame path]
   (out (loop/address (in table) (routes/of-document (ui/parse frame)) path)))
 
+(defonce ^{:private true
+           :doc "What the application says a command shows (shows!), or nil."}
+  showing (atom nil))
+
+(defn shows!
+  "What an application's own commands show, for the router's live data
+  (loop/current): `f` is (fn [command]) -> {\"ref\" \"part\" \"kind\" \"name\"
+  \"path\"} — the page shown and the part of the application it belongs to — or
+  nil for a command that is not its own to say (the framework's answer is then
+  taken)."
+  [f]
+  (reset! showing f)
+  nil)
+
+(defn ^:export current
+  "The command table (JSON), the application's frame (its EDN text) and a decoded
+  path -> what is being shown there, the rows of the router's live :current as
+  JSON ([[key kind path] ...]: loop/current)."
+  [table frame path]
+  (let [around (:around @application)]
+    (out (around #(loop/current (in table) (routes/of-document (ui/parse frame)) path @showing)))))
+
+(defn ^:export toolbar
+  "The command table (JSON) -> the commands that take a place in a toolbar, as
+  JSON ([[command group label title symbol gated] ...]: loop/toolbar) — the rows
+  of a :commands component's live :toolbar, for the table in force."
+  [table]
+  (out (loop/toolbar (in table))))
+
 (defn ^:export executed
   "The command table (JSON), the application's frame (its EDN text), a command that
   has run and what it was given (JSON, as `run` takes them) -> where it is shown,
@@ -340,6 +369,14 @@
   "Pure reducer step over navigation history (JSON strings in, JSON out)."
   [state op]
   (out (loop/history-step (in (or state "{}")) (in op))))
+
+(defn ^:export grid-value
+  "A grid gadget's columns and its rows — each row's cells as the text in their
+  boxes — (JSON) -> the rows as written (EDN text): what the gadget holds under
+  its live name once a cell is changed, a row added or one taken out
+  (co.fwoar.moldable.ui/grid-value)."
+  [columns rows]
+  (ui/grid-value (vec (in columns)) (vec (in rows))))
 
 (defonce ^:private offers (atom {}))
 
@@ -386,7 +423,10 @@
              :inherit      inherit
              :address      address
              :executed     executed
+             :current      current
+             :toolbar      toolbar
              :parseAddress parse-address
              :stateQuery   state-query
              :historyStep  history-step
+             :gridValue    grid-value
              :offered      offered}))
