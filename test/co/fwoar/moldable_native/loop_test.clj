@@ -485,7 +485,19 @@
       (is (= {"q" "[:find ?e]" "in" "c"}
              (get (loop/parse-address "/graph?q=%5B%3Afind+%3Fe%5D&in=a%20b&in=c") "query")))
       (is (= "path=ada%7Clondon&word=%3Dlace"
-             (loop/state-query {"word" "=lace" "who" nil "path" "ada|london"}))))
+             (loop/state-query {"word" "=lace" "who" nil "path" "ada|london"})))
+      (is (= "path=ada%7Clondon"
+             (loop/state-query {"path" ["ada" "london"] "none" []}))
+          "a path held as a vector is written as its text always was")
+      (is (= "path=a%5C%7Cb%7Cc" (loop/state-query {"path" ["a|b" "c"]})) "a | inside a ref is escaped"))
+    (testing "a drill extends the path a slot holds, as a vector: from text, from a vector, from nothing"
+      (let [t   {"commands" {"drill" {"args" [["object" "entity"]] "do" [["drill" "path" "object"]]}}}
+            run (fn [state given] (get-in (loop/run t ["drill" "object"] (merge {"object" grace} given) state) ["state" "path"]))]
+        (is (= ["grace"] (run {"path" nil} {})))
+        (is (= ["ada" "grace"] (run {"path" "ada|london"} {"depth" 0})))
+        (is (= ["ada" "london" "grace"] (run {"path" ["ada" "london"]} {"depth" 1})))
+        (is (= ["a|b" "grace"] (run {"path" ["a|b"]} {"depth" 0})) "a ref that holds a | is one ref")
+        (is (false? (get (loop/run t ["drill" "object"] {"object" grace "depth" 0} {"path" ["ada" "grace"]}) "changed")))))
     (testing "history-step manages visit, replace, back, and forward transitions"
       (let [s0 {"address" nil "back" [] "forward" []}
             s1 (loop/history-step s0 {"op" "visit" "to" "/a"})

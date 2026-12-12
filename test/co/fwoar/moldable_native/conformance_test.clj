@@ -39,6 +39,8 @@
   (pr-str
    '{:ui/title "People"
      :ui/state {:who "ada" :where nil :path "ada|london" :word nil :tab nil :order nil}
+     ;; the drill-down's path is a sequence: a vector in the state the tree carries
+     :ui/slots {:path {:type [:entity]}}
      :ui/sources {:people {:query [:find ?p ?b :where [?p :person/born ?b]]}
                   :count  {:query [:find (count ?p) . :where [?p :entity/isa "person"]]}
                   :known  {:query [:find ?k :in $ ?p :where [?p :object/links ?k]] :inputs [[:state :who]]}
