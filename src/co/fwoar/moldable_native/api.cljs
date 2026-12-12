@@ -456,7 +456,7 @@
 
 (defn ^:export toolbar
   "The command table (JSON) -> the commands that take a place in a toolbar, as
-  JSON ([[command group label title symbol gated] ...]: loop/toolbar) — the rows
+  JSON ([[command group label title symbol gated key other-key] ...]: loop/toolbar) — the rows
   of a :commands component's live :toolbar, for the table in force."
   [table]
   (out (loop/toolbar (in table))))

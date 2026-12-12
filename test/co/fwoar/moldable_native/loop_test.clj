@@ -426,7 +426,7 @@
     (testing "a document shown: its table over the frame's — its command that names a group is in the toolbar, before the frame's own"
       (let [t (loop/inherit frame shown)]
         (is (= ["start-over" "command-palette"] (names t)))
-        (is (= ["start-over" "recipes" "Start Over" "Start over" "arrow.counterclockwise" false]
+        (is (= ["start-over" "recipes" "Start Over" "Start over" "arrow.counterclockwise" false "" ""]
                (first (loop/toolbar t))))
         (is (not-any? #{"quiet"} (names t)) "one that names no group is in no toolbar")))
     (testing "the document left: the frame's table is in force again, and the command is gone"
@@ -437,7 +437,7 @@
         (is (= ["start-over" "command-palette"] (names t)))))
     (testing "one with a condition says so: a port asks whether it applies (`disabled`)"
       (let [t (assoc-in (loop/inherit frame shown) ["commands" "start-over" "ops"] ["edit"])]
-        (is (true? (last (first (loop/toolbar t)))))
+        (is (true? (nth (first (loop/toolbar t)) 5)))
         (is (some #{"start-over"} (loop/disabled (assoc t "ops" ["read"]) {})))))))
 
 ;; A view's table inherits from its frame's: its own commands and translators first,

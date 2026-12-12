@@ -241,7 +241,7 @@
 
 (defn toolbar
   "The commands of `table` that take a place in a toolbar -> [[command group label
-  title symbol gated] ...] (co.fwoar.moldable.toolbar/rows: the browser's bar
+  title symbol gated key other-key] ...] (co.fwoar.moldable.toolbar/rows: the browser's bar
   holds the same): those that name a group (\"toolbar\") and are not a view's
   own, by group — the frame's own (\"primary\") last — then by their order. Asked
   of the table in force (`inherit`: the shown document's over the frame's), a

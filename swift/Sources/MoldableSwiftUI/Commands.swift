@@ -97,7 +97,7 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
             .sorted { $0.menu < $1.menu }
     }
 
-    /// A toolbar's rows ([[command, group, label, title, symbol, gated] ...], as the core
+    /// A toolbar's rows ([[command, group, label, title, symbol, gated, key, other-key] ...], as the core
     /// has them: `Session.toolbarRows`) as commands, in the rows' order: each with what
     /// its command says of itself in `table` (its label and short label, its key, its
     /// menu, whether it asks), its group the row's. A row whose command the table does
