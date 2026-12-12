@@ -41,7 +41,9 @@ final class RowTests: XCTestCase {
         XCTAssertEqual(plain.widths(500, liking: [80, 60, 100]), [80, 60, 100], "what each would like, the rest left over")
         XCTAssertEqual(plain.widths(130, liking: [80, 60, 100]), [36.666666666666664, 27.5, 45.833333333333336], "narrowed in proportion")
         XCTAssertEqual(RatioRow(weights: [1, 3], spacing: 10, top: true).widths(410, liking: [0, 0]), [100, 300])
-        XCTAssertEqual(RatioRow(weights: nil, spacing: 10, top: true, least: 50).widths(410, liking: [0, 0]), [200, 200], "a least width shares the line equally")
+        XCTAssertEqual(
+            RatioRow(weights: nil, spacing: 10, top: true, least: 50).widths(410, liking: [0, 0]), [200, 200],
+            "a least width shares the line equally")
 
         // where room is left over, :distribute says where the children stand
         func placing(_ d: RatioRow.Distribute) -> [CGFloat] {
@@ -56,8 +58,10 @@ final class RowTests: XCTestCase {
 
     func testARowReadsItsLayoutFromItsPane() {
         let row = RowPane.layout(
-            ["align": "top", "distribute": "between", "ratio": [2, 3], "gap": ["length": "0.5rem", "amount": "0.5", "unit": "rem"],
-             "min": ["length": "13rem", "amount": "13", "unit": "rem"]], top: true, em: 16)
+            [
+                "align": "top", "distribute": "between", "ratio": [2, 3], "gap": ["length": "0.5rem", "amount": "0.5", "unit": "rem"],
+                "min": ["length": "13rem", "amount": "13", "unit": "rem"],
+            ], top: true, em: 16)
         XCTAssertEqual(row.weights, [2, 3])
         XCTAssertEqual(row.spacing, 8)
         XCTAssertEqual(row.least, 208)

@@ -275,7 +275,11 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(later.tree?.title, "Browse")
         XCTAssertNotNil(later.tree?.root)
     }
+}
 
+/// What applies, and what the server leaves out of a drawing: answered on the device
+/// where it has the graph, by the server where it can be asked.
+extension OfflineTests {
     func testTestedTranslatorsAreAnsweredOnTheDevice() async throws {
         let server = try server()
         let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
