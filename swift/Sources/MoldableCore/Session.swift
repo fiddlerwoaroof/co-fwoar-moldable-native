@@ -114,6 +114,13 @@ public final class Session {
     /// What the gadgets of the sheet hold, by the name each provides it under (a live
     /// source's name): read when the sheet is accepted.
     public internal(set) var live: [String: String] = [:]
+    /// The rows of the live sources the application says itself (`publish`), by the
+    /// name each goes by. What the port can work out — what is being shown, the heading
+    /// being read — is not kept here: it is asked for when it is read (`rows(of:)`).
+    public internal(set) var published: [String: [[JSON]]] = [:]
+    /// How the application answers for a component of its own that provides live data
+    /// (`provide(live:)`), by the component's tag.
+    @ObservationIgnored var liveProviders: [String: LiveProvider] = [:]
     /// The question a command asks before it runs (its :confirm), or nil.
     public internal(set) var confirming: Confirming?
     /// Whether the palette — every command by name — is open (`openPalette`): the port

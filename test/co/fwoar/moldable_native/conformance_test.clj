@@ -94,9 +94,25 @@
                  [:table {:source :people :views ["person-brief"] :sort :order}]
                  [:inspector {:slot :who :tab :tab}]]}))
 
+(def ^:private live-document
+  "A frame's live data: what provides it (a :router's :current, a :commands'
+  :toolbar, a :scroll-observer's :reading) and what follows each."
+  (pr-str
+   '{:ui/title "Live"
+     :ui/sources {:years    {:query [:find ?b :where [_ :person/born ?b]]}
+                  :current  {:from :route :relation :current}
+                  :in-force {:from :commands :relation :toolbar}}
+     :ui/layout [:stack {}
+                 [:router {:as :route :routes [["/" "show-home"] ["/ui" "show-ui" {:name ""}] ["/ui/{name*}" "show-ui"]]}]
+                 [:commands {:as :commands}]
+                 [:toolbar {:source :in-force :without ["ask"]}]
+                 [:links {:follows :current :items [["Home" "/" "ui:main"] ["UIs" "/ui" "ui:"]]}]
+                 [:scroll-observer {:as :scroll :source :years}]]}))
+
 (defn- documents []
   (concat (for [[n text] (merge (builtin/documents) (builtin/guide))] {"name" n "source" text "state" {}})
-          [{"name" "own" "source" own-document "state" {}}
+          [{"name" "live" "source" live-document "state" {}}
+           {"name" "own" "source" own-document "state" {}}
            {"name" "own-grace" "source" own-document "state" {"who" "grace"}}
            {"name" "own-empty" "source" own-document "state" {"who" nil "path" nil}}
            {"name" "own-missing" "source" own-document "state" {"who" "nobody" "word" "lace"}}
@@ -337,6 +353,24 @@
                      json/write-str json/read-str)]
         (is (= [{"ada" true "grace" true}] (vals ours)) "the people, not the place")
         (is (= ours (applicable-in-the-core refs scoped-document components)))))))
+
+(deftest what-provides-live-data-says-its-name-and-what-follows-it-says-whose
+  (g/adapt! objects/adapter)
+  (let [tree  (on-the-jvm {"source" live-document "state" {}})
+        panes (->> (tree-seq coll? #(if (map? %) (vals %) %) (get tree "root"))
+                   (filter #(and (map? %) (get % "tag")))
+                   (into {} (map (juxt #(get % "tag") identity))))]
+    (is (= "route/current" (get-in panes ["router" "live"])) "the router's :current")
+    (is (= "commands/toolbar" (get-in panes ["commands" "live"])) "the commands' :toolbar")
+    (is (= {"live" "scroll/reading" "ids" ["1815" "1906"]}
+           (select-keys (panes "scroll-observer") ["live" "ids"]))
+        "the scroll observer's :reading, and the ids it watches")
+    (is (every? #(nil? (get % "html")) (map panes ["router" "commands" "scroll-observer"]))
+        "none is an island: a port has no script to read a mark")
+    (is (= "route/current" (get-in panes ["links" "follows"])) "a follower whose rows are marked")
+    (is (= {"follows" "commands/toolbar" "rows" "toolbar"} (select-keys (panes "toolbar") ["follows" "rows"]))
+        "a follower drawn from the rows says the kind: a port makes its platform's toolbar of them")
+    (is (nil? (get (panes "toolbar") "html")) "and nothing is drawn in its place")))
 
 (deftest the-core-tests-translators-as-the-server-does
   (g/adapt! objects/adapter)

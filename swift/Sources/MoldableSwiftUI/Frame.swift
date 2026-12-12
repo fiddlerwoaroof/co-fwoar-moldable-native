@@ -20,8 +20,8 @@ extension FrameManager {
                 return SidebarItem(
                     title: AttributedString(label),
                     address: address,
-                    alternates: address == "/index" ? ["/"] : [],
-                    prefixes: address == "/ui" ? ["/ui/"] : []
+                    key: item[2]?.string,
+                    follows: pane["follows"]?.string
                 )
             }
             return items.isEmpty ? [] : [SidebarSection(title: "", items: items)]
@@ -53,21 +53,23 @@ struct LinksPane: View {
     let pane: JSON
     let ctx: PaneContext
 
-    static func activeAddress(in pane: JSON, address: String?) -> String? {
-        guard pane["follows"] != nil || pane.props["follows"] != nil,
-            let shown = address?.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init)
-        else { return nil }
-        let sidebarItems: [SidebarItem] = (pane.props["items"]?.array ?? []).compactMap { item in
-            guard let label = item[0]?.string, let addr = item[1]?.string else { return nil }
-            return SidebarItem(
-                title: AttributedString(label),
-                address: addr,
-                alternates: addr == "/index" ? ["/"] : [],
-                prefixes: addr == "/ui" ? ["/ui/"] : []
-            )
+    /// The pane's links as entries a session marks one of (`Session.marked`): where each
+    /// goes, and — where the pane follows a live source, the router's `:current` — what
+    /// that source calls it (the link's key).
+    static func entries(of pane: JSON) -> [(address: String, key: String?, follows: String?)] {
+        let follows = pane["follows"]?.string
+        return (pane.props["items"]?.array ?? []).compactMap { item in
+            guard item[0]?.string != nil, let address = item[1]?.string else { return nil }
+            return (address, item[2]?.string, follows)
         }
-        return sidebarItems.first(where: { $0.matches(shown) })?.address
-            ?? sidebarItems.first(where: { $0.matchesPrefix(shown) })?.address
+    }
+
+    /// The address of the link to what is shown, where the pane follows what is: nil
+    /// for one that follows nothing.
+    @MainActor static func activeAddress(in pane: JSON, session: Session) -> String? {
+        guard pane["follows"]?.string != nil else { return nil }
+        let entries = entries(of: pane)
+        return session.marked(among: entries).map { entries[$0].address }
     }
 
     var body: some View {
@@ -75,7 +77,7 @@ struct LinksPane: View {
             guard let label = item[0]?.string, let address = item[1]?.string else { return nil }
             return (label, address)
         }
-        let active = Self.activeAddress(in: pane, address: ctx.session.address)
+        let active = Self.activeAddress(in: pane, session: ctx.session)
         let links = ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             let current = item.address == active
             Button {
@@ -162,36 +164,28 @@ public struct SidebarItem: Equatable, Hashable, Sendable {
     public var title: AttributedString
     public var subtitle: String?
     public var systemImage: String?
-    /// Where it goes: the item is chosen while the session shows this address (or one of
-    /// `alternates`, such as `"/"` for `"/index"`).
+    /// Where it goes: the item is chosen while the session shows this very address.
     public var address: String
-    public var alternates: [String]
-    /// Subpath prefixes considered active when no item matches `address`/`alternates` exactly
-    /// (such as `"/ui/"` for `"/ui"`).
-    public var prefixes: [String]
+    /// What the live source it follows calls it (a link's key, a page's ref): the item
+    /// is chosen while that source names it (`Session.marked`).
+    public var key: String?
+    /// The live source it follows (its pane's "follows": the router's `:current`), if any.
+    public var follows: String?
 
     public init(
         title: AttributedString,
         subtitle: String? = nil,
         systemImage: String? = nil,
         address: String,
-        alternates: [String] = [],
-        prefixes: [String] = []
+        key: String? = nil,
+        follows: String? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
         self.systemImage = systemImage
         self.address = address
-        self.alternates = alternates
-        self.prefixes = prefixes
-    }
-
-    public func matches(_ shownPath: String) -> Bool {
-        address == shownPath || alternates.contains(shownPath)
-    }
-
-    public func matchesPrefix(_ shownPath: String) -> Bool {
-        prefixes.contains { shownPath.hasPrefix($0) }
+        self.key = key
+        self.follows = follows
     }
 }
 
@@ -313,22 +307,13 @@ public enum FrameParts {
             }
     }
 
-    /// The sidebar's item for what is shown: the one whose address is the session's path
-    /// (a fragment is a place on the page).
+    /// The sidebar's item for what is shown (`Session.marked`): the one whose address is
+    /// the session's path (a fragment is a place on the page), else the one the live
+    /// source it follows names — the router's `:current`, by a link's key or a page's ref.
     @MainActor static func shownAddress(in aside: JSON?, session: Session, manager: FrameManager) -> String? {
-        guard let aside,
-            let shown = session.address?.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init)
-        else { return nil }
-        var prefixMatch: String?
-        for part in flattened(aside) {
-            for section in manager.sidebar(for: part) ?? [] {
-                if let item = section.items.first(where: { $0.matches(shown) }) { return item.address }
-                if prefixMatch == nil, let item = section.items.first(where: { $0.matchesPrefix(shown) }) {
-                    prefixMatch = item.address
-                }
-            }
-        }
-        return prefixMatch
+        guard let aside else { return nil }
+        let items = flattened(aside).flatMap { manager.sidebar(for: $0) ?? [] }.flatMap(\.items)
+        return session.marked(among: items.map { ($0.address, $0.key, $0.follows) }).map { items[$0].address }
     }
 }
 

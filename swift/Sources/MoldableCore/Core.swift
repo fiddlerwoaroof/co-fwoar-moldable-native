@@ -190,6 +190,22 @@ public final class Core {
         return at.isNull ? nil : at
     }
 
+    /// What is being shown at an address (a decoded path), as the frame's `:router`
+    /// provides it live (its `:current`: `co.fwoar.moldable-native.loop/current`) ->
+    /// the rows [[key, kind, path] ...], the most particular first: one keyed by the
+    /// page's ref, one `ui:<name>` where a UI is shown, one `route:<part>`. What
+    /// follows the router marks its own entry by these keys.
+    public func current(table: JSON, frame: String, path: String) throws -> [[JSON]] {
+        (try json("current", [table.serialized, frame, path]).array ?? []).compactMap(\.array)
+    }
+
+    /// The commands of a table that take a place in a toolbar
+    /// (`co.fwoar.moldable-native.loop/toolbar`) -> the rows [[command, group, label,
+    /// title, symbol, gated] ...] of a `:commands` component's live `:toolbar`.
+    public func toolbar(table: JSON) throws -> [[JSON]] {
+        (try json("toolbar", [table.serialized]).array ?? []).compactMap(\.array)
+    }
+
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
     /// or what it lacks — {"asking" {"command" "doc" "args"}} (a sheet of all its
     /// arguments), {"wanting" {"arg" "type" "index" "doc" "naming" ["default"]}} (an

@@ -359,6 +359,31 @@
         (when-let [{:keys [path history]} (routes/path-for (routes/compile-routes route-rows) name args)]
           {"path" path "history" history})))))
 
+(defn shows
+  "What the command an address runs shows, where the framework knows it — the
+  router's own commands: a UI (`show-ui`: the list of UIs where it names none)
+  -> {\"part\" \"ui\" \"kind\" \"ui\" \"name\"}; nil for any other, which is the
+  application's to say (`current`'s `shows`)."
+  [[name & args]]
+  (when (= "show-ui" name)
+    {"part" "ui" "kind" "ui" "name" (str (first args))}))
+
+(defn current
+  "What is being shown at an address, as the frame's :router provides it live (its
+  :current: the rows the browser's router publishes as the address changes,
+  co.fwoar.moldable.routes/current-rows) -> [[key kind path] ...]: a row keyed by
+  the page's ref, one keyed \"ui:<name>\" where a UI is shown, one keyed
+  \"route:<part>\"; none where no route fits the address. What follows the router
+  — a row of links, a catalog — marks its own entry by these keys. `shows`: what
+  the application says a command shows ((fn [command]) -> {\"ref\" \"part\" \"kind\"
+  \"name\" \"path\"}, or nil where it is not its own to say — the framework's
+  answer, `shows`, is then taken); may be nil."
+  ([table route-rows path] (current table route-rows path nil))
+  ([table route-rows path application]
+   (if-let [command (address table route-rows path)]
+     (routes/current-rows (or (when application (application command)) (shows command) {}))
+     [])))
+
 (def parse-query interact/parse-query)
 
 (def state-query interact/state-query)

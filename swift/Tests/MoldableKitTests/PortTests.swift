@@ -22,7 +22,9 @@ final class PortTests: XCTestCase {
         let manager = FrameManager.standard()
         var seen = Set<String>()
         func walk(_ p: JSON) {
-            if p.html == nil { seen.insert(p.tag) }
+            // (a behaviour draws nothing whatever it carries: what provides live data
+            // says its name in its pane, and the session answers for it — Session+Live)
+            if p.html == nil, p.kind != "behaviour" { seen.insert(p.tag) }
             p.children.forEach(walk)
             (p["inspecting"]?["views"]?.array ?? []).compactMap { $0["pane"] }.forEach(walk)
             for q in p["panes"]?.array ?? [] { (q["views"]?.array ?? []).compactMap { $0["pane"] }.forEach(walk) }
