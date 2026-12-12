@@ -294,6 +294,8 @@ public struct HTTPTransport: Transport {
             if let specs = Core.specs(of: asking) {
                 query.append(URLQueryItem(name: "specs", value: specs.serialized))
                 if let doc = asking?["doc"]?.string { query.append(URLQueryItem(name: "doc", value: doc)) }
+                // the document the command is run in: its own types are read from it
+                if let ui = asking?["ui"]?.string { query.append(URLQueryItem(name: "ui", value: ui)) }
             }
             return try await get("/api/ui-accept", query)
         } catch let refused as Refused where refused.status == 404 {

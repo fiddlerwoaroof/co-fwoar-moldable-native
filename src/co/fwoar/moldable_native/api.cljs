@@ -246,6 +246,13 @@
   (let [i (loop/palette-step n (when (number? selected) selected) by)]
     (if (some? i) i js/undefined)))
 
+(defn ^:export completions
+  "What a completing field offers (JSON: [{\"value\" \"text\"} ...]), what was
+  typed and how many to answer with (null: the framework's limit) -> JSON,
+  {\"options\" [...] \"total\" n}: those that fit (loop/completions)."
+  [options text limit]
+  (out (loop/completions (in options) (or text "") (when (number? limit) limit))))
+
 (defn ^:export presented-history
   "The history of presentations as it stands (JSON, the newest first): for a
   port's tests, and a port that shows it."
@@ -420,6 +427,7 @@
              :run          run
              :palette      palette
              :paletteStep  palette-step
+             :completions  completions
              :presented    presented-history
              :disabled     disabled
              :accepted     accepted

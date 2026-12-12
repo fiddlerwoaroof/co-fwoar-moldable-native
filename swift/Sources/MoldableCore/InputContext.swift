@@ -267,6 +267,13 @@ extension Session {
         (try? core.paletteStep(count: paletteEntries(text).count, selected: selected, by: by)) ?? nil
     }
 
+    /// Of what a field that completes offers (`options`: [{"value" "text"}]), those that
+    /// fit what was typed — the first of them, and how many fit: what a searchable
+    /// picker lists (the core's `completions`: found as the store finds them).
+    public func completions(of options: JSON, for text: String) -> (options: [JSON], total: Int) {
+        (try? core.completions(options: options, text: text)) ?? ([], 0)
+    }
+
     /// Whether the object wanted can be named in a sheet instead of pointed at.
     public var canNameWanted: Bool { wanted?.naming != nil && asking == nil }
 
@@ -296,8 +303,15 @@ extension Session {
                 },
                 uniquingKeysWith: { a, _ in a }))
         var view: JSON?
+        // (the server is told the document the command is run in: an argument whose
+        // type only that document declares is asked for as its supertypes there are)
+        var asked = asking
+        if let shown = self.name, case .object(var o) = asking {
+            o["ui"] = .string(shown)
+            asked = .object(o)
+        }
         do {
-            view = try await transport.acceptPanes(command: name, supplied: supplied, asking: asking)
+            view = try await transport.acceptPanes(command: name, supplied: supplied, asking: asked)
         } catch {
             if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking) }
         }

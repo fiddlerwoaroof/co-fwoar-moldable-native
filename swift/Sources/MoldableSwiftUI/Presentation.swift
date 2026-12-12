@@ -262,17 +262,19 @@ struct InputContext: ViewModifier {
                         Image(systemName: "hand.point.up.left")
                         Text(wanted.prompt).font(.callout)
                         Spacer()
+                        // (each button runs the command every table has for it, through
+                        // the one loop: its effect is the session's)
                         // the last pointed at that can be one: offered, taken only when said
                         if let title = wanted.offeredTitle {
-                            Button("Use \(title)") { Task { await session.takeOffered() } }
+                            Button("Use \(title)") { Task { await session.run(["accept-default"]) } }
                                 .keyboardShortcut(.defaultAction)
                         }
                         // an object not on the screen, or no pointer to hand: named in a sheet
                         if session.canNameWanted {
-                            Button("Name It…") { Task { await session.nameWanted() } }
+                            Button("Name It…") { Task { await session.run(["accept-name"]) } }
                                 .keyboardShortcut("/", modifiers: [])
                         }
-                        Button("Cancel") { session.cancelWanted() }
+                        Button("Cancel") { Task { await session.run(["accept-cancel"]) } }
                             .keyboardShortcut(.cancelAction)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)

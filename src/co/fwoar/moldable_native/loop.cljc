@@ -195,6 +195,17 @@
   [n selected by]
   (interact/palette-step n selected by))
 
+(defn completions
+  "Of what a field that completes offers (`options`: [{\"value\" \"text\"} ...]),
+  those that fit what was typed, at most `limit` of them (nil: the framework's)
+  -> {\"options\" [...] \"total\" how many fit} (interact/matching-options: what
+  the store answers the browser's field with). A port's searchable picker lists
+  them."
+  [options text limit]
+  (let [found (interact/matching-options options text)]
+    {"options" (vec (take (or limit interact/completion-limit) found))
+     "total"   (count found)}))
+
 (defn toolbar
   "The commands of `table` that take a place in a toolbar -> [[command group label
   title symbol gated] ...] (co.fwoar.moldable.toolbar/rows: the browser's bar

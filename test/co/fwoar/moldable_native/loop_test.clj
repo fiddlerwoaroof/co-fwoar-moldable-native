@@ -131,6 +131,12 @@
         (is (= ["pick"] (map #(get % "command") (loop/palette t "whom they know" false))))
         (is (= "⇧⌘H" (get (first (loop/palette t "show-home" true)) "key")))
         (is (= "Ctrl+Shift+H" (get (first (loop/palette t "show-home" false)) "key")))))
+    (testing "what a searchable picker lists is what the store answers a completing field with (ticket:c425d2f6)"
+      (let [options (vec (for [i (range 70)] {"value" (str "p" i) "text" (if (= i 66) "Grace" (str "Person " i))}))]
+        (is (= {"total" 70 "count" 50} (let [{:strs [options total]} (loop/completions options "" nil)] {"total" total "count" (count options)})))
+        (is (= {"options" [{"value" "p66" "text" "Grace"}] "total" 1} (loop/completions options "grace" nil)))
+        (is (= ["p6" "p60" "p61"] (map #(get % "value") (get (loop/completions options "p6" 3) "options"))))
+        (is (= 11 (get (loop/completions options "p6" 3) "total")))))
     (testing "the arrow keys' step through its list is the interaction model's (ticket:c033c876)"
       (is (= [0 1 0 2 nil] [(loop/palette-step 3 nil 1) (loop/palette-step 3 0 1) (loop/palette-step 3 2 1)
                             (loop/palette-step 3 nil -1) (loop/palette-step 0 nil 1)]))
