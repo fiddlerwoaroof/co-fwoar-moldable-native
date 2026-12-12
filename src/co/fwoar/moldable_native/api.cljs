@@ -15,6 +15,10 @@
                             -> its pane tree (co.fwoar.moldable.ui/panes), as an object
     panesJSON(source, state) the same, as a JSON string (what a host bridging
                             strings wants)
+    viewPane(data, state, ref, view, type)  one view of an object apart from its
+                            UI, made from the view's data (what the server answers
+                            POST /api/ui-view with) -> the view as an inspector's
+                            pane lists it, as a JSON string, or null
 
   and the command loop (co.fwoar.moldable-native.loop), every argument and
   answer a JSON string:
@@ -48,6 +52,8 @@
   nothing answers, a component that needs one draws as it does wherever the
   capability is missing."
   (:require [co.fwoar.moldable-native.loop :as loop]
+            [co.fwoar.moldable.cut :as cut]
+            [co.fwoar.moldable.db :as d]
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.ui :as ui]))
@@ -115,6 +121,42 @@
   "A UI document (its EDN text) in a state -> its pane tree, as an object."
   [source state]
   (clj->js (tree source state)))
+
+(defn ^:export view-pane
+  "One view of an object apart from its UI, **made from the view's data** — what the
+  server answers POST <api>/ui-view with (co.fwoar.moldable.store/view: the part of
+  the graph its own drawing of the view read, its queries' answers and what its
+  capabilities answered), as a JSON string or an object — in a state, for an object
+  (`ref`; a plain value marked, and then `type` its presentation type) -> the view
+  as an inspector's pane lists it ({tag title pane [design] [doc]}), a JSON string;
+  null where the object has no such view. The library and the schema are the
+  data's \"frame\" where it carries one, else those loaded here.
+
+  It is the server's pane of that view: the same code over the same answers, and
+  nothing is asked of the graph loaded here — a port whose inspector came with
+  only the view shown asks the server for another's data and has its pane made."
+  [data state ref view type]
+  (let [^js out   (as-js data)
+        ^js f     (.-frame out)
+        ^js snap  (.-snapshot out)
+        library   (if f (ui/load-library (.-library f)) (:library @loaded))
+        schema    (if f (js->clj (.-schema f)) (:schema (:snapshot @loaded)))
+        {:keys [db given]} (cut/replay {:db      (d/from-serializable (.-db snap))
+                                        :answers (.-answers out)
+                                        :calls   (.-calls out)
+                                        :given   (js->clj (.-given out))})
+        {:keys [around]} @application
+        made      (around
+                   #(ui/view-drawing {:db db :schema schema :built (.-built snap)}
+                                     (ui/parse (.-source out))
+                                     (merge given
+                                            {:library library
+                                             :form    :pane
+                                             :state   (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})
+                                     ref view
+                                     (when (and (ui/value? ref) (seq type)) (keyword type))))]
+    (when-let [pane (:pane made)]
+      (js/JSON.stringify (clj->js pane)))))
 
 (def ^:private as-objects
   "The objects made of large parts of the pane trees given out lately, by the part
@@ -418,6 +460,7 @@
              :setLibrary set-library
              :panes      panes
              :panesJSON  panes-json
+             :viewPane   view-pane
              :gesture    gesture
              :dropHit    drop-hit
              :dropTarget drop-target
