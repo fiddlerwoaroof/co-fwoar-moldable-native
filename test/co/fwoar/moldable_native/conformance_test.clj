@@ -207,9 +207,9 @@
       :props    {:object {:type :object :required true}}
       :translators [{:from :entity :gesture :describe :command [:inspect :object]}]
       :layout   [:person-known {:object [:prop :object]}]})
-   ;; a view whose whole drawing is an HTML island: its markup says the scope (the
-   ;; framework's own islands are now only its behaviours' marks: ticket:2240f78f
-   ;; made :grid, which stood here, a gadget)
+   ;; a view whose whole drawing is one invisible component (:grid, an HTML island,
+   ;; stood here until ticket:2240f78f made it a gadget; the behaviours' marks are
+   ;; panes since ticket:50b2307d, so the framework has no island left)
    "person-note"
    (pr-str
     '{:doc      "a note beside a person"
@@ -344,9 +344,13 @@
           "a list's items by the view")
       (is (every? #(nil? (get-in % ["item" "views"])) (get (nth kids 4) "items")) "the item itself is the list's")
       (is (some #(= ["person-known"] (get % "views")) (presentations (nth kids 5))) "in an inspector's tab"))
-    (testing "a view that is an HTML island: its markup says the scope, the same from the core as from the server"
-      (is (re-find #"^<[a-z]+ data-scope=\"person-note\" " (get (nth kids 6) "html")))
-      (is (= (get (nth kids 6) "html") (get-in there ["root" "children" 6 "html"]))))
+    (testing "a view that is all one invisible component: its pane says the view it is of, the same from the core as from the server"
+      ;; no component of the framework's is an HTML island any more (ticket:2240f78f made
+      ;; :grid a gadget, ticket:50b2307d gave the behaviours' marks panes): an application's
+      ;; islands say their scope in their markup, which the wiki's own conformance test holds
+      (is (= "person-note" (get (nth kids 6) "of")))
+      (is (nil? (get (nth kids 6) "html")) "nothing a port has no script to read")
+      (is (= (nth kids 6) (get-in there ["root" "children" 6]))))
     (testing "a gadget in the view names the view's own command"
       (is (= ["person-known.wave" "ada"] (get-in (nth kids 1) ["children" 1 "gadget" "activate"]))))
     (testing "drawn as HTML the same views are said on the elements, as the browser reads them"
