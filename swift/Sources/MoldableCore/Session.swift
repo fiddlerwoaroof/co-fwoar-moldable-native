@@ -125,8 +125,15 @@ public final class Session {
     @ObservationIgnored var said: [String: Said] = [:]
     /// The files each `:files` gadget holds, read as they were chosen, by the live name its
     /// names are read under (`<as>/value`), in the order they were given: what an effect
-    /// that is given their names takes (`heldFile(named:)`), and nothing else finds.
+    /// run by the button of the view that holds the gadget takes (`accepted`), and
+    /// nothing else finds.
     public internal(set) var heldFiles: [String: [HeldFile]] = [:]
+    /// The command a view accepts where it stands, while it is begun (`run(_:acceptedAt:)`):
+    /// an effect reads it before it awaits anything, to take what that view holds — its
+    /// files — and nothing another view holds, and to refuse it (`refuse(_:_:)`).
+    public internal(set) var accepted: Accepted?
+    var acceptances = 0
+    var refusals: Set<Int> = []
     /// How the application answers for a component of its own that provides live data
     /// (`provide(live:)`), by the component's tag.
     @ObservationIgnored var liveProviders: [String: LiveProvider] = [:]

@@ -87,6 +87,16 @@ public struct Gadget {
     /// sends the command with what the view holds, and the command asks in no sheet.
     public var accepts: Bool { spec["accept"]?.array != nil }
 
+    /// Where the view it is the own button of holds each argument of its command
+    /// (argument -> live name).
+    public var reads: [String: String] {
+        var out: [String: String] = [:]
+        for read in spec["accept"]?.array ?? [] {
+            if let arg = read["arg"]?.string, let live = read["live"]?.string { out[arg] = live }
+        }
+        return out
+    }
+
     /// What a command a view accepts where it stands is given: that it was accepted, as a
     /// sheet's is (`loop/accepted-key`).
     public static let accepted: [String: JSON] = ["moldable/accepted": true]
@@ -112,8 +122,14 @@ extension PaneContext {
     /// fields hold.
     public func activate(_ gadget: Gadget) {
         if let form = gadget.sending({ session.held($0) }) {
-            // (a view's own button for the command it accepts: the view asked, so no sheet does)
-            run(form, given: gadget.accepts ? Gadget.accepted : [:])
+            // (a view's own button for the command it accepts: the view asked, so no sheet
+            // does, and its effects are told where the view holds what it gives)
+            if gadget.accepts {
+                let reads = gadget.reads
+                Task { await session.run(form, acceptedAt: reads) }
+            } else {
+                run(form)
+            }
         } else if let command = gadget.activation {
             run(command)
         }

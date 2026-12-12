@@ -14,6 +14,8 @@ extension Session {
         let mine = generation
         loading = true
         self.arriving = arriving
+        // an acceptor shown afresh starts empty: what its files view held is let go of
+        if arriving { forgetHeldFiles() }
         defer {
             if mine == generation {
                 loading = false
