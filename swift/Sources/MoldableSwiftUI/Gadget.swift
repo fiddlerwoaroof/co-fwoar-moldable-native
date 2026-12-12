@@ -14,6 +14,7 @@ import SwiftUI
 /// | `toggle-button` | a switch (a check box on the Mac) | — (a form's field) |
 /// | `grid` | rows of fields, a button to add one and one to take each out | — (it holds its rows, as written) |
 /// | `file-chooser` | a button that opens the platform's file picker | `file`, the name the server kept the file under last |
+/// | `files` | a button that opens the picker for several, and what is held | — (it holds the files, `Session.hold`, and their names) |
 ///
 /// A gadget that holds its value under a live name an `:edit` pane says it edits
 /// (`EditPane`) gives it to that pane's command: a choice as it is made, a field's text
@@ -25,6 +26,8 @@ import SwiftUI
 /// A gadget that says `live` has no callback: what it holds is kept by the session
 /// under that name (`Session.setLive`, a live source of one row) and read when the sheet it is in is accepted —
 /// the fields and menus of a view that :accepts a command, and a form's fields. A
+/// push-button that says `accept` is a view's own for the command it accepts: its
+/// command with each argument it lacks read under the live name the view holds it by. A
 /// push-button that says `form` sends a form (as the browser's data-form-command): its
 /// command with `{field value}` last, as JSON, a plain value — each field's value what
 /// the session holds under its live name, else what it was drawn with.
@@ -51,6 +54,17 @@ public struct Gadget {
     /// fields' values last, read through `held` (a field's live name -> what the
     /// session holds); nil where it sends no form.
     public func sending(_ held: (String) -> String?) -> JSON? {
+        // a button of a view that accepts its command where it stands: each argument the
+        // command lacks read where the view holds it, in the command's order (one the
+        // view does not hold, and those after it, are asked for as any is)
+        if let reads = spec["accept"]?.array, let base = activation?.array {
+            var args = base
+            for read in reads {
+                guard let live = read["live"]?.string else { break }
+                args.append(.value(held(live) ?? ""))
+            }
+            return .array(args)
+        }
         if let live = spec["submit"]?.string, let base = activation?.array {
             let text = held(live) ?? spec["value"]?.string ?? ""
             return .array(base + [.value(text)])
@@ -68,6 +82,14 @@ public struct Gadget {
         }
         return .array(base + [.value(JSON.object(values).serialized)])
     }
+
+    /// Whether it is a view's own button for the command the view accepts (`accept`): it
+    /// sends the command with what the view holds, and the command asks in no sheet.
+    public var accepts: Bool { spec["accept"]?.array != nil }
+
+    /// What a command a view accepts where it stands is given: that it was accepted, as a
+    /// sheet's is (`loop/accepted-key`).
+    public static let accepted: [String: JSON] = ["moldable/accepted": true]
 
     /// The name it provides what it holds under, where it holds its value itself.
     public var live: String? { spec["live"]?.string }
@@ -90,7 +112,8 @@ extension PaneContext {
     /// fields hold.
     public func activate(_ gadget: Gadget) {
         if let form = gadget.sending({ session.held($0) }) {
-            run(form)
+            // (a view's own button for the command it accepts: the view asked, so no sheet does)
+            run(form, given: gadget.accepts ? Gadget.accepted : [:])
         } else if let command = gadget.activation {
             run(command)
         }
@@ -171,6 +194,8 @@ public struct GadgetView: View {
             GridGadget(gadget: gadget, ctx: ctx).id(gadget.spec["value"]?.string)
         case "file-chooser":
             FileGadget(gadget: gadget, ctx: ctx)
+        case "files":
+            FilesGadget(gadget: gadget, ctx: ctx)
         default:
             Text("a gadget this port does not draw: \(gadget.kind)").foregroundStyle(.secondary)
         }

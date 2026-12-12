@@ -132,6 +132,64 @@ struct FileGadget: View {
     }
 }
 
+/// Files to give a command (`:files`): a button that opens the platform's picker for
+/// several, and the files held listed under it. What is chosen is read now and held by
+/// the session under the gadget's live name (`Session.hold`), which then holds their
+/// names: a view that accepts a command reads them there, and the command's effect asks
+/// the session for the files of those names. (There is no drop target: the picker is
+/// the platform's way, a finger's included.)
+struct FilesGadget: View {
+    let gadget: Gadget
+    let ctx: PaneContext
+    @State private var picking = false
+
+    var body: some View {
+        let held = gadget.live.flatMap { ctx.session.heldFiles[$0] } ?? []
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                picking = true
+            } label: {
+                Label(gadget.spec["button"]?.string ?? "Choose files…", systemImage: "doc.badge.plus")
+            }
+            .fingerSized()
+            .disabled(gadget.live == nil)
+            ForEach(held, id: \.name) { file in
+                Text("\(file.name) · \(max(1, (file.bytes.count + 1023) / 1024)) KB")
+                    .font(.callout.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result, let live = gadget.live else { return }
+            let files: [HeldFile] = urls.compactMap { url in
+                // a file outside the app's own is readable only while its scope is held
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                return (try? Data(contentsOf: url)).map { HeldFile(name: url.lastPathComponent, bytes: $0) }
+            }
+            if !files.isEmpty { ctx.session.hold(files: files, under: live) }
+        }
+    }
+}
+
+/// A value asked for (`:acceptor`): the view that edits its kind — the pane's child, made
+/// of gadgets that hold what they are given under the live name the pane says it
+/// accepts — under its label. It runs nothing: what is chosen is read by whatever reads
+/// that name (the button of the view it is in).
+struct AcceptorPane: View {
+    let pane: JSON
+    let ctx: PaneContext
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let label = pane["label"]?.string { Text(label).font(.callout).foregroundStyle(.secondary) }
+            ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// Importing data (`:import`): the gadget that takes a file and, for the file its slot
 /// holds, the mapping to correct — what each row is, named and called by; then for each
 /// column whether it is kept, its attribute, how it is read — sent by one button, a

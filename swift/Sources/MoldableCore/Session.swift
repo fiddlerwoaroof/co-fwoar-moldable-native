@@ -123,6 +123,10 @@ public final class Session {
     /// read (`rows(of:)`). Each is observed on its own (`Said`): what follows one source is
     /// not drawn again because another's rows changed (a key typed in a sheet's field).
     @ObservationIgnored var said: [String: Said] = [:]
+    /// The files each `:files` gadget holds, read as they were chosen, by the live name its
+    /// names are read under (`<as>/value`), in the order they were given: what an effect
+    /// that is given their names takes (`heldFile(named:)`), and nothing else finds.
+    public internal(set) var heldFiles: [String: [HeldFile]] = [:]
     /// How the application answers for a component of its own that provides live data
     /// (`provide(live:)`), by the component's tag.
     @ObservationIgnored var liveProviders: [String: LiveProvider] = [:]

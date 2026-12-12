@@ -12,6 +12,7 @@
             [clojure.test :refer [deftest is testing]]
             [co.fwoar.moldable.builtin :as builtin]
             [co.fwoar.moldable.cut :as cut]
+            [co.fwoar.moldable.files] ; the :files gadget, as the store and the core load it
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
             [co.fwoar.moldable.ui :as ui]
@@ -110,7 +111,10 @@
                  [:inspector {:slot :who :tab :tab}]
                  ;; a value edited in place where it stands in the graph: what a query
                  ;; holds now, and the command given it before the new value
-                 [:edit {:as :year :current :born :command [:change [:state :who] ":person/born"] :label "Born"}]]}))
+                 [:edit {:as :year :current :born :command [:change [:state :who] ":person/born"] :label "Born"}]
+                 ;; a value asked for: the view that edits its kind (files: the :files
+                 ;; gadget, whose files the port holds)
+                 [:acceptor {:type "files" :as :chosen :label "Files"}]]}))
 
 (def ^:private live-document
   "A frame's live data: what provides it (a :router's :current, a :commands'
@@ -486,11 +490,11 @@
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
         (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region" "tabs" "details" "object-view"
-                "list" "tiles" "object-view" "object-view" "table" "list" "table" "grid" "edit" "import" "inspector" "edit"]
+                "list" "tiles" "object-view" "object-view" "table" "list" "table" "grid" "edit" "import" "inspector" "edit" "acceptor"]
                (map #(get % "tag") (get root "children"))))
         (testing "items by a view of their type, a value by a view of its type, and lazy tabs"
           (let [[viewed tiles year misfit table years fixed grid edit import lazy held] (drop 12 (get root "children"))
-                tabbed (last (butlast (get-in there ["own-tab" "root" "children"])))]
+                tabbed (nth (get-in there ["own-tab" "root" "children"]) 22)]
             (is (seq (get viewed "items")))
             (is (every? #(= "person-brief" (get % "view")) (get viewed "items")))
             (is (every? #(= "stat" (get-in % ["pane" "tag"])) (get viewed "items")))
@@ -541,7 +545,15 @@
                      (select-keys held ["edits" "changed" "label" "value" "html"])))
               (is (= {"class" "text-field" "live" "year/value" "value" "1815"} (get-in held ["children" 0 "gadget"])))
               (is (= ["change" "grace" ":person/born" {"value" "1906"}]
-                     (get (last (get-in there ["own-grace" "root" "children"])) "changed"))))
+                     (get (nth (get-in there ["own-grace" "root" "children"]) 23) "changed"))))
+            (testing "a value asked for: the name the files view's gadget holds the names under, drawn natively"
+              (let [acceptor (last (get root "children"))]
+                (is (= {"accepts" "chosen/value" "kind" "files" "label" "Files"}
+                       (select-keys acceptor ["accepts" "kind" "label" "html"])))
+                (is (= {"class" "files" "label" "Drop files here" "button" "Choose files…"
+                        "live" "chosen/value" "list" "chosen/files" "said" "chosen/said"}
+                       (get-in acceptor ["children" 0 "gadget"])))
+                (is (not (contains? (get-in acceptor ["children" 0]) "html")))))
             (is (= 0 (get-in lazy ["inspecting" "shown"])))
             (is (= 1 (count (filter #(contains? % "pane") (get-in lazy ["inspecting" "views"])))))
             (is (= "person-brief" (get-in tabbed ["inspecting" "views" (get-in tabbed ["inspecting" "shown"]) "tag"])))))
