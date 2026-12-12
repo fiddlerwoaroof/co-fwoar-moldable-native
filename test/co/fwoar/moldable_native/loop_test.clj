@@ -388,6 +388,16 @@
         (is (by-view (assoc outer "views" ["person-known"])))
         (is (not (by-view outer)))
         (is (not (some #(= (get % "translator") (parse-long id)) (loop/menu t {} (assoc outer "views" ["person-known"])))))))
+    (testing "a view's :drop translator takes a drop made inside the view (ticket:5b66bfa3)"
+      (let [t      (update t "translators" conj
+                           {"id" 99 "view" "person-known" "from" "person" "onto" "person" "to" "command" "gesture" "drop"
+                            "priority" 0 "command" ["person-known.wave" "object"] "doc" "Wave"})
+            within (assoc outer "views" ["person-known"])]
+        (is (= ["person-known.wave" "object"] (get (loop/drop-hit t {} within within) "command")))
+        (is (nil? (loop/drop-hit t {} within outer)) "let go outside it")
+        (is (nil? (loop/drop-hit t {} outer within)) "dragged from outside it")
+        (is (loop/drop-target? t within) "a port offers a drop there")
+        (is (not (loop/drop-target? t outer)) "and nowhere else")))
     (testing "the view's command runs from the one table: the port looks it up as any other"
       (is (= {"state" {"who" "ada"} "changed" false "effects" [["describe" inside]]}
              (loop/run t ["person-known.wave" "object"] {"object" inside} {"who" "ada"})))

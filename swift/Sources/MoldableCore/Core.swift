@@ -170,6 +170,12 @@ public final class Core {
         try json("applicable", [source, JSON.array(objects.map(JSON.string)).serialized])
     }
 
+    /// The same, given the state the UI is in ({slot value}): the answer also says which
+    /// of the document's commands that have a `:when` apply in it ("commands": {name true}).
+    public func applicable(source: String, objects: [String], state: JSON) throws -> JSON {
+        try json("applicable", [source, JSON.array(objects.map(JSON.string)).serialized, JSON.object(state.object ?? [:]).serialized])
+    }
+
     /// A command table that inherits from another: the child's (a view's) over the
     /// parent's (its frame's) — its commands and translators first, then the parent's.
     public func inherit(parent: JSON?, child: JSON?) throws -> JSON {

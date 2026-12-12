@@ -40,7 +40,12 @@ public final class Session {
     public internal(set) var uis: [UIEntry] = []
     public internal(set) var displayed: DisplayedScreen = .empty(DisplayedScreen.Empty()) {
         didSet {
-            if oldValue.tree != displayed.tree { inheritTable() }
+            if oldValue.tree != displayed.tree {
+                inheritTable()
+            } else if oldValue.holds != displayed.holds {
+                // the server said again which commands apply: what is drawn disabled follows
+                enablement()
+            }
         }
     }
 

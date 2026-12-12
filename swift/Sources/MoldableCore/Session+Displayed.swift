@@ -95,6 +95,10 @@ public enum DisplayedScreen {
         public var tree: PaneTree?
         public var offline: Bool
         public var tested: JSON
+        /// Which commands that say `:when` apply in the state shown ({name true}), as the
+        /// server said when it was asked with that state; nil until it has (the tree's
+        /// own answer, of when it was drawn, stands meanwhile).
+        public var holds: JSON?
         public let scroll: ScreenScrollState
 
         @MainActor
@@ -151,6 +155,13 @@ public enum DisplayedScreen {
         }
     }
 
+    /// What the server said of the commands that have a `:when`, in the state shown
+    /// (`Document.holds`); nil where it has said nothing, or no document is shown.
+    public var holds: JSON? {
+        if case .document(let d) = self { return d.holds }
+        return nil
+    }
+
     public var scroll: ScreenScrollState {
         switch self {
         case .empty(let e): e.scroll
@@ -194,10 +205,12 @@ extension Session {
 
     /// The answers the interaction model reads: the tested translators' (`tested`) and,
     /// under "commands", which commands that say `:when` apply in the state shown
-    /// ({name true}) — what the tree came with, drawn in that state.
+    /// ({name true}) — what the server said when it was last asked about this state
+    /// (`Transport.applicable(name:objects:state:)`), else what the tree came with,
+    /// drawn in that state.
     public var applying: JSON {
         var all = tested.object ?? [:]
-        all["commands"] = tree?.enabledCommands ?? [:]
+        all["commands"] = displayed.holds ?? tree?.enabledCommands ?? [:]
         return .object(all)
     }
 

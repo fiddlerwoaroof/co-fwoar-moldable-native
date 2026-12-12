@@ -30,6 +30,35 @@ final class IslandTests: XCTestCase {
         XCTAssertTrue(rewritten.hasSuffix("open in explorer</a></li></ul>"))
     }
 
+    /// A presentation in an island says the views it is drawn inside, as the browser
+    /// reads them off the elements around it (`data-scope`), then those its pane is in
+    /// (ticket:5b66bfa3): a gesture on it is resolved inside them.
+    func testAPresentationSaysTheViewsItIsDrawnInside() throws {
+        let link = #"<a href="/x" data-pt="person" data-pobj="ada">Ada</a>"#
+        let html =
+            #"<div data-scope="person-known person-around" class="ui-stack"><br><img src="x">"#
+            + #"<ul data-scope="inner"><li>\#(link)</li></ul><p>\#(link)</p></div><p>\#(link)</p>"#
+        func views(_ html: String, outer: [String] = []) throws -> [[String]?] {
+            try Island.presentingLinks(html, views: outer).components(separatedBy: "<a ").dropFirst().map {
+                let href = try XCTUnwrap(Island.attributes("<a " + $0)["href"])
+                return PresentationLink.presentation(in: try XCTUnwrap(URL(string: href)))?["views"]?.array?.compactMap(\.string)
+            }
+        }
+        XCTAssertEqual(
+            try views(html), [["inner", "person-known", "person-around"], ["person-known", "person-around"], nil],
+            "innermost first; an element that is closed is no longer around; outside every view, none")
+        XCTAssertEqual(
+            try views(html, outer: ["outer", "person-known"]),
+            [
+                ["inner", "person-known", "person-around", "outer"], ["person-known", "person-around", "outer"],
+                ["outer", "person-known"],
+            ],
+            "then the views the pane itself is in, each said once")
+        XCTAssertEqual(try views(self.html), [nil, nil], "markup that names no view: as before")
+        XCTAssertTrue(Island.presentingLinks(html).hasSuffix("Ada</a></p>"), "the rest of the markup is kept")
+        XCTAssertEqual(Island.presentingLinks("a < b <!-- c --> <p>x"), "a < b <!-- c --> <p>x")
+    }
+
     /// The text read from the HTML keeps those links (the reader keeps any scheme).
     func testTheTextKeepsThePresentationsLink() throws {
         Island.cache = [:]

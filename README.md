@@ -36,7 +36,8 @@ moldableCore.panesJSON(source, state) // the same, as a JSON string
 moldableCore.gesture(table, tested, presentation, gesture) // what a gesture runs (JSON text in and out)
 moldableCore.menu(table, tested, presentation)              // the menu it raises
 moldableCore.run(table, command, given, state)              // what running a command does
-moldableCore.applicable(source, objects)                    // tested translators, answered here
+moldableCore.applicable(source, objects, state)             // tested translators — and, given the state, the commands that say :when — answered here
+moldableCore.disabled(table, tested)                        // the commands that may not be run now, by name
 moldableCore.address(table, frame, path)                    // what an address runs, by the frame's routes
 moldableCore.executed(table, frame, command, given)         // where a command that ran is shown ({path history})
 ```
@@ -45,6 +46,34 @@ The last four are the command loop (`co.fwoar.moldable-native.loop`, portable): 
 framework's interaction model decides what a tap runs; a command's state effects are
 applied, every other effect is handed back to the host, and a missing argument is
 reported rather than guessed.
+
+**When a command is enabled.** A command says when it applies, and a port never decides
+it: `:ops`, the operations the session's capability must hold, and `:when`, a query over
+the state the UI is in. Both are answered away from the port and one predicate reads the
+answers (`co.fwoar.moldable.interact/enabled?`, here `loop/disabled` and
+`moldableCore.disabled`):
+
+- the **table** a tree comes with says what the session may do (`"ops"`, where the server
+  bound them from the request's token) and, for each command, the operations it needs
+  (`"ops"`) and whether it has a condition (`"tested": true` — the query itself stays
+  where the graph is);
+- the **answers** say which conditions hold: every pane tree comes with them for the state
+  it was drawn in (`"tested": {"commands": {name: true}}`; `PaneTree.enabledCommands`), and
+  `applicable(source, objects, state)` — the server's `POST /api/ui-applicable` with
+  `state` — answers them again beside the tested translators'. `Session` asks with the
+  state it shows (`Transport.applicable(name:objects:state:)`), keeps what the server said
+  of that state (`Displayed.Document.holds`) and, until it has said anything, what the
+  tree came with (`Session.applying`);
+- a command that is not enabled is **not run** (`run` answers `{"disabled": {"command",
+  "doc"}}`), has no key, is in no menu and no palette, and a translator to it does not
+  apply. `Session.disabledCommands` is the core's answer, asked again when the table or
+  the answers change: a gadget is drawn `.disabled` (`PaneContext.enabled`), as are a menu
+  bar's entry and a toolbar's item (`Session.enabled(name)`).
+
+Where nobody says what the session may do (the core offline, a document drawn at the
+command line) nothing is held back for want of an operation; the server still refuses
+what a token does not allow. An HTML island comes with its gadgets already marked
+(`disabled`, `aria-disabled`), since the server draws a gadget as its command stands.
 
 An object is the framework's own application's (`co.fwoar.moldable.objects`): an entity
 with an `:object/id`.
