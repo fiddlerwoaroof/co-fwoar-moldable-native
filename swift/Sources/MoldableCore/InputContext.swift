@@ -249,13 +249,22 @@ extension Session {
         await run([.string(name)])
     }
 
-    /// The palette's text accepted: the first command it finds is run; with nothing
-    /// typed, or nothing found, nothing is.
-    public func acceptPalette(_ text: String) async {
-        guard !text.trimmingCharacters(in: .whitespaces).isEmpty,
-            let name = paletteEntries(text).first?["command"]?.string
+    /// The palette's text accepted: the row selected is run — the one the arrow keys
+    /// left it on (`selected`, an index into what the text finds), else the first of
+    /// what was typed; with nothing typed and none selected, or nothing found, nothing is.
+    public func acceptPalette(_ text: String, selected: Int? = nil) async {
+        let entries = paletteEntries(text)
+        let index = selected ?? (text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0)
+        guard let index, entries.indices.contains(index), let name = entries[index]["command"]?.string
         else { return }
         await runFromPalette(name)
+    }
+
+    /// The row of the palette's list selected after an arrow key (`by`: +1 down, -1 up)
+    /// from the one selected now, among what `text` finds: the command loop's step
+    /// (`Core.paletteStep`).
+    public func paletteStep(_ text: String, selected: Int?, by: Int) -> Int? {
+        (try? core.paletteStep(count: paletteEntries(text).count, selected: selected, by: by)) ?? nil
     }
 
     /// Whether the object wanted can be named in a sheet instead of pointed at.

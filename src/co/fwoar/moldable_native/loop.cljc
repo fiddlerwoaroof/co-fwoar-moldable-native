@@ -187,6 +187,14 @@
   ([table text apple?] (interact/palette table text apple?))
   ([table text apple? tested] (interact/palette (env table tested) text apple?)))
 
+(defn palette-step
+  "The row of a palette's list selected after a step through it: `n` rows,
+  `selected` the index selected now (nil: none), `by` +1 or -1 -> an index, or nil
+  where there are no rows (interact/palette-step: the browser's arrow keys move
+  the same way)."
+  [n selected by]
+  (interact/palette-step n selected by))
+
 (defn toolbar
   "The commands of `table` that take a place in a toolbar -> [[command group label
   title symbol gated] ...] (co.fwoar.moldable.toolbar/rows: the browser's bar

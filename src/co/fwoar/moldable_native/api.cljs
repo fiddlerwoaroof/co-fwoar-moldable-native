@@ -238,6 +238,14 @@
   ([table text apple tested]
    (out (loop/palette (in table) (or text "") (boolean apple) (in (or tested "{}"))))))
 
+(defn ^:export palette-step
+  "How many rows a palette lists, the index selected (null: none) and a step (+1
+  down, -1 up) -> the index selected after it, or null where there are no rows
+  (loop/palette-step): what a port's arrow keys do."
+  [n selected by]
+  (let [i (loop/palette-step n (when (number? selected) selected) by)]
+    (if (some? i) i js/undefined)))
+
 (defn ^:export presented-history
   "The history of presentations as it stands (JSON, the newest first): for a
   port's tests, and a port that shows it."
@@ -411,6 +419,7 @@
              :acceptPrompt accept-prompt
              :run          run
              :palette      palette
+             :paletteStep  palette-step
              :presented    presented-history
              :disabled     disabled
              :accepted     accepted

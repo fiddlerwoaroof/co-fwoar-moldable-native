@@ -362,11 +362,15 @@ private struct ArgumentsSheet: View {
 
 /// The palette: every command by name. A field, and under it the commands of the table
 /// in force that what is typed finds (the command loop's list) — what each does, its
-/// name, its key. One chosen, or Return for the first, is run as its menu item would
-/// run it; what it lacks is then asked for as any command's is.
+/// name, its key. Up and Down move a selection through the list (the loop's step);
+/// one chosen, or Return for the row selected — the first of what was typed, until an
+/// arrow moves it — is run as its menu item would run it; what it lacks is then asked
+/// for as any command's is.
 struct PaletteSheet: View {
     let session: Session
     @State private var text = ""
+    /// The row the arrow keys are on (an index into what `text` finds): what Return runs.
+    @State private var selected: Int?
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -380,30 +384,50 @@ struct PaletteSheet: View {
                 .textInputAutocapitalization(.never)
                     #endif
                     .focused($typing)
-                    .onSubmit { Task { await session.acceptPalette(text) } }
+                    .onSubmit { Task { await session.acceptPalette(text, selected: selected) } }
+                    .onKeyPress(.downArrow) {
+                        selected = session.paletteStep(text, selected: selected, by: 1)
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {
+                        selected = session.paletteStep(text, selected: selected, by: -1)
+                        return .handled
+                    }
+                    // what is typed selects the first it finds
+                    .onChange(of: text) { _, now in
+                        selected = now.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0
+                    }
                     .padding()
                     .accessibilityLabel("Command")
                 if entries.isEmpty {
                     Text("No command is called that").foregroundStyle(.secondary).padding()
                     Spacer()
                 } else {
-                    List {
-                        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                            let name = entry["command"]?.string ?? ""
-                            Button {
-                                Task { await session.runFromPalette(name) }
-                            } label: {
-                                HStack {
-                                    Text(entry["doc"]?.string ?? name)
-                                    Spacer()
-                                    Text(name).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                    if let key = entry["key"]?.string {
-                                        Text(key).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    ScrollViewReader { scroll in
+                        List {
+                            ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                                let name = entry["command"]?.string ?? ""
+                                Button {
+                                    Task { await session.runFromPalette(name) }
+                                } label: {
+                                    HStack {
+                                        Text(entry["doc"]?.string ?? name)
+                                        Spacer()
+                                        Text(name).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                        if let key = entry["key"]?.string {
+                                            Text(key).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                        }
                                     }
+                                    .contentShape(Rectangle())
                                 }
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .id(index)
+                                .listRowBackground(index == selected ? Color.accentColor.opacity(0.18) : nil)
+                                .accessibilityAddTraits(index == selected ? .isSelected : [])
                             }
-                            .buttonStyle(.plain)
+                        }
+                        .onChange(of: selected) { _, now in
+                            if let now { scroll.scrollTo(now) }
                         }
                     }
                 }

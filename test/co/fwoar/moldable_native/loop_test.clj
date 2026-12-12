@@ -131,6 +131,11 @@
         (is (= ["pick"] (map #(get % "command") (loop/palette t "whom they know" false))))
         (is (= "⇧⌘H" (get (first (loop/palette t "show-home" true)) "key")))
         (is (= "Ctrl+Shift+H" (get (first (loop/palette t "show-home" false)) "key")))))
+    (testing "the arrow keys' step through its list is the interaction model's (ticket:c033c876)"
+      (is (= [0 1 0 2 nil] [(loop/palette-step 3 nil 1) (loop/palette-step 3 0 1) (loop/palette-step 3 2 1)
+                            (loop/palette-step 3 nil -1) (loop/palette-step 0 nil 1)]))
+      (is (some #(= "command-palette" (first %)) (loop/toolbar t))
+          "bound to two chords, it still takes its place in a bar"))
     (testing "given the port's answers, a command that is not enabled is not offered by name"
       (let [t'    (-> t (assoc "ops" ["read"])
                       (assoc-in ["commands" "pick" "tested"] true)

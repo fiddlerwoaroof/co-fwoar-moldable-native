@@ -235,6 +235,15 @@ public final class Core {
         try json("palette", [table.serialized, text, true, tested.serialized]).array ?? []
     }
 
+    /// The row of a palette's list selected after a step through it (`by`: +1 down, -1
+    /// up) from the one selected now (nil: none) among `count` rows — nil where there
+    /// are none. From none, down is the first and up the last; past an end it goes
+    /// round, as the browser's arrow keys do.
+    public func paletteStep(count: Int, selected: Int?, by: Int) throws -> Int? {
+        let v = try call("paletteStep", [count, selected.map { $0 as Any } ?? NSNull(), by])
+        return v.isNumber ? Int(v.toInt32()) : nil
+    }
+
     /// The history of presentations as the core holds it: what was last pointed at —
     /// what a command was run on, what answered an argument — the newest first. `run`
     /// keeps it, and offers an object a command lacks from it ("wanting"'s "default").

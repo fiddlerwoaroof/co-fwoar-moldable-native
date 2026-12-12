@@ -68,7 +68,8 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
             toolbar: toolbar,
             symbol: c["symbol"]?.string.flatMap { $0.isEmpty ? nil : $0 },
             // a chord (:keys, "cmd+shift+h"), else the one character of :key with no modifier
-            keys: c["keys"]?.string ?? c["key"]?.string,
+            // (of several chords the first: another is for a browser that keeps the first)
+            keys: c["keys"]?.string ?? c["keys"]?.array?.first?.string ?? c["key"]?.string,
             order: c["order"]?.number ?? 50,
             asks: !(c["args"]?.array ?? []).isEmpty || c["sheet"]?.bool == true
         )
