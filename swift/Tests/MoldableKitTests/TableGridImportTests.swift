@@ -71,6 +71,37 @@ final class TableGridImportTests: XCTestCase {
         XCTAssertEqual(order.more?.activation, ["set-slot", "order", "=1 desc 101"])
     }
 
+    /// Ticket 856be89e: a table with views and no slot is the document's to draw too. Its
+    /// pane holds the rows the web shows, says how they stand and offers nothing to change
+    /// it; and a plain value that says its type is shown by a view of that type.
+    func testATableWithViewsAndNoSlotStandsAsItIsDrawn() async throws {
+        let (s, _) = try await session()
+        await s.show("own")
+        let table = try XCTUnwrap(s.tree?.root?.children.last { $0.tag == "table" && $0["order"] != nil })
+        let order = try XCTUnwrap(TableOrder(table))
+        XCTAssertFalse(order.sortable)
+        XCTAssertNil(order.head(0))
+        XCTAssertNil(order.head(1))
+        XCTAssertNil(order.more)
+        XCTAssertEqual(order.column, 1, "by its last column, as the web draws it")
+        XCTAssertTrue(order.desc)
+        XCTAssertEqual(table["rows"]?.array?.map { $0.array?[1]["text"] }, [1906, 1815])
+        XCTAssertTrue(try XCTUnwrap(TableOrder(try sorted(s))).sortable)
+
+        // the column of years: each a presentation of a year still, with its view's pane
+        let year = try XCTUnwrap(table["rows"]?.array?.first?.array?[1])
+        XCTAssertEqual(year["view"]?.string, "year-people")
+        XCTAssertEqual(year["pane"]?.tag, "list")
+        XCTAssertEqual(year["type"]?.string, "year")
+        // and a list's values the same way
+        let lists = s.tree?.root?.children.filter { $0.tag == "list" } ?? []
+        let years = try XCTUnwrap(lists.first { $0["items"]?.array?.first?["view"]?.string == "year-people" })
+        XCTAssertEqual(years["items"]?.array?.first?["pane"]?.tag, "list")
+
+        let ctx = PaneContext(session: s, manager: .standard())
+        XCTAssertNotNil(ImageRenderer(content: TablePane(pane: table, ctx: ctx).frame(width: 500)).nsImage)
+    }
+
     func testATableWithNoOrderOfItsDocumentsSortsWhatItHas() {
         let ada: JSON = ["eid": 3, "type": "person", "title": "Ada", "object": "ada"]
         let rows: [JSON] = [["item 10", 2], [ada, 1], ["item 9", 3]]
