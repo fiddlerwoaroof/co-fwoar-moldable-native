@@ -13,6 +13,10 @@ final class Flaky: Transport, @unchecked Sendable {
     func panes(name: String, state: JSON) async throws -> PaneTree { try check(); return try await inner.panes(name: name, state: state) }
     func snapshot() async throws -> String { try check(); return try await inner.snapshot() }
     func library() async throws -> [String: String] { try check(); return try await inner.library() }
+    func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? {
+        try check()
+        return try await inner.acceptPanes(command: command, supplied: supplied, asking: asking)
+    }
 }
 
 /// A transport that says when a tree is asked of it, while the answer is still awaited.
@@ -114,10 +118,11 @@ final class OfflineTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
-    func server() throws -> Flaky {
+    func server(adding more: [String: String] = [:]) throws -> Flaky {
         let inputs = try Fixtures.inputs
         var docs: [String: (title: String, source: String)] = [:]
         for d in try Fixtures.documents() where !d.name.contains("-") { docs[d.name] = (d.name, d.source) }
+        for (name, source) in more { docs[name] = (name, source) }
         return Flaky(
             LocalTransport(
                 core: try Fixtures.core(), documents: docs,
@@ -200,6 +205,38 @@ final class OfflineTests: XCTestCase {
         XCTAssertTrue(session.offline)
         let region = session.tree?.root?.children.first { $0.tag == "region" }
         XCTAssertEqual(region?.children.first { $0.tag == "inspector" }?["inspecting"]?["ref"], "ada")
+    }
+
+    /// A sheet asked offline is told the document's own types, as the server is told
+    /// them by the document's name (ticket:7b892900): an argument of a type only the
+    /// document declares is asked for by the view that accepts its supertype.
+    func testASheetAskedOfflineIsToldTheDocumentsTypes() async throws {
+        let ports = """
+            {:ui/title "Ports"
+             :ui/types {:port {:isa :place}}
+             :ui/state {:to nil}
+             :ui/commands {:sail {:doc "Sail" :args [[:to :port]] :do [[:set :to :to]]}}
+             :ui/layout [:stack [:button {:command [:sail] :label "Sail"}]]}
+            """
+        let server = try server(adding: ["ports": ports])
+        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        await session.sync()
+        func named() async throws -> JSON {
+            await session.show("ports")
+            await session.run(["sail"])
+            XCTAssertEqual(session.wanted?.type, "port")
+            await session.nameWanted()
+            let gadget = try XCTUnwrap(session.asking?.tree?.root?.children.first?["gadget"])
+            session.cancelSheet()
+            session.cancelWanted()
+            return gadget
+        }
+        let online = try await named()
+        XCTAssertEqual(online["class"], "option-pane", "the view that accepts a place: a menu of the places")
+        server.down = true
+        let offline = try await named()
+        XCTAssertTrue(session.offline)
+        XCTAssertEqual(offline, online, "the core, given the document, asks as the server does")
     }
 
     func testANewSessionReadsTheCopyKeptBefore() async throws {

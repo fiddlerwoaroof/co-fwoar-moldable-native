@@ -23,6 +23,11 @@
     menu(table, tested, presentation, context, labels)       the menu it raises
     pointerDoc(table, tested, presentation, context, labels) the line said while it is pointed at
     acceptPrompt(prompt, type)                               what to say while an argument is wanted
+    acceptPanes(command, supplied, specs, doc, source)
+                                                   the sheet a command's arguments are
+                                                   asked for in; `source`, the document
+                                                   it is run in, for that document's
+                                                   own types
     run(table, command, given, state, tested)      what running a command does (one
                                                    that is not enabled is not run)
     disabled(table, tested)                        the commands that may not be run
@@ -285,20 +290,36 @@
   [command index value]
   (out (loop/give (in command) index (in value))))
 
+(defn- types-of
+  "The types a UI document (its EDN text) declares for itself ({:ui/types …}), or
+  nil where it declares none or does not read: what a sheet asked in that document
+  finds an argument's accepting view through, as the server's store reads them from
+  the document a request names (`&ui=`)."
+  [source]
+  (when (seq source)
+    (let [types (try (:ui/types (ui/parse source)) (catch :default _ nil))]
+      (when (map? types) {:ui/types types}))))
+
 (defn ^:export accept-panes
   "The view that :accepts a command, drawn over the graph loaded here as a pane
   tree for a sheet -> JSON ({...the tree \"title\" \"args\"}), or null where no view
   accepts it. `supplied` is {argument value} (JSON). Given the command's signature
   (`specs`: JSON, [[argument type] ...]) and what it is called (`doc`), a command
-  no view accepts has the sheet its signature makes, and the answer is not null."
-  ([command supplied] (accept-panes command supplied nil nil))
-  ([command supplied specs doc]
+  no view accepts has the sheet its signature makes, and the answer is not null.
+  Given the document the command is run in (`source`: its EDN text), an argument
+  whose type only that document declares (`:ui/types`) is asked for by the view
+  that accepts one of its supertypes there."
+  ([command supplied] (accept-panes command supplied nil nil nil))
+  ([command supplied specs doc] (accept-panes command supplied specs doc nil))
+  ([command supplied specs doc source]
    (let [{:keys [snapshot library]} @loaded
          {:keys [given around]} @application
-         specs (when (seq specs) (in specs))]
+         specs (when (seq specs) (in specs))
+         types (types-of source)]
      (out (around #(ui/accept-panes snapshot library command (in (or supplied "{}"))
                                     (cond-> (given snapshot)
-                                      (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc)))))))))
+                                      (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc))
+                                      types       (assoc :types types))))))))
 
 (defn ^:export edit-panes
   "The view that :edits a kind of value, drawn over the graph loaded here as a

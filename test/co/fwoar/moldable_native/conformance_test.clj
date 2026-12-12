@@ -481,3 +481,47 @@
                                       (first (filter #(= "grace" (get-in % [0 "object"]))
                                                      (get-in root ["children" 2 "children" 0 "rows"]))))))
         (is (= "doc" (first (get-in root ["children" 7 "doc"]))) "a piece of Markdown text is a document, drawn natively")))))
+
+(defn- accepting-in-the-core
+  "The sheet the core makes for a signature (`specs`, called `doc`), given the
+  document the command is run in (`source`, or nil)."
+  [specs doc source]
+  (let [inputs (java.io.File/createTempFile "accepting" ".json")
+        script (java.io.File/createTempFile "accepting" ".mjs")]
+    (try
+      (spit inputs (json/write-str {"snapshot" {"db" (d/serializable db) "schema" schema}
+                                    "library" (components) "specs" specs "doc" doc "source" source}))
+      (spit script (str "import fs from 'node:fs'; import vm from 'node:vm';\n"
+                        "vm.runInThisContext(fs.readFileSync(process.argv[2], 'utf8'));\n"
+                        "const i = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));\n"
+                        "moldableCore.load(JSON.stringify(i.snapshot));\n"
+                        "moldableCore.setLibrary(i.library);\n"
+                        "process.stdout.write(moldableCore.acceptPanes('', '{}', JSON.stringify(i.specs), i.doc, i.source));\n"))
+      (let [p   (.start (ProcessBuilder. ["node" (str script) "resources/co/fwoar/moldable_native/moldable-core.js" (str inputs)]))
+            out (slurp (.getInputStream p))]
+        (.waitFor p)
+        (json/read-str out))
+      (finally (.delete inputs) (.delete script)))))
+
+(deftest the-cores-sheet-is-told-the-documents-types
+  ;; ticket:7b892900: offline, the core was given the signature only, so a type only
+  ;; the document declares was not asked for by its supertype's accepting view
+  (g/adapt! objects/adapter)
+  (let [source (pr-str '{:ui/title "Ports" :ui/types {:port {:isa :place}} :ui/layout [:stack]})
+        specs  [["to" "port"]]
+        here   (fn [types]
+                 (-> (ui/accept-panes {:db db :schema schema} (library) "" {}
+                                      (cond-> {:specs specs :doc "Sail"} types (assoc :types types)))
+                     json/write-str json/read-str))
+        class  #(get-in % ["root" "children" 0 "gadget" "class"])
+        told   (accepting-in-the-core specs "Sail" source)
+        untold (accepting-in-the-core specs "Sail" nil)]
+    (is (= "option-pane" (class told)) "the view that accepts a place asks for a port: a menu of the places")
+    (is (= {"to" "arg-0.chosen/value"} (get told "args")))
+    (is (= (here {:ui/types {:port {:isa :place}}}) told) "as the server makes it for the document a request names")
+    (is (not= "option-pane" (class untold)) "without the document: a field, the type unknown")
+    (is (= (here nil) untold))
+    (is (= untold (accepting-in-the-core specs "Sail" "{:ui/title \"no types\" :ui/layout [:stack]}"))
+        "a document that declares none changes nothing")
+    (is (= untold (accepting-in-the-core specs "Sail" "{:not a document"))
+        "one that does not read is as none")))

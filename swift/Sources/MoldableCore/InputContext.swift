@@ -313,7 +313,12 @@ extension Session {
         do {
             view = try await transport.acceptPanes(command: name, supplied: supplied, asking: asked)
         } catch {
-            if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking) }
+            // (the core is given the document itself — the one shown, as it was drawn or
+            // as the copy keeps it — and reads its types from it, as the server does)
+            if hasGraph {
+                let source = tree?.source ?? self.name.flatMap { cache?.source($0) }
+                view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking, source: source)
+            }
         }
         let prepared = (try? core.prepareSheet(asking: asking, view: view, remembered: Remembered.all)) ?? [:]
         let reads = (prepared["reads"]?.object ?? [:]).compactMapValues(\.string)
