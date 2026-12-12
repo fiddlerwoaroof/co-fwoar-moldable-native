@@ -23,6 +23,18 @@ extension Session {
             // every command by name: the port shows the list (`paletteOpen`)
             openPalette()
             return false
+        case "accept-name":
+            // while an object is pointed at: it is named in a sheet instead
+            await nameWanted()
+            return false
+        case "accept-cancel":
+            // … or the command is given up
+            cancelWanted()
+            return false
+        case "accept-default":
+            // … or the one offered — the last pointed at that fits — is taken
+            await takeOffered()
+            return false
         case "moldable/explore":
             // where the application explores an object, by its route table
             if let object = args.first?.text, !object.isEmpty, frame != nil {

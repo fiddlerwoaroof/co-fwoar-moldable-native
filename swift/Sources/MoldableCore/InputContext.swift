@@ -249,13 +249,29 @@ extension Session {
         await run([.string(name)])
     }
 
-    /// The palette's text accepted: the first command it finds is run; with nothing
-    /// typed, or nothing found, nothing is.
-    public func acceptPalette(_ text: String) async {
-        guard !text.trimmingCharacters(in: .whitespaces).isEmpty,
-            let name = paletteEntries(text).first?["command"]?.string
+    /// The palette's text accepted: the row selected is run — the one the arrow keys
+    /// left it on (`selected`, an index into what the text finds), else the first of
+    /// what was typed; with nothing typed and none selected, or nothing found, nothing is.
+    public func acceptPalette(_ text: String, selected: Int? = nil) async {
+        let entries = paletteEntries(text)
+        let index = selected ?? (text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0)
+        guard let index, entries.indices.contains(index), let name = entries[index]["command"]?.string
         else { return }
         await runFromPalette(name)
+    }
+
+    /// The row of the palette's list selected after an arrow key (`by`: +1 down, -1 up)
+    /// from the one selected now, among what `text` finds: the command loop's step
+    /// (`Core.paletteStep`).
+    public func paletteStep(_ text: String, selected: Int?, by: Int) -> Int? {
+        (try? core.paletteStep(count: paletteEntries(text).count, selected: selected, by: by)) ?? nil
+    }
+
+    /// Of what a field that completes offers (`options`: [{"value" "text"}]), those that
+    /// fit what was typed — the first of them, and how many fit: what a searchable
+    /// picker lists (the core's `completions`: found as the store finds them).
+    public func completions(of options: JSON, for text: String) -> (options: [JSON], total: Int) {
+        (try? core.completions(options: options, text: text)) ?? ([], 0)
     }
 
     /// Whether the object wanted can be named in a sheet instead of pointed at.
@@ -287,8 +303,15 @@ extension Session {
                 },
                 uniquingKeysWith: { a, _ in a }))
         var view: JSON?
+        // (the server is told the document the command is run in: an argument whose
+        // type only that document declares is asked for as its supertypes there are)
+        var asked = asking
+        if let shown = self.name, case .object(var o) = asking {
+            o["ui"] = .string(shown)
+            asked = .object(o)
+        }
         do {
-            view = try await transport.acceptPanes(command: name, supplied: supplied, asking: asking)
+            view = try await transport.acceptPanes(command: name, supplied: supplied, asking: asked)
         } catch {
             if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking) }
         }

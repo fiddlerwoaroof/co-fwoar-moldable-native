@@ -148,9 +148,15 @@ public struct GadgetView: View {
             Button(gadget.label ?? "") { ctx.activate(gadget) }
         case "text-field", "text-area":
             // a field that accepts only what it offers (an object of a type, in a
-            // command's sheet) is a menu of them: nothing else can be chosen
+            // command's sheet) is a menu of them: nothing else can be chosen — and of
+            // more than a menu can hold (it says so: "complete"), a picker that is
+            // searched as it is typed in
             if gadget.spec["strict"]?.bool == true, !(gadget.spec["options"]?.array ?? []).isEmpty {
-                OptionGadget(gadget: gadget, label: label, ctx: ctx, orNone: "")
+                if gadget.spec["complete"] != nil {
+                    SearchedOptionGadget(gadget: gadget, label: label, ctx: ctx)
+                } else {
+                    OptionGadget(gadget: gadget, label: label, ctx: ctx, orNone: "")
+                }
             } else {
                 TextGadget(gadget: gadget, label: label, ctx: ctx).id(gadget.spec["value"]?.string)
             }
@@ -304,6 +310,89 @@ private struct ToggleGadget: View {
             #if os(macOS)
         .toggleStyle(.checkbox)
             #endif
+    }
+}
+
+/// A choice among more options than a menu can hold: a button that says what is chosen
+/// and opens a list searched as it is typed in — those that fit what was typed, found
+/// by the core as the store finds them for the browser's field (`Core.completions`), the
+/// first of them shown. Choosing one gives its value; "None" gives the empty value.
+private struct SearchedOptionGadget: View {
+    let gadget: Gadget
+    let label: String?
+    let ctx: PaneContext
+    @State private var choosing = false
+    @State private var text = ""
+
+    private var options: JSON { gadget.spec["options"] ?? [] }
+
+    /// What the chosen value is called: its option's text.
+    private var chosen: String? {
+        guard let held = ctx.held(gadget), !held.isEmpty else { return nil }
+        return options.array?.first { $0["value"]?.string == held }?["text"]?.string ?? held
+    }
+
+    var body: some View {
+        let button = Button {
+            text = ""
+            choosing = true
+        } label: {
+            HStack {
+                Text(chosen ?? "Choose…").lineLimit(1)
+                Image(systemName: "magnifyingglass").imageScale(.small)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .sheet(isPresented: $choosing) { list }
+        if let label, !label.isEmpty {
+            LabeledContent(label) { button }
+        } else {
+            button
+        }
+    }
+
+    private var list: some View {
+        let found = ctx.session.completions(of: options, for: text)
+        return NavigationStack {
+            List {
+                if text.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Button("None") { choose("") }.foregroundStyle(.secondary)
+                }
+                ForEach(Array(found.options.enumerated()), id: \.offset) { _, o in
+                    let value = o["value"]?.string ?? ""
+                    Button {
+                        choose(value)
+                    } label: {
+                        HStack {
+                            Text(o["text"]?.string ?? value)
+                            Spacer()
+                            if value == ctx.held(gadget) { Image(systemName: "checkmark") }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if found.total > found.options.count {
+                    Text("Showing \(found.options.count) of \(found.total): type to find the rest")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if found.options.isEmpty {
+                    Text("None fits that").foregroundStyle(.secondary)
+                }
+            }
+            .searchable(text: $text, prompt: label.map { "Find \($0)" } ?? "Find")
+            .navigationTitle(label ?? "Choose")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosing = false } }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 440)
+        #endif
+    }
+
+    private func choose(_ value: String) {
+        ctx.change(gadget, to: value)
+        choosing = false
     }
 }
 

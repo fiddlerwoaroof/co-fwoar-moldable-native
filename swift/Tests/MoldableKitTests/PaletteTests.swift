@@ -71,4 +71,40 @@ final class PaletteTests: XCTestCase {
         await s2.run(["inspect"])
         XCTAssertEqual(s2.wanted?.offered?["object"], "london", "an entity is wanted: the place fits")
     }
+
+    /// The palette's list walked with the arrow keys (ticket:c033c876): the step is the
+    /// command loop's, and Return runs the row it left the selection on, not the first.
+    func testThePalettesSelectionIsMovedByTheLoopAndReturnRunsTheRowSelected() async throws {
+        let s = try await session()
+        await s.show("own")
+        await s.run(["clear-slot", "who"])
+        await s.run(["command-palette"])
+        let all = s.paletteEntries().compactMap { $0["command"]?.string }
+        XCTAssertGreaterThan(all.count, 2)
+        // from none: down is the first, up the last; past an end it goes round
+        XCTAssertEqual(s.paletteStep("", selected: nil, by: 1), 0)
+        XCTAssertEqual(s.paletteStep("", selected: nil, by: -1), all.count - 1)
+        XCTAssertEqual(s.paletteStep("", selected: 0, by: 1), 1)
+        XCTAssertEqual(s.paletteStep("", selected: all.count - 1, by: 1), 0)
+        XCTAssertEqual(s.paletteStep("", selected: 0, by: -1), all.count - 1)
+        XCTAssertNil(s.paletteStep("no such command at all", selected: nil, by: 1))
+        // nothing typed and none selected: nothing is run; a row past the list: nothing
+        await s.acceptPalette("")
+        XCTAssertTrue(s.paletteOpen)
+        await s.acceptPalette("", selected: all.count)
+        XCTAssertTrue(s.paletteOpen)
+        // nothing typed, but the arrows went down to a row: Return runs it
+        let at = try XCTUnwrap(all.firstIndex(of: "pick"))
+        var selected: Int?
+        for _ in 0...at { selected = s.paletteStep("", selected: selected, by: 1) }
+        XCTAssertEqual(selected, at)
+        await s.acceptPalette("", selected: selected)
+        XCTAssertFalse(s.paletteOpen)
+        XCTAssertEqual(s.accepting, "person", "the row selected was run, as its key would run it")
+        s.cancelWanted()
+        // a command bound to several chords shows its first in a menu
+        let palette: JSON = ["doc": "Run a command by name", "menu": "Go", "keys": ["cmd+shift+p", "cmd+/"]]
+        let table: JSON = ["commands": ["command-palette": palette]]
+        XCTAssertEqual(TableCommand.menus(in: table).first?.items.first?.keys, "cmd+shift+p")
+    }
 }

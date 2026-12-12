@@ -235,6 +235,25 @@ public final class Core {
         try json("palette", [table.serialized, text, true, tested.serialized]).array ?? []
     }
 
+    /// The row of a palette's list selected after a step through it (`by`: +1 down, -1
+    /// up) from the one selected now (nil: none) among `count` rows — nil where there
+    /// are none. From none, down is the first and up the last; past an end it goes
+    /// round, as the browser's arrow keys do.
+    public func paletteStep(count: Int, selected: Int?, by: Int) throws -> Int? {
+        let v = try call("paletteStep", [count, selected.map { $0 as Any } ?? NSNull(), by])
+        return v.isNumber ? Int(v.toInt32()) : nil
+    }
+
+    /// Of what a field that completes offers (`options`: [{"value" "text"}]), those that
+    /// fit what was typed — every word of it in the option's value or in what it is
+    /// called; what it is, then what begins with it, first — at most `limit` of them
+    /// (nil: the framework's), and how many fit: what a searchable picker lists, found
+    /// as the store finds them for the browser's field.
+    public func completions(options: JSON, text: String, limit: Int? = nil) throws -> (options: [JSON], total: Int) {
+        let out = try json("completions", [options.serialized, text, limit.map { $0 as Any } ?? NSNull()])
+        return (out["options"]?.array ?? [], Int(out["total"]?.number ?? 0))
+    }
+
     /// The history of presentations as the core holds it: what was last pointed at —
     /// what a command was run on, what answered an argument — the newest first. `run`
     /// keeps it, and offers an object a command lacks from it ("wanting"'s "default").
