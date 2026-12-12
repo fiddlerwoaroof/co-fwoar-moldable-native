@@ -227,9 +227,9 @@
         sheet (loop/prepare-sheet asking view)
         menu  (->> (tree-seq coll? seq (get view "root")) (filter map?) (keep #(get % "gadget"))
                    (filter #(= "arg-3/value" (get % "live"))) first)]
-    (is (= {"arg" "to" "type" "any" "is" {"of" "attribute"}} (last (get asking "args")))
+    (is (= {"arg" "to" "type" "any" "is" {"of" "attribute" "on" "object"}} (last (get asking "args")))
         "the loop says whose value it is with what it lacks")
-    (is (= ["to" "any" {"of" "attribute"}] (last specs)))
+    (is (= ["to" "any" {"of" "attribute" "on" "object"}] (last specs)))
     (is (= "arg-3/value" (get-in sheet ["reads" "to"])))
     (is (= "option-pane" (get menu "class")) "a menu of the values the attribute's schema lists")
     (is (= ["junior" "senior"] (map #(get % "value") (get menu "options"))))
