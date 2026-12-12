@@ -92,6 +92,10 @@
                  [:object-view {:object [:state :who] :view "year-people"}]
                  ;; a table's column by a view of its type, sorted by what a slot holds
                  [:table {:source :people :views ["person-brief"] :sort :order}]
+                 ;; plain values by a view of their type — a list's items, a table's column —
+                 ;; and a table with views and no slot: its first rows, as it is drawn
+                 [:list {:source :years :presents :year :view "year-people"}]
+                 [:table {:source :people :presents [nil :year] :views [nil "year-people"]}]
                  ;; rows edited in place (a gadget of its own class), a column of data
                  [:grid {:as :rows :columns ["word" ["year" :edn]] :rows "[[\"lace\" 1815] [\"moth\"]]"}]
                  ;; a file to import: nothing here reads files, and it says so
@@ -404,10 +408,10 @@
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
         (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region" "tabs" "details" "object-view"
-                "list" "tiles" "object-view" "object-view" "table" "grid" "import" "inspector"]
+                "list" "tiles" "object-view" "object-view" "table" "list" "table" "grid" "import" "inspector"]
                (map #(get % "tag") (get root "children"))))
         (testing "items by a view of their type, a value by a view of its type, and lazy tabs"
-          (let [[viewed tiles year misfit table grid import lazy] (drop 12 (get root "children"))
+          (let [[viewed tiles year misfit table years fixed grid import lazy] (drop 12 (get root "children"))
                 tabbed (last (get-in there ["own-tab" "root" "children"]))]
             (is (seq (get viewed "items")))
             (is (every? #(= "person-brief" (get % "view")) (get viewed "items")))
@@ -431,6 +435,19 @@
                 (is (= [1906] (map second (get sorted "rows"))) "\"=1 desc 1\": the latest, and one row")
                 (is (= {"column" 1 "desc" true "shown" 1 "total" 2} (select-keys (get sorted "order") ["column" "desc" "shown" "total"])))
                 (is (= ["set-slot" "order" "=1 desc 101"] (get-in sorted ["order" "more" "activate"])))))
+            (testing "plain values by a view of their type: a list's items, a table's column"
+              (is (= [1815 1906] (sort (map #(get-in % ["item" "text"]) (get years "items")))))
+              (is (every? #(= "year-people" (get % "view")) (get years "items")))
+              (is (every? #(= "list" (get-in % ["pane" "tag"])) (get years "items")))
+              (is (every? #(= "year-people" (get-in % [1 "view"])) (get fixed "rows")))
+              (is (every? #(= {"type" "year" "value" true} (select-keys (get % 1) ["type" "value"])) (get fixed "rows"))
+                  "the cell is the value's presentation still")
+              (is (every? #(seq (get-in % [1 "pane" "items"])) (get fixed "rows")) "the view's query was given the value"))
+            (testing "a table with views and no slot stands as it is drawn, with nothing to change it"
+              (is (= {"column" 1 "desc" true "shown" 2 "total" 2} (get fixed "order")))
+              (is (= [1906 1815] (map #(get-in % [1 "text"]) (get fixed "rows"))))
+              (is (= (get fixed "rows") (get (nth (get-in there ["own-sorted" "root" "children"]) 18) "rows"))
+                  "whatever another table's slot holds"))
             (testing "rows to edit and a file to import are gadgets, not HTML"
               (is (= {"class" "grid" "live" "rows/value" "value" "[[\"lace\" 1815] [\"moth\"]]"
                       "columns" [{"name" "word"} {"name" "year" "edn" true}] "rows" [["lace" "1815"] ["moth" ""]]}

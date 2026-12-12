@@ -8,8 +8,11 @@ import SwiftUI
 /// command that puts another order in the slot, after which the document is drawn
 /// again (by the server, or by the core offline) with its rows in that order. A port
 /// sorts nothing itself there: it shows the rows as they come, marks the heading and
-/// runs the gadgets. A table with no such slot has no order in its pane, and a port
-/// sorts the rows it was given by its own headings (`sorted`).
+/// runs the gadgets. A table drawn through its document with no such slot (`:views`
+/// and no `:sort`) says how it stands all the same and has no gadgets: it shows the rows
+/// the web shows and is not sorted by a heading (`sortable`). Any other table has no
+/// order in its pane, and a port sorts the rows it was given by its own headings
+/// (`sorted`).
 public struct TableOrder: Equatable {
     /// The column the rows are sorted by.
     public let column: Int
@@ -36,6 +39,9 @@ public struct TableOrder: Equatable {
     public func head(_ at: Int) -> Gadget? {
         heads.indices.contains(at) ? Gadget(heads[at]) : nil
     }
+
+    /// Whether a heading changes the order: the document holds it in a slot.
+    public var sortable: Bool { !heads.isEmpty }
 
     /// The gadget that shows more rows, where there are more than are shown.
     public var more: Gadget? { further.map(Gadget.init) }
@@ -136,15 +142,18 @@ struct TablePane: View {
 
     private func cards(_ columns: [JSON], _ rows: [JSON], _ order: TableOrder?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            // no headings to press in a column of cards: a menu of them
-            Menu {
-                ForEach(Array(columns.enumerated()), id: \.offset) { i, c in
-                    Button(c.text + mark(i, order)) { press(i, order) }
+            // no headings to press in a column of cards: a menu of them (none where
+            // the document draws the table and holds no order to change)
+            if order?.sortable != false {
+                Menu {
+                    ForEach(Array(columns.enumerated()), id: \.offset) { i, c in
+                        Button(c.text + mark(i, order)) { press(i, order) }
+                    }
+                } label: {
+                    Label("Sort", systemImage: "arrow.up.arrow.down").font(.callout)
                 }
-            } label: {
-                Label("Sort", systemImage: "arrow.up.arrow.down").font(.callout)
+                .fingerSized()
             }
-            .fingerSized()
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 let cells = row.array ?? []
                 VStack(alignment: .leading, spacing: 2) {
@@ -167,14 +176,19 @@ struct TablePane: View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
             GridRow {
                 ForEach(Array(columns.enumerated()), id: \.offset) { i, c in
-                    Button {
-                        press(i, order)
-                    } label: {
+                    if order?.sortable == false {
+                        // the document draws it and holds no order: a heading is its name
                         Text(c.text + mark(i, order)).font(.caption.bold()).foregroundStyle(.secondary)
+                    } else {
+                        Button {
+                            press(i, order)
+                        } label: {
+                            Text(c.text + mark(i, order)).font(.caption.bold()).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .fingerSized(alignment: .leading)
+                        .accessibilityHint("sorts by this column")
                     }
-                    .buttonStyle(.plain)
-                    .fingerSized(alignment: .leading)
-                    .accessibilityHint("sorts by this column")
                 }
             }
             Divider()
