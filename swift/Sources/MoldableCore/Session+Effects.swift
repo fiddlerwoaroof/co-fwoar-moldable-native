@@ -56,6 +56,23 @@ extension Session {
                 }
                 return false
             }
+        case "design-ui":
+            // the designer on a UI by its name: the server's too, shown the same way.
+            // (What a name may be is the server's to say, in the designer it shows.)
+            if let name = args.first?.text.trimmingCharacters(in: .whitespaces), !name.isEmpty {
+                if offline {
+                    notice = "The designer is the server's: it can't be opened offline."
+                } else {
+                    molding = MoldedView(document: name)
+                    notice = nil
+                }
+                return false
+            }
+        case "ask-for-ui":
+            // a UI drafted by a model from a request: the browser's designer names the
+            // new UI and shows the models first; no port does that yet
+            notice = "Asking for a UI is done in the browser's designer: not here yet."
+            return false
         default:
             break
         }
@@ -124,6 +141,8 @@ extension Session {
             try? core.setLibrary(library)
             try? cache?.saveLibrary(library)
         }
+        // (a UI may have been made: the list of them is asked for again)
+        await refreshListing()
         await redraw()
     }
 

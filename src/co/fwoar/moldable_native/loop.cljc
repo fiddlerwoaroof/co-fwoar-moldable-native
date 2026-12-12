@@ -137,12 +137,39 @@
     (:type x)      (json-presentation x)
     :else          {"value" (str (:object x))}))
 
+(def list-document
+  "The document that lists the UIs there are: what the address of no UI in
+  particular shows (`show-ui` with no name — /ui), as in the browser
+  (co.fwoar.moldable.client/list-document). One of the screens the framework
+  comes with, and the application's to change like any other."
+  "uis")
+
+(defn- ui-named
+  "The name a `show-ui` command gives, plain or as a bound argument (\"\" where
+  it gives none)."
+  [[_ given]]
+  (str (if (map? given) (get given "value" (get given "object")) given)))
+
+(defn document
+  "The UI document a command shows, where it is the router's `show-ui`
+  (`[\"show-ui\" name]`, the name plain or as a bound argument): the one it
+  names, or the list of them where it names none; nil for any other command."
+  [command]
+  (when (= "show-ui" (first command))
+    (let [said (ui-named command)]
+      (if (= "" said) list-document said))))
+
 (defn- host-effect
   "An effect the host does, its bound arguments tagged as data: an object or
   value presentation as `{\"object\" \"type\" ...}`, a plain value as
-  `{\"value\" text}`, and an unbound literal in `:do` as itself."
+  `{\"value\" text}`, and an unbound literal in `:do` as itself. A `show-ui`
+  that names no UI is given the document that lists them (`list-document`): a
+  host shows it as it shows any."
   [[effect & xs]]
-  (into [effect] (map host-arg) xs))
+  (let [bound (into [effect] (map host-arg) xs)]
+    (if (and (= "show-ui" effect) (= "" (ui-named bound)))
+      ["show-ui" {"value" list-document}]
+      bound)))
 
 (def accepted-key
   "The key of `given` saying a command's sheet was answered: it is not asked again."

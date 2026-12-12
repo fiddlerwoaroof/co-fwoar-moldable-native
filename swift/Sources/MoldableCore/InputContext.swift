@@ -281,6 +281,26 @@ extension Session {
         (try? core.completions(options: options, text: text)) ?? ([], 0)
     }
 
+    /// What a field that completes among more than a field is sent (`gadget`: it says
+    /// `"complete"` — the query its options are the result of, and the query's inputs)
+    /// offers for what was typed, asked of the server as the browser's field asks it:
+    /// the graph function `options` (`GET /api/graph?fn=options`), which finds those
+    /// that fit among all the source holds now, the first of them and how many there
+    /// are. Where the server is not to be asked — what is shown was drawn from the copy,
+    /// the transport has no server, the token may not read the whole graph, the gadget
+    /// names no query — or does not answer, those the pane came with are searched by the
+    /// core (`completions(of:for:)`), as offline.
+    public func completions(asking gadget: JSON, for text: String) async -> (options: [JSON], total: Int) {
+        if !offline, let complete = gadget["complete"], let query = complete["q"]?.string {
+            let args: JSON = [.string(query), complete["in"] ?? [], ["text": .string(text)]]
+            let asked = [URLQueryItem(name: "fn", value: "options"), URLQueryItem(name: "args", value: args.serialized)]
+            if let out = try? await transport.read("/api/graph", asked)["result"], let options = out["options"]?.array {
+                return (options, Int(out["total"]?.number ?? Double(options.count)))
+            }
+        }
+        return completions(of: gadget["options"] ?? [], for: text)
+    }
+
     /// Whether the object wanted can be named in a sheet instead of pointed at.
     public var canNameWanted: Bool { wanted?.naming != nil && asking == nil }
 
@@ -320,7 +340,12 @@ extension Session {
         do {
             view = try await transport.acceptPanes(command: name, supplied: supplied, asking: asked)
         } catch {
-            if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking) }
+            // (the core is given the document itself — the one shown, as it was drawn or
+            // as the copy keeps it — and reads its types from it, as the server does)
+            if hasGraph {
+                let source = tree?.source ?? self.name.flatMap { cache?.source($0) }
+                view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking, source: source)
+            }
         }
         let prepared = (try? core.prepareSheet(asking: asking, view: view, remembered: Remembered.all)) ?? [:]
         let reads = (prepared["reads"]?.object ?? [:]).compactMapValues(\.string)

@@ -6,6 +6,24 @@ import XCTest
 /// An object wanted and a field that completes among many, in the SwiftUI port
 /// (ticket:c425d2f6), over the fixtures (the core makes the trees on the device, as in
 /// `PortTests`).
+/// A server that answers the graph function `options` (`answer`), or does not.
+final class Completing: Transport, @unchecked Sendable {
+    let inner: Transport
+    var answer: JSON? = ["result": ["options": [["value": "p500", "text": "Grace Hopper"]], "total": 1]]
+    var asked: [[URLQueryItem]] = []
+    init(_ inner: Transport) { self.inner = inner }
+    func listing() async throws -> [UIEntry] { try await inner.listing() }
+    func panes(name: String, state: JSON) async throws -> PaneTree { try await inner.panes(name: name, state: state) }
+    func snapshot() async throws -> String { try await inner.snapshot() }
+    func library() async throws -> [String: String] { try await inner.library() }
+    func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON {
+        guard path == "/api/graph" else { throw NotWritable() }
+        asked.append(query)
+        guard let answer else { throw HTTPTransport.Refused(status: 403, message: "this capability may not read the whole graph") }
+        return answer
+    }
+}
+
 @MainActor
 final class CompletionTests: XCTestCase {
     func session() async throws -> Session {
@@ -68,5 +86,63 @@ final class CompletionTests: XCTestCase {
             ["p11", "p110", "p111", "p112", "p113", "p114", "p115", "p116", "p117", "p118", "p119"])
         XCTAssertEqual(s.completions(of: options, for: "p77").options.first?["text"], "Grace Hopper", "by its value")
         XCTAssertEqual(s.completions(of: options, for: "nobody").total, 0)
+    }
+
+    /// Online, a field that completes among more than it was sent asks the server what
+    /// fits — the graph function `options`, as the browser's field does — and the pane's
+    /// own options are searched only where the server is not asked or does not answer
+    /// (ticket:77a985ee).
+    func testAFieldOfManyOptionsAsksTheServerWhatFits() async throws {
+        let core = try Fixtures.core()
+        var docs: [String: (title: String, source: String)] = [:]
+        for d in try Fixtures.documents() where !d.name.contains("-") { docs[d.name] = (d.name, d.source) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("moldable-completing-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let inputs = try Fixtures.inputs
+        let local = LocalTransport(
+            core: core, documents: docs, snapshot: try XCTUnwrap(inputs["snapshot"]).serialized,
+            library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string))
+        let server = Completing(local)
+        let flaky = Flaky(server)
+        let s = Session(transport: flaky, core: try Core(), cache: OfflineCache(directory: dir))
+        await s.sync()
+        await s.show("own")
+        let options = JSON.array((0..<120).map { i in ["value": .string("p\(i)"), "text": .string("Person \(i)")] })
+        let query = "[:find ?p :where [?p :entity/isa \"person\"]]"
+        let gadget: JSON = [
+            "class": "text-field", "strict": true, "options": options,
+            "complete": ["q": .string(query), "in": ["ada"], "total": 120],
+        ]
+
+        // the server's answer: one the pane did not come with
+        let found = await s.completions(asking: gadget, for: "hopper")
+        XCTAssertEqual(found.options.map { $0["value"]?.string }, ["p500"])
+        XCTAssertEqual(found.total, 1)
+        let asked = try XCTUnwrap(server.asked.last)
+        XCTAssertEqual(asked.first { $0.name == "fn" }?.value, "options")
+        XCTAssertEqual(
+            try JSON.parse(Data((asked.first { $0.name == "args" }?.value ?? "").utf8)),
+            [.string(query), ["ada"], ["text": "hopper"]], "the query, its inputs and what was typed: the limit is the server's")
+
+        // the server does not answer (a token that may not read the whole graph): the pane's
+        server.answer = nil
+        let refused = await s.completions(asking: gadget, for: "person 11")
+        XCTAssertEqual(refused.total, 11)
+        XCTAssertEqual(refused.options.first?["value"], "p11")
+        XCTAssertEqual(server.asked.count, 2)
+
+        // a gadget that names no query is all there is: nothing is asked
+        server.answer = ["result": ["options": [], "total": 0]]
+        let whole = await s.completions(asking: ["class": "text-field", "options": options], for: "person 11")
+        XCTAssertEqual(whole.total, 11)
+        XCTAssertEqual(server.asked.count, 2)
+
+        // what is shown was drawn from the copy: the server is not asked as it is typed
+        flaky.down = true
+        await s.show("own")
+        XCTAssertTrue(s.offline)
+        let offline = await s.completions(asking: gadget, for: "person 11")
+        XCTAssertEqual(offline.total, 11)
+        XCTAssertEqual(server.asked.count, 2)
     }
 }
