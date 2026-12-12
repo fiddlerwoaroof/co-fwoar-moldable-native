@@ -136,6 +136,10 @@ final class PortTests: XCTestCase {
         XCTAssertEqual(searchGadget.changed(to: "=foo"), ["search", .value("=foo")])
         let menuGadget = Gadget(["class": "option-pane", "value-changed": ["set-slot", "word"]])
         XCTAssertEqual(menuGadget.changed(to: "=egg"), ["set-slot", "word", .string("=egg")])
+        // a menu of more than a menu holds is a field that accepts only what it offers:
+        // what it gives is a choice, as a menu's is
+        let longMenu = Gadget(["class": "text-field", "strict": true, "value-changed": ["set-slot", "who"]])
+        XCTAssertEqual(longMenu.changed(to: "person:7"), ["set-slot", "who", .string("person:7")])
         s.setLive("word-field/value", "engine")
         await s.acceptSheet()
         XCTAssertNil(s.asking)

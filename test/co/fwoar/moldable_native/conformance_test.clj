@@ -39,11 +39,14 @@
   (pr-str
    '{:ui/title "People"
      :ui/state {:who "ada" :where nil :path "ada|london" :word nil :tab nil :order nil}
+     ;; the drill-down's path is a sequence: a vector in the state the tree carries
+     :ui/slots {:path {:type [:entity]}}
      :ui/sources {:people {:query [:find ?p ?b :where [?p :person/born ?b]]}
                   :count  {:query [:find (count ?p) . :where [?p :entity/isa "person"]]}
                   :known  {:query [:find ?k :in $ ?p :where [?p :object/links ?k]] :inputs [[:state :who]]}
                   :there  {:query [:find ?p :in $ ?w :where [?p :object/links ?w]] :inputs [[:state :where]]}
-                  :years  {:query [:find ?b :where [_ :person/born ?b]]}}
+                  :years  {:query [:find ?b :where [_ :person/born ?b]]}
+                  :born   {:query [:find ?b :in $ ?p :where [?p :person/born ?b]] :inputs [[:state :who]]}}
      :ui/commands {:pick   {:doc "Show whom they know" :args [[:who :person]] :do [[:set :who :who]]}
                    ;; asked for in the sheet of the view that accepts it (note-values)
                    :note   {:doc "Note a word and a year" :args [[:word :any] [:year :any]]
@@ -103,7 +106,10 @@
                  [:edit {:as :held :value [:state :word] :command [:set-slot :word] :label "Word"}]
                  ;; a file to import: nothing here reads files, and it says so
                  [:import {:slot :word}]
-                 [:inspector {:slot :who :tab :tab}]]}))
+                 [:inspector {:slot :who :tab :tab}]
+                 ;; a value edited in place where it stands in the graph: what a query
+                 ;; holds now, and the command given it before the new value
+                 [:edit {:as :year :current :born :command [:change [:state :who] ":person/born"] :label "Born"}]]}))
 
 (def ^:private live-document
   "A frame's live data: what provides it (a :router's :current, a :commands'
@@ -411,11 +417,11 @@
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
         (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region" "tabs" "details" "object-view"
-                "list" "tiles" "object-view" "object-view" "table" "list" "table" "grid" "edit" "import" "inspector"]
+                "list" "tiles" "object-view" "object-view" "table" "list" "table" "grid" "edit" "import" "inspector" "edit"]
                (map #(get % "tag") (get root "children"))))
         (testing "items by a view of their type, a value by a view of its type, and lazy tabs"
-          (let [[viewed tiles year misfit table years fixed grid edit import lazy] (drop 12 (get root "children"))
-                tabbed (last (get-in there ["own-tab" "root" "children"]))]
+          (let [[viewed tiles year misfit table years fixed grid edit import lazy held] (drop 12 (get root "children"))
+                tabbed (last (butlast (get-in there ["own-tab" "root" "children"])))]
             (is (seq (get viewed "items")))
             (is (every? #(= "person-brief" (get % "view")) (get viewed "items")))
             (is (every? #(= "stat" (get-in % ["pane" "tag"])) (get viewed "items")))
@@ -461,6 +467,12 @@
               (is (= {"edits" "held/value" "changed" ["set-slot" "word"] "label" "Word"}
                      (select-keys edit ["edits" "changed" "label" "value" "html"])))
               (is (= {"class" "text-field" "live" "held/value" "value" ""} (get-in edit ["children" 0 "gadget"]))))
+            (testing "one whose value a source holds: what the query finds, and the command given it before the new value"
+              (is (= {"edits" "year/value" "changed" ["change" "ada" ":person/born" {"value" "1815"}] "label" "Born" "value" "1815"}
+                     (select-keys held ["edits" "changed" "label" "value" "html"])))
+              (is (= {"class" "text-field" "live" "year/value" "value" "1815"} (get-in held ["children" 0 "gadget"])))
+              (is (= ["change" "grace" ":person/born" {"value" "1906"}]
+                     (get (last (get-in there ["own-grace" "root" "children"])) "changed"))))
             (is (= 0 (get-in lazy ["inspecting" "shown"])))
             (is (= 1 (count (filter #(contains? % "pane") (get-in lazy ["inspecting" "views"])))))
             (is (= "person-brief" (get-in tabbed ["inspecting" "views" (get-in tabbed ["inspecting" "shown"]) "tag"])))))
@@ -481,3 +493,47 @@
                                       (first (filter #(= "grace" (get-in % [0 "object"]))
                                                      (get-in root ["children" 2 "children" 0 "rows"]))))))
         (is (= "doc" (first (get-in root ["children" 7 "doc"]))) "a piece of Markdown text is a document, drawn natively")))))
+
+(defn- accepting-in-the-core
+  "The sheet the core makes for a signature (`specs`, called `doc`), given the
+  document the command is run in (`source`, or nil)."
+  [specs doc source]
+  (let [inputs (java.io.File/createTempFile "accepting" ".json")
+        script (java.io.File/createTempFile "accepting" ".mjs")]
+    (try
+      (spit inputs (json/write-str {"snapshot" {"db" (d/serializable db) "schema" schema}
+                                    "library" (components) "specs" specs "doc" doc "source" source}))
+      (spit script (str "import fs from 'node:fs'; import vm from 'node:vm';\n"
+                        "vm.runInThisContext(fs.readFileSync(process.argv[2], 'utf8'));\n"
+                        "const i = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));\n"
+                        "moldableCore.load(JSON.stringify(i.snapshot));\n"
+                        "moldableCore.setLibrary(i.library);\n"
+                        "process.stdout.write(moldableCore.acceptPanes('', '{}', JSON.stringify(i.specs), i.doc, i.source));\n"))
+      (let [p   (.start (ProcessBuilder. ["node" (str script) "resources/co/fwoar/moldable_native/moldable-core.js" (str inputs)]))
+            out (slurp (.getInputStream p))]
+        (.waitFor p)
+        (json/read-str out))
+      (finally (.delete inputs) (.delete script)))))
+
+(deftest the-cores-sheet-is-told-the-documents-types
+  ;; ticket:7b892900: offline, the core was given the signature only, so a type only
+  ;; the document declares was not asked for by its supertype's accepting view
+  (g/adapt! objects/adapter)
+  (let [source (pr-str '{:ui/title "Ports" :ui/types {:port {:isa :place}} :ui/layout [:stack]})
+        specs  [["to" "port"]]
+        here   (fn [types]
+                 (-> (ui/accept-panes {:db db :schema schema} (library) "" {}
+                                      (cond-> {:specs specs :doc "Sail"} types (assoc :types types)))
+                     json/write-str json/read-str))
+        class  #(get-in % ["root" "children" 0 "gadget" "class"])
+        told   (accepting-in-the-core specs "Sail" source)
+        untold (accepting-in-the-core specs "Sail" nil)]
+    (is (= "option-pane" (class told)) "the view that accepts a place asks for a port: a menu of the places")
+    (is (= {"to" "arg-0.chosen/value"} (get told "args")))
+    (is (= (here {:ui/types {:port {:isa :place}}}) told) "as the server makes it for the document a request names")
+    (is (not= "option-pane" (class untold)) "without the document: a field, the type unknown")
+    (is (= (here nil) untold))
+    (is (= untold (accepting-in-the-core specs "Sail" "{:ui/title \"no types\" :ui/layout [:stack]}"))
+        "a document that declares none changes nothing")
+    (is (= untold (accepting-in-the-core specs "Sail" "{:not a document"))
+        "one that does not read is as none")))

@@ -183,6 +183,12 @@ public final class Core {
         return command.isNull ? nil : command
     }
 
+    /// The UI document a command shows, where it is the router's `show-ui`: the one
+    /// it names, or the list of the UIs where it names none; nil for any other.
+    public func document(shownBy command: JSON) throws -> String? {
+        try json("document", [command.serialized]).string
+    }
+
     /// Where a command that has run is shown, by the frame's route table ->
     /// {"path" "history"}, or nil where no route is for it.
     public func executed(table: JSON, frame: String, command: JSON, given: JSON = [:]) throws -> JSON? {
@@ -311,11 +317,15 @@ public final class Core {
     /// The view that :accepts a command, drawn over the graph loaded here: its pane tree
     /// with "title" and "args" ({argument live-name}), or nil where no view accepts it.
     /// Given what the command loop said it lacks (`asking`), a command no view accepts
-    /// has the sheet its signature makes: a field for each argument.
-    public func acceptPanes(command: String, supplied: JSON, asking: JSON? = nil) throws -> JSON? {
-        var args = [command, supplied.serialized]
+    /// has the sheet its signature makes: a field for each argument. Given the document
+    /// the command is run in (`source`, its EDN text), an argument whose type only that
+    /// document declares is asked for by the view that accepts one of its supertypes —
+    /// as the server does for the document a request names.
+    public func acceptPanes(command: String, supplied: JSON, asking: JSON? = nil, source: String? = nil) throws -> JSON? {
+        var args: [Any] = [command, supplied.serialized]
         if let specs = Self.specs(of: asking) {
             args += [specs.serialized, asking?["doc"]?.string ?? command]
+            if let source { args.append(source) }
         }
         let tree = try json("acceptPanes", args)
         return tree.isNull ? nil : tree

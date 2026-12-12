@@ -363,7 +363,9 @@ public final class LocalTransport: Transport, @unchecked Sendable {
 
     /// The accepting view, drawn by the core over the graph it was given.
     public func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? {
-        try lock.withLock { try core.acceptPanes(command: command, supplied: supplied, asking: asking) }
+        // (the document the command is run in, as the server reads it from `ui`: its own types)
+        let source = (asking?["ui"]?.string).flatMap { documents[$0]?.source }
+        return try lock.withLock { try core.acceptPanes(command: command, supplied: supplied, asking: asking, source: source) }
     }
 
     /// The document's tested translators, answered by the core over the graph it was given.

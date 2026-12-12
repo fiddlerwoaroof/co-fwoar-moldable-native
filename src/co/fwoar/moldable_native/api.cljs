@@ -23,6 +23,11 @@
     menu(table, tested, presentation, context, labels)       the menu it raises
     pointerDoc(table, tested, presentation, context, labels) the line said while it is pointed at
     acceptPrompt(prompt, type)                               what to say while an argument is wanted
+    acceptPanes(command, supplied, specs, doc, source)
+                                                   the sheet a command's arguments are
+                                                   asked for in; `source`, the document
+                                                   it is run in, for that document's
+                                                   own types
     run(table, command, given, state, tested)      what running a command does (one
                                                    that is not enabled is not run)
     disabled(table, tested)                        the commands that may not be run
@@ -41,6 +46,12 @@
   tells the framework (co.fwoar.moldable.graph/adapt!), may `configure!` what its
   drawings are given, and calls `install!` — co.fwoar.moldable-native.core for the
   framework's own application, wiki.native for the wiki.
+
+  The panes of a tree are kept from one drawing to the next (the framework's
+  output records). One that draws what a capability answered is kept while the
+  port's host object says the same `version()` — any string, changed whenever what
+  the host answers from changes (a page's text kept since); a host with no such
+  function is taken to answer the same for as long as the graph stands.
 
   Nothing reaches outside: no fetch, no page, no clock. What a component needs from
   elsewhere (a page's text) is a capability its host answers — through what the
@@ -108,7 +119,11 @@
                 (merge (given snapshot)
                        {:library     library
                         :cache       cache
-                        :cap-version :local
+                        ;; what the capabilities answer from is the host's: a pane
+                        ;; that reads it is kept until the host says it holds
+                        ;; something else (its `version`; a host that says none
+                        ;; holds one thing for as long as the graph stands)
+                        :cap-version (or (host "version") :local)
                         :state       (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})))))
 
 (defn ^:export panes
@@ -285,20 +300,36 @@
   [command index value]
   (out (loop/give (in command) index (in value))))
 
+(defn- types-of
+  "The types a UI document (its EDN text) declares for itself ({:ui/types …}), or
+  nil where it declares none or does not read: what a sheet asked in that document
+  finds an argument's accepting view through, as the server's store reads them from
+  the document a request names (`&ui=`)."
+  [source]
+  (when (seq source)
+    (let [types (try (:ui/types (ui/parse source)) (catch :default _ nil))]
+      (when (map? types) {:ui/types types}))))
+
 (defn ^:export accept-panes
   "The view that :accepts a command, drawn over the graph loaded here as a pane
   tree for a sheet -> JSON ({...the tree \"title\" \"args\"}), or null where no view
   accepts it. `supplied` is {argument value} (JSON). Given the command's signature
   (`specs`: JSON, [[argument type] ...]) and what it is called (`doc`), a command
-  no view accepts has the sheet its signature makes, and the answer is not null."
-  ([command supplied] (accept-panes command supplied nil nil))
-  ([command supplied specs doc]
+  no view accepts has the sheet its signature makes, and the answer is not null.
+  Given the document the command is run in (`source`: its EDN text), an argument
+  whose type only that document declares (`:ui/types`) is asked for by the view
+  that accepts one of its supertypes there."
+  ([command supplied] (accept-panes command supplied nil nil nil))
+  ([command supplied specs doc] (accept-panes command supplied specs doc nil))
+  ([command supplied specs doc source]
    (let [{:keys [snapshot library]} @loaded
          {:keys [given around]} @application
-         specs (when (seq specs) (in specs))]
+         specs (when (seq specs) (in specs))
+         types (types-of source)]
      (out (around #(ui/accept-panes snapshot library command (in (or supplied "{}"))
                                     (cond-> (given snapshot)
-                                      (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc)))))))))
+                                      (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc))
+                                      types       (assoc :types types))))))))
 
 (defn ^:export edit-panes
   "The view that :edits a kind of value, drawn over the graph loaded here as a
@@ -333,6 +364,13 @@
   address runs, as JSON, or null where no route fits."
   [table frame path]
   (out (loop/address (in table) (routes/of-document (ui/parse frame)) path)))
+
+(defn ^:export document
+  "A command (JSON: what an address runs, `address`) -> the name of the UI document
+  it shows where it is the router's `show-ui` — the list of the UIs where it names
+  none (loop/list-document) — as JSON, or null for any other command."
+  [command]
+  (out (loop/document (in command))))
 
 (defonce ^{:private true
            :doc "What the application says a command shows (shows!), or nil."}
@@ -439,6 +477,7 @@
              :applicable   applicable
              :inherit      inherit
              :address      address
+             :document     document
              :executed     executed
              :current      current
              :toolbar      toolbar

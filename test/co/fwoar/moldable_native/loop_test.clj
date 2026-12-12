@@ -79,6 +79,15 @@
       (is (= [["show-ui" {"value" "browse"}]] (get (loop/run t ["show-ui" "browse"] {} {}) "effects")))
       (is (= [["show-ui" {"value" "=draft"}]] (get (loop/run t ["show-ui" {"value" "=draft"}] {} {}) "effects"))
           "a tagged plain value beginning with '=' reaches the host intact")
+      ;; ticket:fccecb5d: the address of no UI in particular shows the document
+      ;; that lists them, as the browser's client/list-document
+      (is (= [["show-ui" {"value" "uis"}]] (get (loop/run t ["show-ui" ""] {} {}) "effects"))
+          "a show-ui that names none shows the list of them")
+      (is (= "uis" (loop/document ["show-ui" ""])))
+      (is (= "uis" (loop/document ["show-ui" {"value" ""}])))
+      (is (= "browse" (loop/document ["show-ui" "browse"])))
+      (is (= "browse" (loop/document ["show-ui" {"value" "browse"}])))
+      (is (nil? (loop/document ["show-page" "x"])))
       (is (= [["inspect" {"type" "entity" "object" "grace"}]]
              (get (loop/run t ["inspect" "grace"] {} {}) "effects"))))
     (testing "a missing argument is asked for, not guessed: a value in a sheet of all of
@@ -227,9 +236,9 @@
         sheet (loop/prepare-sheet asking view)
         menu  (->> (tree-seq coll? seq (get view "root")) (filter map?) (keep #(get % "gadget"))
                    (filter #(= "arg-3/value" (get % "live"))) first)]
-    (is (= {"arg" "to" "type" "any" "is" {"of" "attribute"}} (last (get asking "args")))
+    (is (= {"arg" "to" "type" "any" "is" {"of" "attribute" "on" "object"}} (last (get asking "args")))
         "the loop says whose value it is with what it lacks")
-    (is (= ["to" "any" {"of" "attribute"}] (last specs)))
+    (is (= ["to" "any" {"of" "attribute" "on" "object"}] (last specs)))
     (is (= "arg-3/value" (get-in sheet ["reads" "to"])))
     (is (= "option-pane" (get menu "class")) "a menu of the values the attribute's schema lists")
     (is (= ["junior" "senior"] (map #(get % "value") (get menu "options"))))
@@ -485,7 +494,19 @@
       (is (= {"q" "[:find ?e]" "in" "c"}
              (get (loop/parse-address "/graph?q=%5B%3Afind+%3Fe%5D&in=a%20b&in=c") "query")))
       (is (= "path=ada%7Clondon&word=%3Dlace"
-             (loop/state-query {"word" "=lace" "who" nil "path" "ada|london"}))))
+             (loop/state-query {"word" "=lace" "who" nil "path" "ada|london"})))
+      (is (= "path=ada%7Clondon"
+             (loop/state-query {"path" ["ada" "london"] "none" []}))
+          "a path held as a vector is written as its text always was")
+      (is (= "path=a%5C%7Cb%7Cc" (loop/state-query {"path" ["a|b" "c"]})) "a | inside a ref is escaped"))
+    (testing "a drill extends the path a slot holds, as a vector: from text, from a vector, from nothing"
+      (let [t   {"commands" {"drill" {"args" [["object" "entity"]] "do" [["drill" "path" "object"]]}}}
+            run (fn [state given] (get-in (loop/run t ["drill" "object"] (merge {"object" grace} given) state) ["state" "path"]))]
+        (is (= ["grace"] (run {"path" nil} {})))
+        (is (= ["ada" "grace"] (run {"path" "ada|london"} {"depth" 0})))
+        (is (= ["ada" "london" "grace"] (run {"path" ["ada" "london"]} {"depth" 1})))
+        (is (= ["a|b" "grace"] (run {"path" ["a|b"]} {"depth" 0})) "a ref that holds a | is one ref")
+        (is (false? (get (loop/run t ["drill" "object"] {"object" grace "depth" 0} {"path" ["ada" "grace"]}) "changed")))))
     (testing "history-step manages visit, replace, back, and forward transitions"
       (let [s0 {"address" nil "back" [] "forward" []}
             s1 (loop/history-step s0 {"op" "visit" "to" "/a"})

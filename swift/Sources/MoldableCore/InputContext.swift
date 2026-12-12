@@ -31,6 +31,13 @@ public struct Asking: Sendable {
     /// Whether it asks for the one object wanted (named instead of pointed at): what
     /// it gives answers that argument, and cancelled the object is still pointed at.
     var naming = false
+    /// What the command loop said it lacks, as it was asked with: the sheet is made
+    /// again from it when a field that decides how another is asked for has changed.
+    var asked: JSON = .null
+    /// live name -> what it held when the sheet was made, for each gadget that says
+    /// it decides how another of the sheet's values is asked for ("decides": the
+    /// attribute a value is of).
+    var decided: [String: String] = [:]
 }
 
 /// What gadgets that remember were last left holding, kept on the device between
@@ -274,6 +281,26 @@ extension Session {
         (try? core.completions(options: options, text: text)) ?? ([], 0)
     }
 
+    /// What a field that completes among more than a field is sent (`gadget`: it says
+    /// `"complete"` — the query its options are the result of, and the query's inputs)
+    /// offers for what was typed, asked of the server as the browser's field asks it:
+    /// the graph function `options` (`GET /api/graph?fn=options`), which finds those
+    /// that fit among all the source holds now, the first of them and how many there
+    /// are. Where the server is not to be asked — what is shown was drawn from the copy,
+    /// the transport has no server, the token may not read the whole graph, the gadget
+    /// names no query — or does not answer, those the pane came with are searched by the
+    /// core (`completions(of:for:)`), as offline.
+    public func completions(asking gadget: JSON, for text: String) async -> (options: [JSON], total: Int) {
+        if !offline, let complete = gadget["complete"], let query = complete["q"]?.string {
+            let args: JSON = [.string(query), complete["in"] ?? [], ["text": .string(text)]]
+            let asked = [URLQueryItem(name: "fn", value: "options"), URLQueryItem(name: "args", value: args.serialized)]
+            if let out = try? await transport.read("/api/graph", asked)["result"], let options = out["options"]?.array {
+                return (options, Int(out["total"]?.number ?? Double(options.count)))
+            }
+        }
+        return completions(of: gadget["options"] ?? [], for: text)
+    }
+
     /// Whether the object wanted can be named in a sheet instead of pointed at.
     public var canNameWanted: Bool { wanted?.naming != nil && asking == nil }
 
@@ -313,18 +340,57 @@ extension Session {
         do {
             view = try await transport.acceptPanes(command: name, supplied: supplied, asking: asked)
         } catch {
-            if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking) }
+            // (the core is given the document itself — the one shown, as it was drawn or
+            // as the copy keeps it — and reads its types from it, as the server does)
+            if hasGraph {
+                let source = tree?.source ?? self.name.flatMap { cache?.source($0) }
+                view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking, source: source)
+            }
         }
         let prepared = (try? core.prepareSheet(asking: asking, view: view, remembered: Remembered.all)) ?? [:]
         let reads = (prepared["reads"]?.object ?? [:]).compactMapValues(\.string)
         release()
         for (name, value) in prepared["live"]?.object ?? [:] { value.string.map { setLive(name, $0) } }
+        // the gadgets that decide how another value is asked for, and what they hold now
+        var decided: [String: String] = [:]
+        func deciding(_ pane: JSON) {
+            if let gadget = pane["gadget"], gadget["decides"]?.bool == true, let live = gadget["live"]?.string {
+                decided[live] = held(live) ?? ""
+            }
+            pane.children.forEach(deciding)
+        }
+        view?["root"].map(deciding)
         self.asking = Asking(
             command: command, given: given, doc: doc, title: prepared["title"]?.string ?? doc, fields: fields,
             tree: view.map(PaneTree.init), reads: reads,
             remembers: (prepared["remember"]?.object ?? [:]).compactMapValues(\.string), fromAddress: fromAddress,
-            naming: naming)
+            naming: naming, asked: asking, decided: decided)
         notice = nil
+    }
+
+    /// Whether a field of the sheet that decides how another of its values is asked
+    /// for holds something other than what the sheet was made with.
+    public var sheetIsStale: Bool {
+        guard let asking else { return false }
+        return asking.decided.contains { (held($0.key) ?? "") != $0.value }
+    }
+
+    /// The sheet is made again from what its fields now hold (the browser's
+    /// `sheet-follow`): each argument as the sheet has it, an empty one lacking. A value
+    /// whose kind another argument decides — the attribute it is of — is then asked for
+    /// as that attribute's values are. What was typed stays: the fields begin on it.
+    public func followSheet() async {
+        guard let asking, case .object(var asked) = asking.asked else { return }
+        asked["args"] = .array(
+            (asked["args"]?.array ?? []).map { field in
+                guard case .object(var f) = field, let arg = f["arg"]?.string else { return field }
+                let now = held(asking.reads[arg] ?? arg) ?? ""
+                f["value"] = now.isEmpty ? nil : .string(now)
+                return .object(f)
+            })
+        await ask(
+            .object(asked), command: asking.command, given: asking.given, fromAddress: asking.fromAddress,
+            naming: asking.naming)
     }
 
     /// The pane that edits a value in place (an `:edit`) whose view holds the value
@@ -360,6 +426,17 @@ extension Session {
     /// (an object left empty is then pointed at).
     public func acceptSheet() async {
         guard let asking, let table = commandTable else { return }
+        // a field that decides how another is asked for was changed: the sheet is made
+        // again first, and stays (as the browser's does)
+        if sheetIsStale {
+            await followSheet()
+        } else {
+            await accept(asking, table: table)
+        }
+    }
+
+    /// What the sheet holds is given to its command, and the sheet goes.
+    private func accept(_ asking: Asking, table: JSON) async {
         var values: [String: String] = [:]
         for f in asking.fields {
             if let v = held(asking.reads[f.arg] ?? f.arg) { values[f.arg] = v }

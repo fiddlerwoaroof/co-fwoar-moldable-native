@@ -74,10 +74,12 @@ public struct Gadget {
 
     /// The command a new value runs: `value-changed` with the value last — tagged as a
     /// plain value whenever a person typed it (`text-field`, `text-area`) or `plain` says so
-    /// (whereas an `option-pane`'s choices carry their own marks).
+    /// (whereas an `option-pane`'s choices carry their own marks — and so do those of a
+    /// field that accepts only what it offers, `strict`: a menu of more than a menu holds).
     public func changed(to value: String) -> JSON? {
         guard let base = spec["value-changed"]?.array else { return nil }
-        let typed = kind == "text-field" || kind == "text-area" || spec["plain"]?.bool == true
+        let chosen = kind == "text-field" && spec["strict"]?.bool == true
+        let typed = (kind == "text-field" && !chosen) || kind == "text-area" || spec["plain"]?.bool == true
         let arg: JSON = typed ? .value(value) : .string(value)
         return .array(base + [arg])
     }
@@ -314,27 +316,51 @@ private struct ToggleGadget: View {
 }
 
 /// A choice among more options than a menu can hold: a button that says what is chosen
-/// and opens a list searched as it is typed in — those that fit what was typed, found
-/// by the core as the store finds them for the browser's field (`Core.completions`), the
-/// first of them shown. Choosing one gives its value; "None" gives the empty value.
+/// and opens a list searched as it is typed in — those that fit what was typed, the
+/// first of them shown. Online they are asked of the server as the browser's field
+/// asks (`Session.completions(asking:for:)`: the graph function `options`, over all the
+/// source holds now); meanwhile, and wherever the server is not asked or does not
+/// answer, they are found by the core among the options the pane came with
+/// (`Core.completions`). Choosing one gives its value; "None" gives the empty value.
 private struct SearchedOptionGadget: View {
+    /// What was found for a text typed.
+    private struct Found {
+        let text: String
+        let options: [JSON]
+        let total: Int
+    }
+
     let gadget: Gadget
     let label: String?
     let ctx: PaneContext
     @State private var choosing = false
     @State private var text = ""
+    /// The server's answer for what is typed, once it has come.
+    @State private var answered: Found?
+    /// What the value chosen is called, where it was chosen here: an option the server
+    /// found may be one the pane did not come with.
+    @State private var called: (value: String, text: String)?
 
     private var options: JSON { gadget.spec["options"] ?? [] }
 
     /// What the chosen value is called: its option's text.
     private var chosen: String? {
         guard let held = ctx.held(gadget), !held.isEmpty else { return nil }
+        if let called, called.value == held { return called.text }
         return options.array?.first { $0["value"]?.string == held }?["text"]?.string ?? held
+    }
+
+    /// What the list shows: the server's answer for what is typed, else — until it
+    /// comes, or where there is none — what the pane's own options give.
+    private var found: (options: [JSON], total: Int) {
+        if let answered, answered.text == text { return (answered.options, answered.total) }
+        return ctx.session.completions(of: options, for: text)
     }
 
     var body: some View {
         let button = Button {
             text = ""
+            answered = nil
             choosing = true
         } label: {
             HStack {
@@ -352,16 +378,16 @@ private struct SearchedOptionGadget: View {
     }
 
     private var list: some View {
-        let found = ctx.session.completions(of: options, for: text)
+        let found = found
         return NavigationStack {
             List {
                 if text.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Button("None") { choose("") }.foregroundStyle(.secondary)
+                    Button("None") { choose("", called: "") }.foregroundStyle(.secondary)
                 }
                 ForEach(Array(found.options.enumerated()), id: \.offset) { _, o in
                     let value = o["value"]?.string ?? ""
                     Button {
-                        choose(value)
+                        choose(value, called: o["text"]?.string ?? value)
                     } label: {
                         HStack {
                             Text(o["text"]?.string ?? value)
@@ -384,13 +410,24 @@ private struct SearchedOptionGadget: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosing = false } }
             }
+            // the server is asked for what is typed once typing rests a moment; an
+            // answer to what is no longer typed is not shown (the task is cancelled)
+            .task(id: text) {
+                let typed = text
+                if !typed.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+                guard !Task.isCancelled else { return }
+                let out = await ctx.session.completions(asking: gadget.spec, for: typed)
+                guard !Task.isCancelled else { return }
+                answered = Found(text: typed, options: out.options, total: out.total)
+            }
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 440)
         #endif
     }
 
-    private func choose(_ value: String) {
+    private func choose(_ value: String, called text: String) {
+        called = value.isEmpty ? nil : (value, text)
         ctx.change(gadget, to: value)
         choosing = false
     }
