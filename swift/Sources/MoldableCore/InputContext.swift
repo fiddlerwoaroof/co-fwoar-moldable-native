@@ -313,7 +313,7 @@ extension Session {
         do {
             view = try await transport.acceptPanes(command: name, supplied: supplied, asking: asked)
         } catch {
-            if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking) }
+            if hasGraph { view = try? core.acceptPanes(command: name, supplied: supplied, asking: asked) }
         }
         let prepared = (try? core.prepareSheet(asking: asking, view: view, remembered: Remembered.all)) ?? [:]
         let reads = (prepared["reads"]?.object ?? [:]).compactMapValues(\.string)

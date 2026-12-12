@@ -305,15 +305,19 @@
   tree for a sheet -> JSON ({...the tree \"title\" \"args\"}), or null where no view
   accepts it. `supplied` is {argument value} (JSON). Given the command's signature
   (`specs`: JSON, [[argument type] ...]) and what it is called (`doc`), a command
-  no view accepts has the sheet its signature makes, and the answer is not null."
-  ([command supplied] (accept-panes command supplied nil nil))
-  ([command supplied specs doc]
+  no view accepts has the sheet its signature makes, and the answer is not null.
+  `ui`: the document the command is run in — a view that accepts that document's
+  own command is found by it."
+  ([command supplied] (accept-panes command supplied nil nil nil))
+  ([command supplied specs doc] (accept-panes command supplied specs doc nil))
+  ([command supplied specs doc ui]
    (let [{:keys [snapshot library]} @loaded
          {:keys [given around]} @application
          specs (when (seq specs) (in specs))]
      (out (around #(ui/accept-panes snapshot library command (in (or supplied "{}"))
                                     (cond-> (given snapshot)
-                                      (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc)))))))))
+                                      (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc))
+                                      (seq ui)    (assoc :ui ui))))))))
 
 (defn ^:export edit-panes
   "The view that :edits a kind of value, drawn over the graph loaded here as a

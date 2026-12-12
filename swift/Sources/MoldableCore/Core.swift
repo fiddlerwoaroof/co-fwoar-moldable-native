@@ -320,6 +320,8 @@ public final class Core {
         var args = [command, supplied.serialized]
         if let specs = Self.specs(of: asking) {
             args += [specs.serialized, asking?["doc"]?.string ?? command]
+            // the document the command is run in: a view that accepts its own command
+            if let ui = asking?["ui"]?.string { args.append(ui) }
         }
         let tree = try json("acceptPanes", args)
         return tree.isNull ? nil : tree
