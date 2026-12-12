@@ -320,12 +320,14 @@ public final class Core {
 
     /// A command's signature as the sheet's maker takes it — [[argument, type] ...], a
     /// value that says its kind as [argument, "any", kind] (it is asked for through the
-    /// view that :edits that kind) — from what the command loop said it lacks
+    /// view that :edits that kind; a value of the attribute another argument names says
+    /// `{"of": argument}` there) — from what the command loop said it lacks
     /// ({"args" [{"arg" "type" "is"}]}); nil where there is none.
     public static func specs(of asking: JSON?) -> JSON? {
         let specs: [JSON] = (asking?["args"]?.array ?? []).compactMap { field in
             guard let arg = field["arg"]?.string, let type = field["type"]?.string else { return nil }
-            if let kind = field["is"]?.string { return .array([.string(arg), .string(type), .string(kind)]) }
+            // (a kind is a name, or {"of": argument}: a value of the attribute that names)
+            if let kind = field["is"], !kind.isNull { return .array([.string(arg), .string(type), kind]) }
             return .array([.string(arg), .string(type)])
         }
         return specs.isEmpty ? nil : .array(specs)
