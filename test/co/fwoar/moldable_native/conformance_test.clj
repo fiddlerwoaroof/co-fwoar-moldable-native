@@ -11,6 +11,7 @@
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [co.fwoar.moldable.builtin :as builtin]
+            [co.fwoar.moldable.cut :as cut]
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
             [co.fwoar.moldable.ui :as ui]
@@ -418,6 +419,50 @@
     (is (= {"follows" "commands/toolbar" "rows" "toolbar"} (select-keys (panes "toolbar") ["follows" "rows"]))
         "a follower drawn from the rows says the kind: a port makes its platform's toolbar of them")
     (is (nil? (get (panes "toolbar") "html")) "and nothing is drawn in its place")))
+
+(defn- views-in-the-core
+  "Views asked for apart ([{\"name\" \"data\" \"state\" \"ref\" \"view\"}]), each made by
+  the core from its data -> {name pane}. The core is loaded with an **empty** graph and
+  no library: what it makes, it makes from the data alone."
+  [views]
+  (let [inputs (java.io.File/createTempFile "conformance-views" ".json")
+        bundle "resources/co/fwoar/moldable_native/moldable-core.js"]
+    (try
+      (spit inputs (json/write-str {"snapshot" {"db" (d/serializable (d/empty-db (:schema db))) "schema" {}}
+                                    "library" {} "documents" [] "views" views}))
+      (let [p   (.start (ProcessBuilder. ["node" "test/conformance.mjs" bundle (str inputs)]))
+            out (slurp (.getInputStream p))
+            err (slurp (.getErrorStream p))]
+        (when-not (zero? (.waitFor p)) (throw (ex-info (str "node failed: " err) {})))
+        (into {} (for [[k v] (json/read-str out) :when (.startsWith ^String k "view:")] [(subs k 5) v])))
+      (finally (.delete inputs)))))
+
+;; ticket:c9519085 — an inspector works out only the view it shows; a port asks the server
+;; for another's data (POST /api/ui-view) and the core makes its pane: the server's own.
+(deftest the-core-makes-a-view-from-its-data
+  (g/adapt! objects/adapter)
+  (let [doc     (ui/parse own-document)
+        lib     (library)
+        snap    {:db db :schema schema}
+        opts    {:library lib :state {} :form :pane}
+        tags    (map #(get % "tag") (get-in (on-the-jvm {"source" own-document "state" {}})
+                                            ["root" "children" 22 "inspecting" "views"]))
+        here    (into {} (for [tag tags]
+                           [tag (-> (ui/view-drawing snap doc opts "ada" tag nil) :pane json/write-str json/read-str)]))
+        asked   (vec (for [tag tags
+                           :let [rec (cut/recording snap {})]]
+                       (do (ui/view-drawing (:snapshot rec) doc (merge (:given rec) opts) "ada" tag nil)
+                           {"name" tag "ref" "ada" "view" tag "state" {}
+                            "data" (assoc (cut/data rec) "source" own-document
+                                          "frame" {"library" (components) "schema" schema})})))
+        there   (views-in-the-core asked)]
+    (is (>= (count tags) 2) "the inspected person has more than one view")
+    (is (every? #(map? (get % "pane")) (vals here)))
+    (doseq [tag tags]
+      (testing tag
+        (is (= (get here tag) (get there tag)))))
+    (is (nil? (get (views-in-the-core [(assoc (first asked) "name" "none" "view" "no-such-view")]) "none"))
+        "a view the object has not: nothing")))
 
 (deftest the-core-tests-translators-as-the-server-does
   (g/adapt! objects/adapter)

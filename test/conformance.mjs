@@ -1,5 +1,5 @@
 // The core, evaluated as JavaScriptCore will evaluate it: one script, no modules, no page.
-// Given a file of inputs ({snapshot, library, documents: [{name, source, state}]}), print
+// Given a file of inputs ({snapshot, library, documents: [{name, source, state}], views}), print
 // each document's pane tree, by name, as JSON.
 //
 //   node test/conformance.mjs BUNDLE INPUTS.json
@@ -16,5 +16,11 @@ const out = {};
 for (const { name, source, state } of documents) {
   try { out[name] = JSON.parse(core.panesJSON(source, JSON.stringify(state || {}))); }
   catch (e) { out[name] = { threw: String(e && e.message || e) }; }
+}
+// and each view asked for apart ({name, data, state, ref, view, type}: what the server
+// answers POST /api/ui-view with), made from its data, under "view:<name>"
+for (const { name, data, state, ref, view, type } of JSON.parse(fs.readFileSync(inputs, "utf8")).views || []) {
+  try { out["view:" + name] = JSON.parse(core.viewPane(JSON.stringify(data), JSON.stringify(state || {}), ref, view, type || "")); }
+  catch (e) { out["view:" + name] = { threw: String(e && e.message || e) }; }
 }
 process.stdout.write(JSON.stringify(out));
