@@ -281,6 +281,20 @@ public final class Core {
         try json("accepted", [table.serialized, command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
     }
 
+    /// What of a view that accepted its command where it stands is cleared, by what became
+    /// of the command (`outcome`: "done", "shown", or anything else: nothing), given the
+    /// live names of its acceptors and fields and what its files views held ({live
+    /// [name]}) -> {"release": {live: [name]}, "clear": [live]} — the framework's decision
+    /// (interact/accepted-clears), the browser's too.
+    public func acceptedClears(outcome: String, clears: [String], held: [String: [String]]) throws -> JSON {
+        try json(
+            "acceptedClears",
+            [
+                outcome, JSON.array(clears.map(JSON.string)).serialized,
+                JSON.object(held.mapValues { .array($0.map(JSON.string)) }).serialized,
+            ])
+    }
+
     /// What the sheet naming a wanted object gave ({argument text}; `naming` is what
     /// the command loop said to ask) -> the object to give the command, or nil where
     /// its field was left empty: it is still to be pointed at.

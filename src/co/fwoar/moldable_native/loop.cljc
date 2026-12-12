@@ -347,6 +347,13 @@
   [table [name & supplied] values]
   (interact/accepted-command (vec (get-in table ["commands" name "args"])) name supplied values))
 
+(defn accepted-clears
+  "What of a view that accepted its command where it stands is cleared, by what became
+  of the command (`outcome`: \"done\", \"shown\", or anything else: nothing) — the
+  framework's decision, the browser's too (interact/accepted-clears)."
+  [outcome clears held]
+  (interact/accepted-clears outcome clears held))
+
 (defn named
   "What the sheet that names a wanted object gave (`naming`: what `run` said to
   ask; `values`: {argument text}, what its field holds) -> the object, as a

@@ -34,7 +34,28 @@ public extension Session {
         setLive(live, left.map(\.name).joined(separator: "\n"))
     }
 
-    /// Let go of what every files view holds: an acceptor shown afresh starts empty.
+    /// A UI arrived at afresh (not the one shown, drawn again): each view in it that
+    /// accepts its command where it stands starts empty — what of it is cleared is the
+    /// core's decision (`acceptedClears`, "shown"), over the acceptors and fields its
+    /// buttons name (`clears`) — and what files views no longer drawn held is let go of.
+    func clearShown(_ tree: PaneTree) {
+        var clears: [String] = []
+        func walk(_ node: JSON) {
+            switch node {
+            case .array(let items): items.forEach(walk)
+            case .object(let o):
+                if let named = o["clears"]?.array { clears += named.compactMap(\.string) }
+                o.values.forEach(walk)
+            default: break
+            }
+        }
+        tree.root.map(walk)
+        let held = heldFiles.mapValues { $0.map(\.name) }
+        cleared(try? core.acceptedClears(outcome: "shown", clears: clears, held: held), given: heldFiles)
+        forgetHeldFiles()
+    }
+
+    /// Let go of what every files view holds.
     func forgetHeldFiles() {
         for live in heldFiles.keys.sorted() { setLive(live, "") }
         heldFiles = [:]
@@ -42,20 +63,36 @@ public extension Session {
 
     /// Run a command a view accepts where it stands, by its own button: given that it was
     /// accepted (no sheet asks), with where the view holds each argument (`reads`,
-    /// argument -> live name) known to its effects while it begins (`accepted`). Done —
-    /// no effect refused it, no sheet asks — what the view held is cleared: the files its
-    /// acceptors held as it began (what was chosen meanwhile stays) and what was typed.
-    func run(_ command: JSON, acceptedAt reads: [String: String]) async {
+    /// argument -> live name) known to its effects while it begins (`accepted`). What of
+    /// the view is cleared once it ends is the core's decision (`acceptedClears`): done
+    /// — run, and no effect refused it (`refuse`) — the files its acceptors (`clears`, the
+    /// live names of its acceptors and fields) held as it began and what was typed;
+    /// otherwise nothing.
+    func run(_ command: JSON, acceptedAt reads: [String: String], clears: [String] = []) async {
+        guard let table = commandTable else { return }
         acceptances += 1
         let mine = Accepted(id: acceptances, reads: reads)
         var given: [String: [HeldFile]] = [:]
-        for live in Set(reads.values) { if let files = heldFiles[live], !files.isEmpty { given[live] = files } }
+        for live in Set(clears) { if let files = heldFiles[live], !files.isEmpty { given[live] = files } }
         accepted = mine
-        await run(command, given: ["moldable/accepted": true])
+        let ran = await run(command, given: ["moldable/accepted": true], table: table, fromAddress: false)
         if accepted == mine { accepted = nil }
-        guard refusals.remove(mine.id) == nil, asking == nil else { return }
-        for (live, sent) in given.sorted(by: { $0.key < $1.key }) { releaseFiles(live, sent: sent) }
-        for live in Set(reads.values).subtracting(given.keys).sorted() where heldFiles[live] == nil {
+        let refused = refusals.remove(mine.id) != nil
+        let outcome = ran && !refused && asking == nil ? "done" : "not done"
+        cleared(
+            try? core.acceptedClears(outcome: outcome, clears: clears, held: given.mapValues { $0.map(\.name) }),
+            given: given)
+    }
+
+    /// Do what the core said to clear: let go of the files it names (of those `given`: what
+    /// was chosen since stays), and empty the values of the rest (one a files view holds
+    /// files under again is left to say them).
+    private func cleared(_ said: JSON?, given: [String: [HeldFile]]) {
+        for (live, names) in said?["release"]?.object ?? [:] {
+            let named = Set((names.array ?? []).compactMap(\.string))
+            releaseFiles(live, sent: (given[live] ?? []).filter { named.contains($0.name) })
+        }
+        for live in (said?["clear"]?.array ?? []).compactMap(\.string) where heldFiles[live] == nil {
             setLive(live, "")
         }
     }

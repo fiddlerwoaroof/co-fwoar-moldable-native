@@ -87,6 +87,10 @@ public struct Gadget {
     /// sends the command with what the view holds, and the command asks in no sheet.
     public var accepts: Bool { spec["accept"]?.array != nil }
 
+    /// The live names of the acceptors and fields of the view it is the own button of:
+    /// what is cleared once its command is done.
+    public var clears: [String] { spec["clears"]?.array?.compactMap(\.string) ?? [] }
+
     /// Where the view it is the own button of holds each argument of its command
     /// (argument -> live name).
     public var reads: [String: String] {
@@ -126,7 +130,8 @@ extension PaneContext {
             // does, and its effects are told where the view holds what it gives)
             if gadget.accepts {
                 let reads = gadget.reads
-                Task { await session.run(form, acceptedAt: reads) }
+                let clears = gadget.clears
+                Task { await session.run(form, acceptedAt: reads, clears: clears) }
             } else {
                 run(form)
             }

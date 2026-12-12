@@ -14,8 +14,9 @@ extension Session {
         let mine = generation
         loading = true
         self.arriving = arriving
-        // an acceptor shown afresh starts empty: what its files view held is let go of
-        if arriving { forgetHeldFiles() }
+        // a UI arrived at afresh — not the one shown, shown again (as the browser's drawing
+        // kept by its difference) — has its accepting views start empty (`clearShown`)
+        let fresh = arriving && name != self.name
         defer {
             if mine == generation {
                 loading = false
@@ -29,6 +30,7 @@ extension Session {
         do {
             let tree = try await drawn(name: name, state: state, over: held(name))
             guard mine == generation else { return }
+            if fresh { clearShown(tree) }
             let fetched = RequestLog.since(start)
             if let source = tree.source { try? cache?.saveSource(name, source) }
             received?(name, tree)

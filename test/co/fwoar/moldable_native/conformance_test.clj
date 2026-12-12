@@ -14,6 +14,7 @@
             [co.fwoar.moldable.cut :as cut]
             [co.fwoar.moldable.files] ; the :files gadget, as the store and the core load it
             [co.fwoar.moldable.graph :as g]
+            [co.fwoar.moldable.interact :as interact]
             [co.fwoar.moldable.objects :as objects]
             [co.fwoar.moldable.ui :as ui]
             [datascript.core :as d]))
@@ -618,3 +619,35 @@
         "a document that declares none changes nothing")
     (is (= untold (accepting-in-the-core specs "Sail" "{:not a document"))
         "one that does not read is as none")))
+
+(defn- clears-in-the-core
+  "What the core says of a view that accepted its command is cleared, for each case
+  ([outcome clears held])."
+  [cases]
+  (let [inputs (java.io.File/createTempFile "clears" ".json")
+        script (java.io.File/createTempFile "clears" ".mjs")]
+    (try
+      (spit inputs (json/write-str cases))
+      (spit script (str "import fs from 'node:fs'; import vm from 'node:vm';\n"
+                        "vm.runInThisContext(fs.readFileSync(process.argv[2], 'utf8'));\n"
+                        "const cases = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));\n"
+                        "process.stdout.write(JSON.stringify(cases.map(([o, c, h]) => JSON.parse(moldableCore.acceptedClears(o, JSON.stringify(c), JSON.stringify(h))))));\n"))
+      (let [p   (.start (ProcessBuilder. ["node" (str script) "resources/co/fwoar/moldable_native/moldable-core.js" (str inputs)]))
+            out (slurp (.getInputStream p))]
+        (.waitFor p)
+        (json/read-str out))
+      (finally (.delete inputs) (.delete script)))))
+
+(deftest what-an-accepting-view-clears-is-the-cores-decision-as-the-browsers
+  ;; facts#edff91d5: cleared when shown afresh and when its command is done, never else;
+  ;; the browser asks co.fwoar.moldable.interact the same
+  (let [clears ["chosen/value" "name/value" "note/value"]
+        held   {"chosen/value" ["a.txt" "b.txt"]}
+        cases  [["done" clears held] ["shown" clears {}] ["not done" clears held] ["refused" clears held]
+                ["done" ["name/value" "name/value"] {"other/value" ["x"]}]]
+        here   (mapv #(apply interact/accepted-clears %) cases)]
+    (is (= {"release" {"chosen/value" ["a.txt" "b.txt"]} "clear" ["name/value" "note/value"]} (first here)))
+    (is (= {"release" {} "clear" clears} (second here)) "shown afresh: every field emptied")
+    (is (= [{"release" {} "clear" []} {"release" {} "clear" []}] (subvec here 2 4)) "not done: nothing")
+    (is (= {"release" {} "clear" ["name/value"]} (peek here)) "only the view's own, once each")
+    (is (= here (clears-in-the-core cases)) "the core says what the framework says")))

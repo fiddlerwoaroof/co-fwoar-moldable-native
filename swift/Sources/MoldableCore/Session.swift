@@ -276,7 +276,11 @@ public final class Session {
         await run(command, given: given, table: table, fromAddress: false)
     }
 
-    func run(_ command: JSON, given: [String: JSON] = [:], table: JSON, fromAddress: Bool) async {
+    /// -> whether the command was done: run, its effects performed (not asked for in a
+    /// sheet, not wanting an argument, not to be confirmed, not unavailable or unknown,
+    /// and the core not failing).
+    @discardableResult
+    func run(_ command: JSON, given: [String: JSON] = [:], table: JSON, fromAddress: Bool) async -> Bool {
         // Only a command the frame's route table has a row for is routing — whatever the
         // rows are; no command is named here: it alone begins a navigation (on a phone,
         // what shows the page), and writes the address and the history when it ends — as
@@ -293,7 +297,7 @@ public final class Session {
         do {
             let out = try core.run(
                 table: table, command: command, given: .object(given), state: state, tested: applying)
-            if await pending(out, command: command, given: given, fromAddress: fromAddress) { return }
+            if await pending(out, command: command, given: given, fromAddress: fromAddress) { return false }
             if let next = out["state"], case .document(var d) = displayed {
                 d.state = next
                 displayed = .document(d)
@@ -310,8 +314,10 @@ public final class Session {
             if let route, mine == navigation {
                 addressed(visit?.id == mine ? visit?.replaced ?? route.path : route.path, history: route.history)
             }
+            return true
         } catch {
             notice = plainly(error)
+            return false
         }
     }
 

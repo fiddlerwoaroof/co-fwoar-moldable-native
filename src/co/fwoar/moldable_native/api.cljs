@@ -338,6 +338,15 @@
   [table command values]
   (out (loop/accepted (in table) (in command) (in values))))
 
+(defn ^:export accepted-clears
+  "JSON strings in, JSON out: what of a view that accepted its command where it
+  stands is cleared — `outcome` (\"done\", \"shown\", else nothing), the live names
+  of its acceptors and fields (its button's \"clears\"), what its files views held
+  ({live [name ...]}) -> {\"release\" {live [name ...]} \"clear\" [live ...]}
+  (loop/accepted-clears)."
+  [outcome clears held]
+  (out (loop/accepted-clears (str outcome) (in clears) (in held))))
+
 (defn ^:export named
   "JSON strings in, JSON out: what the sheet naming a wanted object gave
   ({argument text}) -> the object to give the command, or null where it was left
@@ -532,6 +541,7 @@
              :disabled     disabled
              :enabledCommand enabled-command
              :accepted     accepted
+             :acceptedClears accepted-clears
              :named        named
              :prepareSheet prepare-sheet
              :give         give
