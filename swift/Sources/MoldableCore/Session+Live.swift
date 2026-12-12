@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 // MARK: - Live data: what a component provides as things change, and what follows it
 //
@@ -16,18 +17,82 @@ import Foundation
 // with a key, and marks those the source names (`follows(_:_:)`, `followed(_:)`): a row
 // of links, a catalog, a heading index. The other is drawn from the rows themselves (its
 // pane says "rows", the kind): it reads `rows(of:)` — the toolbar is the one there is,
-// and a port makes its platform's toolbar of the same commands, drawing nothing in the
-// pane's place.
+// and a port makes its platform's toolbar of those rows (`toolbarRows`), drawing nothing
+// in the pane's place.
+//
+// What a gadget holds — what was typed in a field of a sheet, chosen in its menu — is
+// live data too: the gadget says the name it provides its value under ("live", as the
+// browser's field provides `:value`), and what it holds is that source's one row
+// (`setLive`, `held`). So a sheet's values are read as any live source's are, and are
+// not a map of their own.
 
 /// How a port answers for a component that provides live data: the session and the
 /// component's pane -> the rows now, or nil where it has none to say.
 public typealias LiveProvider = @MainActor (Session, JSON) -> [[JSON]]?
 
+/// What is said of one live source: its rows, or none said (nil), and whether a gadget
+/// holds them — what was typed or chosen in it, let go of when its sheet is (`release`)
+/// — or the application said them, its own to take back. Observed on its own: a view
+/// that reads one source is drawn again when that source's rows change, and no other's.
+@MainActor
+@Observable
+final class Said {
+    var rows: [[JSON]]?
+    @ObservationIgnored var held = false
+}
+
 public extension Session {
+    /// What is said of `source` (made, with nothing said, where it was never asked
+    /// about: what reads it now is drawn again when something is said).
+    private func said(of source: String) -> Said {
+        if let said = said[source] { return said }
+        let made = Said()
+        said[source] = made
+        return made
+    }
+
     /// Say a live source's rows (the application's own: what nothing here can work out),
     /// or take them back (nil): whatever follows the source is drawn again.
     func publish(_ source: String, _ rows: [[JSON]]?) {
-        if published[source] != rows { published[source] = rows }
+        let said = said(of: source)
+        said.held = false
+        if said.rows != rows { said.rows = rows }
+    }
+
+    /// The rows said of a live source (`publish`, `setLive`), nil where none are: what
+    /// `rows(of:)` answers before it asks the port.
+    func published(_ source: String) -> [[JSON]]? { said(of: source).rows }
+
+    /// What a gadget holds now (typed, chosen), under the name it provides it by: that
+    /// live source's one row. It is the gadget's until it is let go of — its sheet
+    /// accepted or cancelled, or (a form's) what it is in drawn again.
+    func setLive(_ name: String, _ value: String) {
+        let said = said(of: name)
+        said.held = true
+        let rows: [[JSON]] = [[.string(value)]]
+        if said.rows != rows { said.rows = rows }
+    }
+
+    /// The one value said of a live source — what a gadget holds under the name — as
+    /// text, or nil where nothing is said of it.
+    func held(_ name: String) -> String? { published(name)?.first?.first?.string }
+
+    /// Everything gadgets hold now, by name (a sheet's values as one map: for a look at
+    /// them all; one is read with `held`).
+    var live: [String: String] {
+        said.reduce(into: [:]) { all, entry in
+            if entry.value.held, let value = entry.value.rows?.first?.first?.string { all[entry.key] = value }
+        }
+    }
+
+    /// Let go of what gadgets hold — all of it (a sheet is over), or those whose name
+    /// `named` picks (a form's, when what it is in is drawn again). What the application
+    /// said itself is not a gadget's, and stays.
+    internal func release(_ named: (String) -> Bool = { _ in true }) {
+        for (name, said) in said where said.held && named(name) {
+            said.held = false
+            if said.rows != nil { said.rows = nil }
+        }
     }
 
     /// Say how a component of the application's own provides its live data: `tag` is the
@@ -51,7 +116,7 @@ public extension Session {
     /// nothing does (or `source` is nil: a pane that follows nothing).
     func rows(of source: String?) -> [[JSON]] {
         guard let source else { return [] }
-        if let rows = published[source] { return rows }
+        if let rows = published(source) { return rows }
         guard let pane = publisher(of: source),
             let provider = liveProviders[pane.tag] ?? Session.ownProviders[pane.tag]
         else { return [] }
@@ -119,9 +184,36 @@ public extension Session {
             let watched = (pane["ids"]?.array ?? []).compactMap(\.string)
             return watched.isEmpty || watched.contains(reading) ? [[.string(reading)]] : nil
         },
-        "commands": { session, _ in
-            guard let table = session.commandTable else { return nil }
-            return try? session.core.toolbar(table: table)
-        },
+        "commands": { session, _ in session.tableToolbar },
     ]
+
+    /// Where the toolbar's rows are kept (`answers`) until the table in force changes.
+    internal static let toolbarAnswer = "live/toolbar"
+
+    /// The commands of the table in force that take a place in a toolbar, as the core
+    /// has them (`co.fwoar.moldable-native.loop/toolbar`: by group, the frame's own last,
+    /// and in each by their order) -> [[command, group, label, title, symbol, gated] ...].
+    /// Kept until the table changes: a bar asks at every drawing.
+    internal var tableToolbar: [[JSON]]? {
+        guard let table = commandTable else { return nil }
+        if let kept = answers[Session.toolbarAnswer]?.array { return kept.compactMap(\.array) }
+        guard let rows = try? core.toolbar(table: table) else { return nil }
+        answers[Session.toolbarAnswer] = .array(rows.map(JSON.array))
+        return rows
+    }
+
+    /// The commands that take a place in a toolbar now: the rows of the frame's
+    /// `:commands` component's live `:toolbar` — what a `:toolbar` follows in a browser —
+    /// asked as any live source's are (`rows(of:)`: what the application says for it,
+    /// else the core's answer for the table in force). A port makes its platform's
+    /// toolbar of these and sorts or groups nothing itself. Where no pane provides them
+    /// (nothing is drawn in a frame yet), they are the core's for the table in force.
+    var toolbarRows: [[JSON]] {
+        func walk(_ pane: JSON) -> String? {
+            if pane.tag == "commands", let live = pane["live"]?.string { return live }
+            return pane.children.lazy.compactMap(walk).first
+        }
+        if let source = tree?.root.flatMap(walk) ?? frameTree?.root.flatMap(walk) { return rows(of: source) }
+        return tableToolbar ?? []
+    }
 }

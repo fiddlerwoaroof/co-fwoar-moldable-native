@@ -19,7 +19,7 @@ import SwiftUI
 /// value carries its own mark. No pane names a command but through its gadget.
 ///
 /// A gadget that says `live` has no callback: what it holds is kept by the session
-/// under that name (`Session.live`) and read when the sheet it is in is accepted —
+/// under that name (`Session.setLive`, a live source of one row) and read when the sheet it is in is accepted —
 /// the fields and menus of a view that :accepts a command, and a form's fields. A
 /// push-button that says `form` sends a form (as the browser's data-form-command): its
 /// command with `{field value}` last, as JSON, a plain value — each field's value what
@@ -83,7 +83,7 @@ extension PaneContext {
     /// A gadget's activation, through the command loop: a form's button sends what its
     /// fields hold.
     public func activate(_ gadget: Gadget) {
-        if let form = gadget.sending({ session.live[$0] }) {
+        if let form = gadget.sending({ session.held($0) }) {
             run(form)
         } else if let command = gadget.activation {
             run(command)
@@ -108,7 +108,7 @@ extension PaneContext {
 
     /// What a gadget holds: its live value, else what it was drawn with.
     func held(_ gadget: Gadget) -> String? {
-        gadget.live.flatMap { session.live[$0] } ?? gadget.spec["value"]?.string
+        gadget.live.flatMap { session.held($0) } ?? gadget.spec["value"]?.string
     }
 }
 

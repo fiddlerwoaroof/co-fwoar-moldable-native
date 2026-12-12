@@ -111,13 +111,13 @@ public final class Session {
     /// The sheet asking for a command's arguments, all at once: the view that :accepts
     /// the command, or a field for each. Nil when nothing is asked.
     public internal(set) var asking: Asking?
-    /// What the gadgets of the sheet hold, by the name each provides it under (a live
-    /// source's name): read when the sheet is accepted.
-    public internal(set) var live: [String: String] = [:]
-    /// The rows of the live sources the application says itself (`publish`), by the
-    /// name each goes by. What the port can work out — what is being shown, the heading
-    /// being read — is not kept here: it is asked for when it is read (`rows(of:)`).
-    public internal(set) var published: [String: [[JSON]]] = [:]
+    /// The live sources whose rows are said, each by the name it goes by: what the
+    /// application says itself (`publish`) and what a gadget holds (`setLive`: what was
+    /// typed or chosen in it, one row of one value). What the port can work out — what is
+    /// being shown, the heading being read — is not kept here: it is asked for when it is
+    /// read (`rows(of:)`). Each is observed on its own (`Said`): what follows one source is
+    /// not drawn again because another's rows changed (a key typed in a sheet's field).
+    @ObservationIgnored var said: [String: Said] = [:]
     /// How the application answers for a component of its own that provides live data
     /// (`provide(live:)`), by the component's tag.
     @ObservationIgnored var liveProviders: [String: LiveProvider] = [:]
@@ -453,6 +453,7 @@ extension Session {
     /// The command table again, the view's over the frame's, when either changes.
     fileprivate func inheritTable() {
         defer { enablement() }
+        answers[Session.toolbarAnswer] = nil
         guard tree != nil || frameTree != nil else {
             commandTable = nil
             return

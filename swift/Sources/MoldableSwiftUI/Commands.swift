@@ -4,7 +4,7 @@ import SwiftUI
 // The command table as the menu bar and toolbar. A command that declares `:menu`
 // or `:toolbar` (`:label`, else its doc; `:symbol` SF Symbol; `:keys` e.g.
 // "cmd+opt+i"; `:sheet` true when it opens a sheet; `:order` sort key) becomes an
-// item in `MoldableCommands` or `TableCommand.toolbarGroup(_:in:)`: chosen, it runs
+// item in `MoldableCommands` or a toolbar (`Session.toolbarCommands`): chosen, it runs
 // through the session like any other command, and asks for what it lacks. One that
 // is not enabled now (`Session.enabled`: the command says when it applies) is drawn
 // disabled in the menu bar; an application's toolbar does the same with its items.
@@ -96,37 +96,21 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
             .sorted { $0.menu < $1.menu }
     }
 
-    /// The table's commands belonging to `group` (`:toolbar`), sorted by `:order` then title.
-    public static func toolbarGroup(_ group: String, in table: JSON?) -> [TableCommand] {
-        guard case .object(let commands)? = table?["commands"] else { return [] }
-        return commands.compactMap { name, c -> TableCommand? in
-            guard let cmd = TableCommand(name: name, json: c), cmd.toolbar == group else { return nil }
-            return cmd
+    /// A toolbar's rows ([[command, group, label, title, symbol, gated] ...], as the core
+    /// has them: `Session.toolbarRows`) as commands, in the rows' order: each with what
+    /// its command says of itself in `table` (its label and short label, its key, its
+    /// menu, whether it asks), its group the row's. A row whose command the table does
+    /// not hold (rows an application says itself) is what the row says: its label, its symbol.
+    public static func toolbar(_ rows: [[JSON]], in table: JSON?) -> [TableCommand] {
+        rows.compactMap { row -> TableCommand? in
+            guard let name = row.first?.string, row.count > 1, let group = row[1].string, !group.isEmpty else { return nil }
+            if let said = table?["commands"]?[name], let cmd = TableCommand(name: name, json: said), cmd.toolbar == group {
+                return cmd
+            }
+            let label = row.count > 2 ? row[2].string : nil
+            let symbol = row.count > 4 ? row[4].string.flatMap { $0.isEmpty ? nil : $0 } : nil
+            return TableCommand(name: name, title: label ?? name, toolbar: group, symbol: symbol)
         }
-        .sorted(by: ordered)
-    }
-
-    /// The group a frame's own toolbar commands are in (the palette's): the last in a bar,
-    /// as the framework's own toolbar has it (`co.fwoar.moldable.toolbar/frame-group`).
-    public static let frameToolbarGroup = "primary"
-
-    /// The toolbar groups the table's commands name, by name — the frame's own
-    /// (`frameToolbarGroup`) last, so what a shown document adds comes before what is
-    /// always there. The table is the one in force (the shown document's over the
-    /// frame's), so a document's command that names a group is among them while it is shown.
-    public static func toolbarGroups(in table: JSON?) -> [String] {
-        guard case .object(let commands)? = table?["commands"] else { return [] }
-        let named = Set(commands.compactMap { name, c in TableCommand(name: name, json: c)?.toolbar })
-        return named.sorted {
-            ($0 == frameToolbarGroup ? 1 : 0, $0) < ($1 == frameToolbarGroup ? 1 : 0, $1)
-        }
-    }
-
-    /// The commands a bar holds that leaves out the groups `without` (those the application
-    /// places elsewhere): every other group's, in the groups' order and each group's own —
-    /// so a shown document's command that names a group is a bar item while it is shown.
-    public static func barGroups(in table: JSON?, without: [String] = []) -> [TableCommand] {
-        toolbarGroups(in: table).filter { !without.contains($0) }.flatMap { toolbarGroup($0, in: table) }
     }
 
     /// Its key parsed into `BarShortcut` (`"cmd+shift+l"` -> `⇧⌘L`), or nil where none is
@@ -168,6 +152,36 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
 }
 
 public typealias MenuCommand = TableCommand
+
+// The toolbar is the core's to say: which commands take a place in one, in which group
+// and in what order (`co.fwoar.moldable-native.loop/toolbar`, the rows the frame's
+// `:commands` provides live — the browser's bar holds the same). Nothing here sorts or
+// groups: a port's bar is these, in this order, less the groups it has another control for.
+extension Session {
+    /// The commands that take a place in a toolbar now, in a bar's order: by group — the
+    /// frame's own last, so what a shown document adds comes before what is always there
+    /// — and in each by their order. Of the table in force (the shown document's over
+    /// the frame's), so a document's command that names a group is among them while it
+    /// is shown.
+    public var toolbarCommands: [TableCommand] { TableCommand.toolbar(toolbarRows, in: commandTable) }
+
+    /// The toolbar's commands of one group (`:toolbar`), in their order.
+    public func toolbarGroup(_ group: String) -> [TableCommand] { toolbarCommands.filter { $0.toolbar == group } }
+
+    /// The toolbar's groups, in a bar's order.
+    public var toolbarGroups: [String] {
+        toolbarCommands.reduce(into: []) { groups, cmd in
+            if let group = cmd.toolbar, groups.last != group { groups.append(group) }
+        }
+    }
+
+    /// The commands a bar holds that leaves out the groups `without` (those the
+    /// application places elsewhere), in a bar's order (as
+    /// the browser's bar keeps them: `co.fwoar.moldable.toolbar/kept`).
+    public func barCommands(without: [String] = []) -> [TableCommand] {
+        toolbarCommands.filter { cmd in !without.contains { $0 == cmd.toolbar } }
+    }
+}
 
 /// The menu bar's menus made from the focused window's command table. Put it in an
 /// app's scene: `.commands { MoldableCommands() }`. There is room for four menus of
