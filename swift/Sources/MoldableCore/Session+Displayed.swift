@@ -145,6 +145,13 @@ public enum DisplayedScreen {
         }
     }
 
+    /// What the server said of the commands that have a `:when`, in the state shown
+    /// (`Document.holds`); nil where it has said nothing, or no document is shown.
+    public var holds: JSON? {
+        if case .document(let d) = self { return d.holds }
+        return nil
+    }
+
     public var scroll: ScreenScrollState {
         switch self {
         case .empty(let e): e.scroll
@@ -193,9 +200,7 @@ extension Session {
     /// drawn in that state.
     public var applying: JSON {
         var all = tested.object ?? [:]
-        var holds: JSON?
-        if case .document(let d) = displayed { holds = d.holds }
-        all["commands"] = holds ?? tree?.enabledCommands ?? [:]
+        all["commands"] = displayed.holds ?? tree?.enabledCommands ?? [:]
         return .object(all)
     }
 

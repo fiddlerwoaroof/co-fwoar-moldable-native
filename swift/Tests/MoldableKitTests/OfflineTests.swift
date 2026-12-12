@@ -37,7 +37,20 @@ final class Answering: Transport, @unchecked Sendable {
     var asked: [(name: String, objects: [String])] = []
     init(_ inner: Transport) { self.inner = inner }
     func listing() async throws -> [UIEntry] { try await inner.listing() }
-    func panes(name: String, state: JSON) async throws -> PaneTree { try await inner.panes(name: name, state: state) }
+    /// A command its trees say has a condition (`"tested"`), as one with a `:when` has.
+    var conditioned: String?
+    func panes(name: String, state: JSON) async throws -> PaneTree {
+        var tree = try await inner.panes(name: name, state: state)
+        if let conditioned, var table = tree.table.object, var commands = table["commands"]?.object,
+            var command = commands[conditioned]?.object
+        {
+            command["tested"] = true
+            commands[conditioned] = .object(command)
+            table["commands"] = .object(commands)
+            tree.table = .object(table)
+        }
+        return tree
+    }
     func snapshot() async throws -> String { try await inner.snapshot() }
     func library() async throws -> [String: String] { try await inner.library() }
     func applicable(name: String, objects: [String]) async throws -> JSON? {
@@ -333,6 +346,17 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(session.applying["commands"], session.tree?.enabledCommands, "what the tree came with")
         await session.answering?.value
         XCTAssertEqual(session.applying["commands"], session.tree?.enabledCommands, "a server that says nothing of them")
+
+        // what is drawn disabled follows the server's answer: a command with a condition
+        // the tree came without an answer for is disabled until the server says it holds
+        server.conditioned = "set-slot"
+        await session.show("own", state: ["who": "ada"])
+        await session.answering?.value
+        XCTAssertFalse(session.enabled("set-slot"), "its condition is not answered")
+        server.answer = ["1": ["ada": true], "commands": ["set-slot": true]]
+        await session.redraw()
+        await session.answering?.value
+        XCTAssertTrue(session.enabled("set-slot"), "the server said it holds: the core is asked again")
     }
 
     /// A tree drawn again is asked for with the tokens of the panes held, and the panes
