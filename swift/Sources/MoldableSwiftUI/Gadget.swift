@@ -12,6 +12,8 @@ import SwiftUI
 /// | `text-field`, `text-area` | a field (Return), an editor (Set) | `value-changed`, the text last |
 /// | `option-pane` | a menu | `value-changed`, the option's value last |
 /// | `toggle-button` | a switch (a check box on the Mac) | — (a form's field) |
+/// | `grid` | rows of fields, a button to add one and one to take each out | — (it holds its rows, as written) |
+/// | `file-chooser` | a button that opens the platform's file picker | `file`, the name the server kept the file under last |
 ///
 /// A text is marked a plain value ("=…") where the gadget says `plain`; an option's
 /// value carries its own mark. No pane names a command but through its gadget.
@@ -38,6 +40,7 @@ public struct Gadget {
     /// command is not enabled is drawn disabled (`Session.enabled`).
     public var commandName: String? {
         activation?.array?.first?.string ?? spec["value-changed"]?.array?.first?.string
+            ?? spec["file"]?.array?.first?.string
     }
 
     /// The command a push-button that sends a form runs: its activation with the
@@ -142,6 +145,11 @@ public struct GadgetView: View {
             OptionGadget(gadget: gadget, label: label, ctx: ctx)
         case "toggle-button":
             ToggleGadget(gadget: gadget, label: label ?? gadget.label, ctx: ctx)
+        case "grid":
+            // a new value from the document starts it again, as a text gadget
+            GridGadget(gadget: gadget, ctx: ctx).id(gadget.spec["value"]?.string)
+        case "file-chooser":
+            FileGadget(gadget: gadget, ctx: ctx)
         default:
             Text("a gadget this port does not draw: \(gadget.kind)").foregroundStyle(.secondary)
         }

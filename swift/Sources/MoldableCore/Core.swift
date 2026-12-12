@@ -311,6 +311,13 @@ public final class Core {
         return tree.isNull ? nil : tree
     }
 
+    /// A grid gadget's rows as written (EDN text), made of its columns (the gadget's)
+    /// and each row's cells as the text in their boxes: a cell of a column of data is
+    /// what its text reads as, empty cells at a row's end and empty rows are left out.
+    public func gridValue(columns: JSON, rows: [[String]]) throws -> String {
+        try string("gridValue", [columns.serialized, JSON.array(rows.map { .array($0.map(JSON.string)) }).serialized]) ?? "[]"
+    }
+
     /// A command's signature as the sheet's maker takes it — [[argument, type] ...], a
     /// value that says its kind as [argument, "any", kind] (it is asked for through the
     /// view that :edits that kind) — from what the command loop said it lacks
@@ -332,6 +339,10 @@ extension Session {
     /// What the application's core offers beyond the framework's own (`Core.offered`):
     /// the wiki's, a formula as MathML -> its answer, or nil.
     public func offered(_ name: String, _ args: [String]) -> String? { try? core.offered(name, args) }
+
+    /// A grid gadget's rows as written, by the core (`Core.gridValue`); nil where the
+    /// core could not make them.
+    public func gridValue(columns: JSON, rows: [[String]]) -> String? { try? core.gridValue(columns: columns, rows: rows) }
 
     /// Same as `offered(_:_:)`, propagating any exception thrown by the core (such as
     /// missing host data like `namespaces.json`).

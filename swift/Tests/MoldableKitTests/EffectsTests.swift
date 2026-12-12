@@ -25,10 +25,19 @@ final class Writable: Transport, @unchecked Sendable {
     }
     func snapshot() async throws -> String { try await inner.snapshot() }
     func library() async throws -> [String: String] { try await inner.library() }
+    /// What a write is answered (an import's count).
+    var answers: JSON = [:]
+    var kept: [(name: String, bytes: Data)] = []
     func write(_ path: String, _ body: JSON) async throws -> JSON {
         if refuses { throw HTTPTransport.Refused(status: 400, message: "no such attribute") }
         written.append((path, body))
-        return [:]
+        return answers
+    }
+    func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON {
+        if refuses { throw HTTPTransport.Refused(status: 400, message: "not a file to import") }
+        let name = query.first { $0.name == "name" }?.value ?? ""
+        kept.append((path + "?" + name, bytes))
+        return ["file": .string(name)]
     }
 }
 

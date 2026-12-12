@@ -34,8 +34,8 @@
    ":person/born"  {":graph/doc" "the year a person was born"}})
 
 (def ^:private own-document
-  "One document using every pane the framework draws natively, a waiting source,
-  an HTML island (:markdown, :choose) and the document's own commands."
+  "One document using every pane the framework draws natively, a waiting source
+  and the document's own commands."
   (pr-str
    '{:ui/title "People"
      :ui/state {:who "ada" :where nil :path "ada|london" :word nil :tab nil :order nil}
@@ -92,6 +92,10 @@
                  [:object-view {:object [:state :who] :view "year-people"}]
                  ;; a table's column by a view of its type, sorted by what a slot holds
                  [:table {:source :people :views ["person-brief"] :sort :order}]
+                 ;; rows edited in place (a gadget of its own class), a column of data
+                 [:grid {:as :rows :columns ["word" ["year" :edn]] :rows "[[\"lace\" 1815] [\"moth\"]]"}]
+                 ;; a file to import: nothing here reads files, and it says so
+                 [:import {:slot :word}]
                  [:inspector {:slot :who :tab :tab}]]}))
 
 (def ^:private live-document
@@ -203,7 +207,9 @@
       :props    {:object {:type :object :required true}}
       :translators [{:from :entity :gesture :describe :command [:inspect :object]}]
       :layout   [:person-known {:object [:prop :object]}]})
-   ;; a view whose whole drawing is an HTML island: its markup says the scope
+   ;; a view whose whole drawing is an HTML island: its markup says the scope (the
+   ;; framework's own islands are now only its behaviours' marks: ticket:2240f78f
+   ;; made :grid, which stood here, a gadget)
    "person-note"
    (pr-str
     '{:doc      "a note beside a person"
@@ -212,7 +218,7 @@
       :order    90
       :props    {:object {:type :object :required true}}
       :translators [{:from :entity :gesture :describe :command [:inspect :object]}]
-      :layout   [:grid {:columns ["word" "year"] :rows "[[\"lace\" 1815]]"}]})})
+      :layout   [:router {:routes [["/note" "show-ui"]]}]})})
 
 (def ^:private scoped-document
   "A document that draws those views each way a view is drawn: placed in the
@@ -394,10 +400,10 @@
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
         (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region" "tabs" "details" "object-view"
-                "list" "tiles" "object-view" "object-view" "table" "inspector"]
+                "list" "tiles" "object-view" "object-view" "table" "grid" "import" "inspector"]
                (map #(get % "tag") (get root "children"))))
         (testing "items by a view of their type, a value by a view of its type, and lazy tabs"
-          (let [[viewed tiles year misfit table lazy] (drop 12 (get root "children"))
+          (let [[viewed tiles year misfit table grid import lazy] (drop 12 (get root "children"))
                 tabbed (last (get-in there ["own-tab" "root" "children"]))]
             (is (seq (get viewed "items")))
             (is (every? #(= "person-brief" (get % "view")) (get viewed "items")))
@@ -412,6 +418,21 @@
               (is (every? #(= "stat" (get-in % [0 "pane" "tag"])) (get table "rows")))
               (is (every? #(string? (get-in % [0 "object"])) (get table "rows")))
               (is (every? #(not (map? (get % 1))) (get table "rows")) "a column with no view is as it was"))
+            (testing "how the table stands is the slot's: its rows in that order, no more than are shown, a gadget a heading"
+              (let [sorted (nth (get-in there ["own-sorted" "root" "children"]) 16)]
+                (is (= {"column" 1 "desc" true "shown" 2 "total" 2} (dissoc (get table "order") "heads"))
+                    "the slot empty: by its last column, a column of numbers from the largest")
+                (is (= [1906 1815] (map second (get table "rows"))))
+                (is (= ["set-slot" "order" "=1 asc"] (get-in table ["order" "heads" 1 "activate"])))
+                (is (= [1906] (map second (get sorted "rows"))) "\"=1 desc 1\": the latest, and one row")
+                (is (= {"column" 1 "desc" true "shown" 1 "total" 2} (select-keys (get sorted "order") ["column" "desc" "shown" "total"])))
+                (is (= ["set-slot" "order" "=1 desc 101"] (get-in sorted ["order" "more" "activate"])))))
+            (testing "rows to edit and a file to import are gadgets, not HTML"
+              (is (= {"class" "grid" "live" "rows/value" "value" "[[\"lace\" 1815] [\"moth\"]]"
+                      "columns" [{"name" "word"} {"name" "year" "edn" true}] "rows" [["lace" "1815"] ["moth" ""]]}
+                     (get grid "gadget")))
+              (is (= true (get import "unsupported")) "nothing in the core reads files")
+              (is (not-any? #(contains? % "html") [grid import])))
             (is (= 0 (get-in lazy ["inspecting" "shown"])))
             (is (= 1 (count (filter #(contains? % "pane") (get-in lazy ["inspecting" "views"])))))
             (is (= "person-brief" (get-in tabbed ["inspecting" "views" (get-in tabbed ["inspecting" "shown"]) "tag"])))))

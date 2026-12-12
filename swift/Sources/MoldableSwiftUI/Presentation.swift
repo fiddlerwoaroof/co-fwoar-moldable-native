@@ -428,6 +428,8 @@ extension View {
         // (and an object described: the sheet the session's `describe` raises)
         return modifier(InputContext(session: session, manager: manager))
             .modifier(Describing(session: session, manager: manager))
+            // (and a view being molded: the designer over what is shown)
+            .modifier(Molding(session: session))
     }
 }
 

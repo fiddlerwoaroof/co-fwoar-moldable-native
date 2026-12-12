@@ -14,6 +14,8 @@ extension FrameManager {
         register("markdown") { p, c in AnyView(MarkdownPane(pane: p, ctx: c)) }
         register("section") { p, c in AnyView(SectionPane(pane: p, ctx: c)) }
         register("dialog") { p, c in AnyView(DialogPane(pane: p, ctx: c)) }
+        register("import") { p, c in AnyView(ImportPane(pane: p, ctx: c)) }
+        register("grid") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, ctx: c)) }
         // text
         register("heading") { p, _ in AnyView(HeadingPane(pane: p)) }
         register("text") { p, _ in
@@ -246,66 +248,6 @@ private struct TreeNode: View {
     }
 }
 
-struct TablePane: View {
-    let pane: JSON
-    let ctx: PaneContext
-    var body: some View {
-        let columns = pane["columns"]?.array ?? []
-        let rows = pane["rows"]?.array ?? []
-        if rows.isEmpty {
-            Text("no results").foregroundStyle(.secondary)
-        } else {
-            #if os(macOS)
-            // AppKit's table: sorted, resized, typed into, dragged from
-            MacTable(columns: columns, rows: rows, ctx: ctx)
-                .frame(height: MacTable.height(rows: rows.count))
-            #else
-            // a grid where the box is wide enough for it; else a card per row (a phone)
-            ViewThatFits(in: .horizontal) {
-                grid(columns, rows).fixedSize(horizontal: true, vertical: false)
-                cards(columns, rows)
-            }
-            #endif
-        }
-    }
-
-    private func cards(_ columns: [JSON], _ rows: [JSON]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                let cells = row.array ?? []
-                VStack(alignment: .leading, spacing: 2) {
-                    if let head = cells.first { Cell(cell: head, ctx: ctx).font(.body.weight(.medium)) }
-                    ForEach(Array(cells.dropFirst().enumerated()), id: \.offset) { i, cell in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(columns.indices.contains(i + 1) ? columns[i + 1].text : "").font(.caption).foregroundStyle(.secondary)
-                            Cell(cell: cell, ctx: ctx)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 6).fill(.background))
-            }
-        }
-    }
-
-    private func grid(_ columns: [JSON], _ rows: [JSON]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-            GridRow {
-                ForEach(Array(columns.enumerated()), id: \.offset) { _, c in
-                    Text(c.text).font(.caption.bold()).foregroundStyle(.secondary)
-                }
-            }
-            Divider()
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                GridRow {
-                    ForEach(Array((row.array ?? []).enumerated()), id: \.offset) { _, cell in Cell(cell: cell, ctx: ctx) }
-                }
-            }
-        }
-    }
-}
-
 struct ListPane: View {
     let pane: JSON
     let ctx: PaneContext
@@ -411,11 +353,24 @@ struct InspectedObject: View {
                     Spacer(minLength: 0)
                     if let close { DismissGadget(gadget: Gadget(close), ctx: ctx, symbol: "xmark.circle.fill").foregroundStyle(.secondary) }
                 }
-                if views.count > 1 {
-                    Picker("View", selection: selection) {
-                        ForEach(Array(views.enumerated()), id: \.offset) { i, v in Text(v["title"]?.string ?? "").tag(i) }
+                // the view shown can be molded where it is: the designer over this UI
+                // (only for a session that may design: a command not enabled is not offered)
+                let design = (views.indices.contains(tab) ? views[tab]["design"].map(Gadget.init) : nil)
+                    .flatMap { ctx.enabled($0) ? $0 : nil }
+                if views.count > 1 || design != nil {
+                    HStack(spacing: 8) {
+                        if views.count > 1 {
+                            Picker("View", selection: selection) {
+                                ForEach(Array(views.enumerated()), id: \.offset) { i, v in Text(v["title"]?.string ?? "").tag(i) }
+                            }
+                            .pickerStyle(.segmented).labelsHidden()
+                        } else {
+                            Spacer(minLength: 0)
+                        }
+                        if let design {
+                            DismissGadget(gadget: design, ctx: ctx, symbol: "pencil").foregroundStyle(.secondary)
+                        }
                     }
-                    .pickerStyle(.segmented).labelsHidden()
                 }
             }
             .padding(scrolls ? 12 : 0)

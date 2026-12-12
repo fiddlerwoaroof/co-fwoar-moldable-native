@@ -30,6 +30,20 @@ extension Session {
             }
         case "schema-set", "schema-remove", "schema-declare", "fact-assert", "fact-retract":
             return await edit(what, args)
+        case "import-data":
+            return await importData(args)
+        case "design":
+            // molding in place: the designer is the server's, shown by the port over
+            // what is shown (`molding`); nothing here is drawn again until it closes
+            if args.count >= 2, !args[0].text.isEmpty {
+                if offline {
+                    notice = "The designer is the server's: it can't be opened offline."
+                } else {
+                    molding = MoldedView(view: args[0].text, object: args[1].text)
+                    notice = nil
+                }
+                return false
+            }
         default:
             break
         }
@@ -86,5 +100,74 @@ extension Session {
         }
         await redraw()
         return true
+    }
+
+    /// The designer was closed: the components as they now are given to the core (and
+    /// kept, where a copy is), and what is shown drawn again — in the state it was in,
+    /// at the address it had — so the view just molded is the one seen.
+    public func molded() async {
+        guard molding != nil else { return }
+        molding = nil
+        if hasGraph, let library = try? await transport.library() {
+            try? core.setLibrary(library)
+            try? cache?.saveLibrary(library)
+        }
+        await redraw()
+    }
+
+    /// A file's rows imported as they were mapped (the `:import` component's button):
+    /// the server does it, as the browser asks it to (`POST /api/import {file, form}`),
+    /// and what it says is put in the slot `imported` — the UI is then drawn again, over
+    /// the graph as it now is -> whether it was.
+    fileprivate func importData(_ args: [BoundArg]) async -> Bool {
+        func text(_ at: Int) -> String { args.indices.contains(at) ? args[at].text : "" }
+        let form = (try? JSON.parse(text(1).isEmpty ? "{}" : text(1))) ?? [:]
+        let said: String
+        do {
+            let out = try await transport.write("/api/import", ["file": .string(text(0)), "form": form])
+            let count = out["count"]?.number.map { Int($0) } ?? 0
+            said = "\(count) object\(count == 1 ? "" : "s") of type \(out["type"]?.text ?? "") from \(out["file"]?.text ?? text(0))"
+        } catch {
+            said = "not imported: \(plainly(error))"
+        }
+        guard case .document(var d) = displayed, var state = d.state.object else {
+            notice = said
+            return false
+        }
+        state["imported"] = .string("=" + said)
+        d.state = .object(state)
+        displayed = .document(d)
+        await redraw()
+        // a document with no such slot has nowhere to show it: it is said
+        if self.state["imported"]?.string != "=" + said { notice = said }
+        return true
+    }
+
+    /// A file given to the server to keep (a `file-chooser` gadget: the browser's
+    /// `data-file-command`, `POST /api/import-file?name=…` with the file's bytes), and
+    /// the gadget's command run with the name it was kept under last, a plain value.
+    public func keep(fileAt url: URL, then command: JSON) async {
+        // a file outside the app's own is readable only while its scope is held
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let bytes = try? Data(contentsOf: url) else {
+            notice = "Couldn't read \(url.lastPathComponent)."
+            return
+        }
+        await keep(file: url.lastPathComponent, bytes: bytes, then: command)
+    }
+
+    /// The same, of bytes at hand.
+    public func keep(file name: String, bytes: Data, then command: JSON) async {
+        do {
+            let out = try await transport.upload("/api/import-file", [URLQueryItem(name: "name", value: name)], bytes)
+            guard let kept = out["file"]?.string, let base = command.array else {
+                notice = "not kept: the server did not say where"
+                return
+            }
+            await run(.array(base + [.value(kept)]))
+        } catch {
+            notice = "not kept: \(plainly(error))"
+        }
     }
 }
