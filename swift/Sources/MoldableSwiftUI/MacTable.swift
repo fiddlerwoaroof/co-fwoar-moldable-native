@@ -5,7 +5,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // A table pane on the Mac, drawn by AppKit's table: its columns made from the pane,
-// sortable, resizable and remembered (per set of columns); each cell the same
+// sortable, resizable and remembered (per set of columns) — sorted by the document
+// where it holds the order (`TableOrder`: a heading clicked is its command, and the rows
+// come sorted), else by the table itself; each cell the same
 // presentation as anywhere else (a hosting view, reused), so a click or a menu on an
 // object goes through the one command loop; type-select on the first column; a row
 // opened (double-click, Return) is its object selected; a row dragged is its object,
@@ -18,6 +20,8 @@ public let presentationPasteboardType = NSPasteboard.PasteboardType(UTType.molda
 struct MacTable: NSViewRepresentable {
     let columns: [JSON]
     let rows: [JSON]
+    /// How the table stands where the document holds it: nil, and it sorts itself.
+    var order: TableOrder?
     let ctx: PaneContext
 
     /// How tall the table is drawn in a page: its rows, up to a screenful, then it
@@ -51,7 +55,7 @@ struct MacTable: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.update(columns: columns.map(\.text), rows: rows, ctx: ctx)
+        context.coordinator.update(columns: columns.map(\.text), rows: rows, order: order, ctx: ctx)
     }
 
     @MainActor
@@ -61,37 +65,55 @@ struct MacTable: NSViewRepresentable {
         var given: [JSON] = []
         var shown: [JSON] = []
         var ctx: PaneContext?
+        var order: TableOrder?
 
-        func update(columns: [String], rows: [JSON], ctx: PaneContext) {
+        func update(columns: [String], rows: [JSON], order: TableOrder?, ctx: PaneContext) {
             self.ctx = ctx
             guard let table else { return }
-            if columns != names {
+            // whether the document sorts it decides what a heading is: made again if that changed
+            if columns != names || (order == nil) != (self.order == nil) {
                 names = columns
                 for c in table.tableColumns { table.removeTableColumn(c) }
                 for (i, name) in columns.enumerated() {
                     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c\(i)"))
                     column.title = name
                     column.minWidth = 60
-                    column.sortDescriptorPrototype = NSSortDescriptor(key: "\(i)", ascending: true)
+                    // the document's order: a heading clicked is its command (`didClick`)
+                    if order == nil { column.sortDescriptorPrototype = NSSortDescriptor(key: "\(i)", ascending: true) }
                     table.addTableColumn(column)
                 }
                 // each set of columns remembers its widths and order
                 table.autosaveName = "moldable-table:" + columns.joined(separator: "\u{1F}")
                 table.autosaveTableColumns = true
             }
+            self.order = order
             given = rows
-            sort()
+            if let order {
+                // the rows as they came, the heading of the column they are sorted by marked
+                table.sortDescriptors = []
+                for (i, column) in table.tableColumns.enumerated() {
+                    let at = Int(column.identifier.rawValue.dropFirst())
+                    let name = order.desc ? "NSDescendingSortIndicator" : "NSAscendingSortIndicator"
+                    table.setIndicatorImage(at == order.column ? NSImage(named: name) : nil, in: table.tableColumns[i])
+                }
+                shown = given
+                table.reloadData()
+            } else {
+                sort()
+            }
+        }
+
+        /// A heading clicked in a table the document sorts: that column's gadget.
+        func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
+            guard let order, let ctx, let at = Int(tableColumn.identifier.rawValue.dropFirst()), let head = order.head(at) else { return }
+            ctx.activate(head)
         }
 
         /// The rows in the order the table's sort says, else as given.
         private func sort() {
             guard let table else { return }
             if let d = table.sortDescriptors.first, let key = d.key, let i = Int(key) {
-                shown = given.sorted { a, b in
-                    let x = Self.text(a.array?[safe: i]), y = Self.text(b.array?[safe: i])
-                    let order = x.localizedStandardCompare(y)
-                    return d.ascending ? order == .orderedAscending : order == .orderedDescending
-                }
+                shown = TableOrder.sorted(given, by: TableOrder.Local(column: i, ascending: d.ascending))
             } else {
                 shown = given
             }
@@ -99,10 +121,7 @@ struct MacTable: NSViewRepresentable {
         }
 
         /// What a cell says, to sort and type-select by.
-        static func text(_ cell: JSON?) -> String {
-            guard let cell else { return "" }
-            return cell.isPresentation ? cell.presentationTitle : cell.text
-        }
+        static func text(_ cell: JSON?) -> String { TableOrder.text(cell) }
 
         /// A row's object: its first cell that presents one.
         func object(_ row: Int) -> JSON? {

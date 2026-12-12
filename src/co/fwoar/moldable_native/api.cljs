@@ -341,6 +341,14 @@
   [state op]
   (out (loop/history-step (in (or state "{}")) (in op))))
 
+(defn ^:export grid-value
+  "A grid gadget's columns and its rows — each row's cells as the text in their
+  boxes — (JSON) -> the rows as written (EDN text): what the gadget holds under
+  its live name once a cell is changed, a row added or one taken out
+  (co.fwoar.moldable.ui/grid-value)."
+  [columns rows]
+  (ui/grid-value (vec (in columns)) (vec (in rows))))
+
 (defonce ^:private offers (atom {}))
 
 (defn offer!
@@ -389,4 +397,5 @@
              :parseAddress parse-address
              :stateQuery   state-query
              :historyStep  history-step
+             :gridValue    grid-value
              :offered      offered}))

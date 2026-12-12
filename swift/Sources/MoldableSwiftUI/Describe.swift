@@ -34,3 +34,22 @@ struct Describing: ViewModifier {
         }
     }
 }
+
+// A view molded where it is — the framework's `design`, an inspector's "design this
+// view". The designer is the server's own (the web's): it is shown in a sheet over what
+// is shown, through the session's transport as the HTML version is, at the address the
+// web's link has; nothing of what is shown is left — its state, its address, the history
+// stay — and when the sheet closes it is drawn again (`Session.molded`), the view as it
+// was just saved.
+
+struct Molding: ViewModifier {
+    let session: Session
+
+    func body(content: Content) -> some View {
+        content.sheet(
+            item: Binding(get: { session.molding }, set: { if $0 == nil { Task { await session.molded() } } })
+        ) { molding in
+            HTMLVersion(session: session, address: molding.address)
+        }
+    }
+}

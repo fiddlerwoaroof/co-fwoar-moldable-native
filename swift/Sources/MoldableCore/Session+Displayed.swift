@@ -42,6 +42,28 @@ public struct DescribedObject: Identifiable, Sendable {
     }
 }
 
+/// A view being molded in place (the framework's `design`): the view, the object in
+/// hand, and the designer's address at the server — the one the web's "✎ design this
+/// view" link has.
+public struct MoldedView: Identifiable, Sendable, Equatable {
+    public let view: String
+    public let object: String
+    public var id: String { address }
+
+    public init(view: String, object: String) {
+        self.view = view
+        self.object = object
+    }
+
+    /// `/ui/view:<tag>?design=1&object=<ref>`.
+    public var address: String {
+        var unreserved = CharacterSet.alphanumerics
+        unreserved.insert(charactersIn: "-._~")
+        func enc(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? text }
+        return "/ui/view:" + enc(view) + "?design=1&object=" + enc(object)
+    }
+}
+
 /// What a `Session` currently displays: one sum type so screen transitions atomically
 /// replace all per-screen state (`offline`, `tested`, `scroll`, and custom
 /// screen models) without parallel fields or static side-tables.
