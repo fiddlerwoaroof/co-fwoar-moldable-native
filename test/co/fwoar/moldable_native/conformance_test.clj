@@ -11,6 +11,7 @@
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [co.fwoar.moldable.builtin :as builtin]
+            [co.fwoar.moldable.cut :as cut]
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
             [co.fwoar.moldable.ui :as ui]
@@ -202,7 +203,12 @@
       :order    70
       :props    {:object {:type :object :required true}}
       :sources  {:known {:query [:find ?k :in $ ?p :where [?p :object/links ?k]] :inputs [[:prop :object]]}}
-      :commands {:wave {:doc "Wave at them" :args [[:who :entity]] :do [[:describe :who]]}}
+      :commands {:wave {:doc "Wave at them" :args [[:who :entity]] :do [[:describe :who]]}
+                 ;; enabled by the object it is given (ticket:3d1df84d): only one
+                 ;; who knows somebody is called on
+                 :call {:doc "Call on them" :args [[:who :person]] :do [[:describe :who]]
+                        :when {:query [:find ?k . :in $ ?p :where [?p :object/links ?k]]
+                               :inputs [[:arg :who]]}}}
       :translators [{:from :entity :gesture :select :command [:wave :object]}
                     ;; tested: only someone born in a year we know
                     {:from :person :gesture :menu :command [:inspect :object]
@@ -210,7 +216,8 @@
       :layout   [:stack
                  [:list {:source :known}]
                  [:button {:command [:wave [:prop :object]] :label "Wave"}]
-                 [:markdown {:text "An *island*."}]]})
+                 [:markdown {:text "An *island*."}]
+                 [:button {:command [:call [:prop :object]] :label "Call"}]]})
    "person-around"
    (pr-str
     '{:doc      "a person's acquaintances, described on alt-click"
@@ -300,18 +307,22 @@
   "What the core answers for a document's tested translators (the own document's;
   or `source`, drawn with `components`)."
   ([refs] (applicable-in-the-core refs own-document {}))
-  ([refs source components]
+  ([refs source components] (applicable-in-the-core refs source components nil))
+  ([refs source components state]
   (let [inputs (java.io.File/createTempFile "applicable" ".json")
         script (java.io.File/createTempFile "applicable" ".mjs")]
     (try
       (spit inputs (json/write-str {"snapshot" {"db" (d/serializable db) "schema" schema}
-                                    "source" source "refs" refs "library" components}))
+                                    "source" source "refs" refs "library" components
+                                    "state" state}))
       (spit script (str "import fs from 'node:fs'; import vm from 'node:vm';\n"
                         "vm.runInThisContext(fs.readFileSync(process.argv[2], 'utf8'));\n"
                         "const i = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));\n"
                         "moldableCore.load(JSON.stringify(i.snapshot));\n"
                         "moldableCore.setLibrary(i.library);\n"
-                        "process.stdout.write(moldableCore.applicable(i.source, JSON.stringify(i.refs)));\n"))
+                        "process.stdout.write(i.state\n"
+                        "  ? moldableCore.applicable(i.source, JSON.stringify(i.refs), JSON.stringify(i.state))\n"
+                        "  : moldableCore.applicable(i.source, JSON.stringify(i.refs)));\n"))
       (let [p   (.start (ProcessBuilder. ["node" (str script) "resources/co/fwoar/moldable_native/moldable-core.js" (str inputs)]))
             out (slurp (.getInputStream p))]
         (.waitFor p)
@@ -375,7 +386,21 @@
             ours (-> (ui/applicable {:db db :schema schema} (ui/parse scoped-document) refs (ui/load-library components))
                      json/write-str json/read-str)]
         (is (= [{"ada" true "grace" true}] (vals ours)) "the people, not the place")
-        (is (= ours (applicable-in-the-core refs scoped-document components)))))))
+        (is (= ours (applicable-in-the-core refs scoped-document components)))))
+    (testing "a view's command that asks about the object it is given (ticket:3d1df84d)"
+      (is (= {"tested" true "about" "who"}
+             (select-keys (get-in here ["table" "commands" "person-known.call"]) ["tested" "about"])))
+      (is (= ["person-known.call" "ada"] (get-in (nth kids 1) ["children" 3 "gadget" "activate"]))
+          "its button gives it the object the view presents")
+      (is (= {"commands" {"person-known.call" {"ada" true}}} (get here "tested"))
+          "the drawing comes with the answer for what its slot holds: Ada knows somebody")
+      (is (= (get here "tested") (get there "tested")) "the core's the same")
+      (let [refs ["ada" "grace" "london"]
+            ours (-> (ui/applicable {:db db :schema schema} (ui/parse scoped-document) refs (ui/load-library components) {})
+                     json/write-str json/read-str)]
+        (is (= {"person-known.call" {"ada" true}} (get ours "commands")) "asked of the objects on the page: not Grace, not the place")
+        (is (= ours (applicable-in-the-core refs scoped-document components {"who" "grace"}))
+            "and the core answers as the server does")))))
 
 (deftest what-provides-live-data-says-its-name-and-what-follows-it-says-whose
   (g/adapt! objects/adapter)
@@ -394,6 +419,50 @@
     (is (= {"follows" "commands/toolbar" "rows" "toolbar"} (select-keys (panes "toolbar") ["follows" "rows"]))
         "a follower drawn from the rows says the kind: a port makes its platform's toolbar of them")
     (is (nil? (get (panes "toolbar") "html")) "and nothing is drawn in its place")))
+
+(defn- views-in-the-core
+  "Views asked for apart ([{\"name\" \"data\" \"state\" \"ref\" \"view\"}]), each made by
+  the core from its data -> {name pane}. The core is loaded with an **empty** graph and
+  no library: what it makes, it makes from the data alone."
+  [views]
+  (let [inputs (java.io.File/createTempFile "conformance-views" ".json")
+        bundle "resources/co/fwoar/moldable_native/moldable-core.js"]
+    (try
+      (spit inputs (json/write-str {"snapshot" {"db" (d/serializable (d/empty-db (:schema db))) "schema" {}}
+                                    "library" {} "documents" [] "views" views}))
+      (let [p   (.start (ProcessBuilder. ["node" "test/conformance.mjs" bundle (str inputs)]))
+            out (slurp (.getInputStream p))
+            err (slurp (.getErrorStream p))]
+        (when-not (zero? (.waitFor p)) (throw (ex-info (str "node failed: " err) {})))
+        (into {} (for [[k v] (json/read-str out) :when (.startsWith ^String k "view:")] [(subs k 5) v])))
+      (finally (.delete inputs)))))
+
+;; ticket:c9519085 — an inspector works out only the view it shows; a port asks the server
+;; for another's data (POST /api/ui-view) and the core makes its pane: the server's own.
+(deftest the-core-makes-a-view-from-its-data
+  (g/adapt! objects/adapter)
+  (let [doc     (ui/parse own-document)
+        lib     (library)
+        snap    {:db db :schema schema}
+        opts    {:library lib :state {} :form :pane}
+        tags    (map #(get % "tag") (get-in (on-the-jvm {"source" own-document "state" {}})
+                                            ["root" "children" 22 "inspecting" "views"]))
+        here    (into {} (for [tag tags]
+                           [tag (-> (ui/view-drawing snap doc opts "ada" tag nil) :pane json/write-str json/read-str)]))
+        asked   (vec (for [tag tags
+                           :let [rec (cut/recording snap {})]]
+                       (do (ui/view-drawing (:snapshot rec) doc (merge (:given rec) opts) "ada" tag nil)
+                           {"name" tag "ref" "ada" "view" tag "state" {}
+                            "data" (assoc (cut/data rec) "source" own-document
+                                          "frame" {"library" (components) "schema" schema})})))
+        there   (views-in-the-core asked)]
+    (is (>= (count tags) 2) "the inspected person has more than one view")
+    (is (every? #(map? (get % "pane")) (vals here)))
+    (doseq [tag tags]
+      (testing tag
+        (is (= (get here tag) (get there tag)))))
+    (is (nil? (get (views-in-the-core [(assoc (first asked) "name" "none" "view" "no-such-view")]) "none"))
+        "a view the object has not: nothing")))
 
 (deftest the-core-tests-translators-as-the-server-does
   (g/adapt! objects/adapter)

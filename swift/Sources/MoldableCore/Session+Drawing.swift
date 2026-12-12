@@ -84,7 +84,8 @@ extension Session {
     /// a server out of reach or one that refuses — by the core over the copy.
     private func answer(name: String, _ objects: [String], drawing mine: Int) async {
         guard !objects.isEmpty else { return }
-        let said = try? await transport.applicable(name: name, objects: objects)
+        // (with the state shown: the commands that say :when are answered again too)
+        let said = try? await transport.applicable(name: name, objects: objects, state: state)
         guard mine == generation else { return }
         if let said, said.object != nil {
             tested(said)
@@ -96,15 +97,21 @@ extension Session {
     /// The tested translators answered by the core, over the copy of the graph.
     private func tested(fromCopy objects: [String], drawing mine: Int) {
         guard mine == generation, !objects.isEmpty, hasGraph, let source = tree?.source,
-            let said = try? core.applicable(source: source, objects: objects)
+            let said = try? core.applicable(source: source, objects: objects, state: state)
         else { return }
         tested(said)
     }
 
     /// The answer taken: what the presentations shown were told a gesture runs is asked again.
+    /// Asked with the state, it also said which commands that have a `:when` apply
+    /// ("commands"): kept apart from the translators' answers (`Document.holds`).
     private func tested(_ said: JSON) {
-        guard case .document(var d) = displayed, d.tested != said else { return }
-        d.tested = said
+        var translators = said.object ?? [:]
+        let holds = translators.removeValue(forKey: "commands").flatMap { $0.object == nil ? nil : $0 }
+        let answered = JSON.object(translators)
+        guard case .document(var d) = displayed, d.tested != answered || (holds != nil && d.holds != holds) else { return }
+        d.tested = answered
+        if let holds { d.holds = holds }
         answers = [:]
         displayed = .document(d)
     }
@@ -159,6 +166,8 @@ extension Session {
         if asking == nil { release { $0.hasPrefix("form:") } }
         let asked = unanswered(tree)
         var nextTested: JSON = [:]
+        // (what was said of its commands is not kept: that was of another state, and
+        // this tree came with the answer for its own)
         if !asked.isEmpty, case .document(let before) = displayed, before.name == name { nextTested = before.tested }
         displayed = .document(
             Displayed.Document(

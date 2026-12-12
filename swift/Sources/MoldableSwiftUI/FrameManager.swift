@@ -179,7 +179,9 @@ public final class FrameManager {
         if let html = pane.html {
             // nothing to read: nothing drawn (a view with no rows, a place left empty)
             if Island.plain(html).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return AnyView(EmptyView()) }
-            return AnyView(Island(html: html, ctx: ctx))
+            // (inside a view that has a table of its own, the pane says so: "views")
+            let views = (pane["views"]?.array ?? []).compactMap(\.string)
+            return AnyView(Island(html: html, ctx: ctx, views: views))
         }
         if let make = makers[pane.tag] { return make(pane, ctx) }
         if let gadget = pane["gadget"] { return AnyView(GadgetView(gadget, label: pane["label"]?.string, ctx: ctx)) }

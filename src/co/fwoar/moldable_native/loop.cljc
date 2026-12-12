@@ -98,16 +98,22 @@
 (defn enabled?
   "May the command called `name` be run now (co.fwoar.moldable.interact/enabled?):
   the session holds the operations it names (the table's \"ops\"), and its :when,
-  if it has one, was answered yes (`tested`'s \"commands\")?"
-  [table tested name]
-  (interact/enabled? (env table tested) name))
+  if it has one, was answered yes (`tested`'s \"commands\")? Asked of a command
+  as it is written (`command`: [name arg ...], `given` what its arguments' names
+  stand for, `state` what the slots hold), one whose :when is about an object it
+  is given is answered for that object."
+  ([table tested name] (interact/enabled? (env table tested) name))
+  ([table tested [name & supplied] given state]
+   (interact/enabled? (assoc (env table tested) :state state) name supplied given)))
 
 (defn disabled
   "The commands of the table that may not be run now, by name: what a port draws
   disabled or not at all — a gadget, a menu's entry, a toolbar's item. (Their
-  translators already do not apply: `gesture` and `menu` leave them out.)"
-  [table tested]
-  (interact/disabled (env table tested)))
+  translators already do not apply: `gesture` and `menu` leave them out.) With the
+  `state`, a command about what a slot holds (an argument taken from the slot,
+  its :when asking about it) is answered for that object."
+  ([table tested] (interact/disabled (env table tested)))
+  ([table tested state] (interact/disabled (assoc (env table tested) :state state))))
 
 (defn accept-prompt
   "What to say while an argument is wanted: pointed at (an object of `type`)."
@@ -248,7 +254,9 @@
 (defn run
   "Run a command `[name arg ...]` from `table` on `state`, as the browser's command
   loop runs it. An argument is a name in `given` (a translator's \"object\" is the
-  presentation it fired on), a literal, or missing. -> one of
+  presentation it fired on), a literal, or missing — and one it lacks that says
+  a slot ([name type {\"slot\" slot}]) is what that slot of `state` holds, given
+  as itself (interact/slot-args). -> one of
 
     {\"state\" (the new state) \"changed\" (whether it changed)
      \"effects\" [the effects left for the host, bound]}     it ran
@@ -279,6 +287,8 @@
   ([table [name & supplied] given state tested]
   (if-let [cmd (get-in table ["commands" name])]
     (let [specs   (vec (get cmd "args"))
+          ;; an argument it lacks that says a slot is what the slot holds
+          supplied (interact/slot-args specs supplied state)
           doc     (or (get cmd "doc") name)
           history (get given history-key)
           ;; what its arguments already are: not proposed for another of them
@@ -287,13 +297,15 @@
         missing (first (keep-indexed (fn [i [arg type]] (when (nil? (nth supplied i nil)) {"arg" arg "type" type "index" i}))
                                      specs))]
       (cond
-        (not (enabled? table tested name))
+        ;; (asked of the command as it is given: a :when about an object it has)
+        (not (enabled? table tested (into [name] supplied) given state))
         {"disabled" {"command" name "doc" doc}}
 
         (and (not (get given accepted-key)) (interact/needs-sheet? cmd supplied))
         {"asking" {"command" name "doc" doc
-                   "args" (vec (for [[i [arg type kind]] (map-indexed vector specs)
-                                     :let [v (or (shown-value given type (nth supplied i nil))
+                   "args" (vec (for [[i [arg type :as spec]] (map-indexed vector specs)
+                                     :let [kind (interact/arg-kind spec)
+                                           v (or (shown-value given type (nth supplied i nil))
                                                  ;; an object it lacks: the last pointed at that fits
                                                  (get proposed arg))]]
                                  ;; "is": the kind of value it says it is — asked for

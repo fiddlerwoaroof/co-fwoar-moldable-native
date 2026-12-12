@@ -17,6 +17,11 @@ public protocol Transport: Sendable {
     /// is now (`POST /api/ui-applicable`); nil where the transport has nothing to ask
     /// (the session then asks the core, over its copy).
     func applicable(name: String, objects: [String]) async throws -> JSON?
+    /// The same, said the state the UI is in ({slot value}): the answer then also says
+    /// which of its commands that have a `:when` apply in it, under "commands" ({name
+    /// true}) — over the graph as it is now, where the tree came with the answer of
+    /// when it was drawn. A transport that does not say the state answers as above.
+    func applicable(name: String, objects: [String], state: JSON) async throws -> JSON?
     /// The graph snapshot, as JSON text ({db, schema, …}): what the core draws from offline.
     func snapshot() async throws -> String
     /// The snapshot unless the version held is still the server's -> its text (nil:
@@ -90,6 +95,9 @@ extension Transport {
         try await panes(name: name, state: state)
     }
     public func applicable(name: String, objects: [String]) async throws -> JSON? { nil }
+    public func applicable(name: String, objects: [String], state: JSON) async throws -> JSON? {
+        try await applicable(name: name, objects: objects)
+    }
     /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
     public func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? { nil }
     public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
@@ -331,6 +339,13 @@ public struct HTTPTransport: Transport {
     public func applicable(name: String, objects: [String]) async throws -> JSON? {
         try await post("/api/ui-applicable", ["name": .string(name), "objects": .array(objects.map(JSON.string))])
     }
+
+    /// The same with the state the UI is in: the commands that say `:when` are answered too.
+    public func applicable(name: String, objects: [String], state: JSON) async throws -> JSON? {
+        try await post(
+            "/api/ui-applicable",
+            ["name": .string(name), "objects": .array(objects.map(JSON.string)), "state": .object(state.object ?? [:])])
+    }
 }
 
 /// Pane trees made on the device by the core, over a graph it was given: no server.
@@ -372,6 +387,11 @@ public final class LocalTransport: Transport, @unchecked Sendable {
     public func applicable(name: String, objects: [String]) async throws -> JSON? {
         guard let doc = documents[name] else { return nil }
         return try lock.withLock { try core.applicable(source: doc.source, objects: objects) }
+    }
+
+    public func applicable(name: String, objects: [String], state: JSON) async throws -> JSON? {
+        guard let doc = documents[name] else { return nil }
+        return try lock.withLock { try core.applicable(source: doc.source, objects: objects, state: state) }
     }
 
     public func panes(name: String, state: JSON) async throws -> PaneTree {

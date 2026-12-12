@@ -40,7 +40,12 @@ public final class Session {
     public internal(set) var uis: [UIEntry] = []
     public internal(set) var displayed: DisplayedScreen = .empty(DisplayedScreen.Empty()) {
         didSet {
-            if oldValue.tree != displayed.tree { inheritTable() }
+            if oldValue.tree != displayed.tree {
+                inheritTable()
+            } else if oldValue.holds != displayed.holds {
+                // the server said again which commands apply: what is drawn disabled follows
+                enablement()
+            }
         }
     }
 
@@ -470,7 +475,7 @@ extension Session {
     /// Which commands may not be run now, asked of the core again when the tree shown
     /// (its table, and the answers it came with) or the frame's changes.
     fileprivate func enablement() {
-        let off = commandTable.flatMap { try? core.disabled(table: $0, tested: applying) } ?? []
+        let off = commandTable.flatMap { try? core.disabled(table: $0, tested: applying, state: state) } ?? []
         if off != disabledCommands { disabledCommands = off }
     }
 }

@@ -45,13 +45,32 @@ final class Answering: Transport, @unchecked Sendable {
     var asked: [(name: String, objects: [String])] = []
     init(_ inner: Transport) { self.inner = inner }
     func listing() async throws -> [UIEntry] { try await inner.listing() }
-    func panes(name: String, state: JSON) async throws -> PaneTree { try await inner.panes(name: name, state: state) }
+    /// A command its trees say has a condition (`"tested"`), as one with a `:when` has.
+    var conditioned: String?
+    func panes(name: String, state: JSON) async throws -> PaneTree {
+        var tree = try await inner.panes(name: name, state: state)
+        if let conditioned, var table = tree.table.object, var commands = table["commands"]?.object,
+            var command = commands[conditioned]?.object
+        {
+            command["tested"] = true
+            commands[conditioned] = .object(command)
+            table["commands"] = .object(commands)
+            tree.table = .object(table)
+        }
+        return tree
+    }
     func snapshot() async throws -> String { try await inner.snapshot() }
     func library() async throws -> [String: String] { try await inner.library() }
     func applicable(name: String, objects: [String]) async throws -> JSON? {
         asked.append((name, objects))
         if refuses { throw HTTPTransport.Refused(status: 403, message: "this capability does not allow reading the whole graph") }
         return answer
+    }
+    /// The states it was told the UI was in.
+    var states: [JSON] = []
+    func applicable(name: String, objects: [String], state: JSON) async throws -> JSON? {
+        states.append(state)
+        return try await applicable(name: name, objects: objects)
     }
 }
 
@@ -256,7 +275,11 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(later.tree?.title, "Browse")
         XCTAssertNotNil(later.tree?.root)
     }
+}
 
+/// What applies, and what the server leaves out of a drawing: answered on the device
+/// where it has the graph, by the server where it can be asked.
+extension OfflineTests {
     func testTestedTranslatorsAreAnsweredOnTheDevice() async throws {
         let server = try server()
         let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
@@ -347,6 +370,38 @@ final class OfflineTests: XCTestCase {
         await session.show("own")
         await session.answering?.value
         XCTAssertEqual(session.tested, ["1": ["ada": true]], "the copy's answer")
+    }
+
+    /// The server is asked with the state shown, so it also answers the commands that
+    /// say `:when` — over the graph as it is now; until it has, and for another state,
+    /// what the tree came with stands (ticket:91b3073d).
+    func testTheServerIsAskedWithTheStateAndAnswersTheCommands() async throws {
+        let server = Answering(try server())
+        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        server.answer = ["1": ["ada": true], "commands": ["visit": true]]
+        await session.show("own", state: ["who": "grace"])
+        await session.answering?.value
+        XCTAssertEqual(server.states.last?["who"], "grace", "the state the UI is in")
+        XCTAssertEqual(session.tested, ["1": ["ada": true]], "the translators' answers, as ever")
+        XCTAssertEqual(session.applying["commands"], ["visit": true], "the commands', beside them")
+
+        // another state: the answer was of the last one, and is not kept
+        server.answer = ["1": ["ada": true]]
+        await session.run(["clear-slot", "who"])
+        XCTAssertEqual(session.applying["commands"], session.tree?.enabledCommands, "what the tree came with")
+        await session.answering?.value
+        XCTAssertEqual(session.applying["commands"], session.tree?.enabledCommands, "a server that says nothing of them")
+
+        // what is drawn disabled follows the server's answer: a command with a condition
+        // the tree came without an answer for is disabled until the server says it holds
+        server.conditioned = "set-slot"
+        await session.show("own", state: ["who": "ada"])
+        await session.answering?.value
+        XCTAssertFalse(session.enabled("set-slot"), "its condition is not answered")
+        server.answer = ["1": ["ada": true], "commands": ["set-slot": true]]
+        await session.redraw()
+        await session.answering?.value
+        XCTAssertTrue(session.enabled("set-slot"), "the server said it holds: the core is asked again")
     }
 
     /// A tree drawn again is asked for with the tokens of the panes held, and the panes
