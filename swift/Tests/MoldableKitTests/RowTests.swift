@@ -3,22 +3,69 @@ import XCTest
 
 @testable import MoldableSwiftUI
 
-/// A row is side by side where the width it is given leaves each child its least, and
-/// one under another where it does not — decided by the width given, not by what its
-/// children would like (which put the tickets' inspector under their tables on a Mac).
+/// A row is laid out as its pane says: children at their own widths unless it shares
+/// the width out, and wrapping onto further lines only where it names a least width its
+/// box cannot give every child — decided by the width given, not by what its children would like
+/// (which put the tickets' inspector under their tables on a Mac).
 final class RowTests: XCTestCase {
-    func testARowStacksOnlyWhereItsChildrenWouldBeTooNarrow() {
-        let even = RatioRow(weights: [], spacing: 14, top: true)
+    func testARowStacksOnlyWhereItNamesALeastWidthItCannotGive() {
+        let plain = RatioRow(weights: nil, spacing: 14, top: true)
+        XCTAssertEqual(plain.needs(3), 0, "a row keeps no room for its children")
+        XCTAssertTrue(plain.sideBySide(10, 3), "and is never stacked")
+
+        let even = RatioRow(weights: nil, spacing: 14, top: true, least: 220)
         XCTAssertEqual(even.needs(2), 220 * 2 + 14)
         XCTAssertTrue(even.sideBySide(454, 2))
         XCTAssertFalse(even.sideBySide(453, 2))
         XCTAssertTrue(even.sideBySide(10, 1), "one child is never stacked")
 
-        // the tickets' [2 3]: the narrower share must get its least
-        let tickets = RatioRow(weights: [2, 3], spacing: 14, top: true)
-        XCTAssertEqual(tickets.needs(2), 220 * 2.5 + 14)
+        // the tickets' [2 3]: each child asks for its least, whatever its share
+        let tickets = RatioRow(weights: [2, 3], spacing: 14, top: true, least: 220)
+        XCTAssertEqual(tickets.needs(2), 220 * 2 + 14)
         XCTAssertTrue(tickets.sideBySide(900, 2), "a Mac window's article")
         XCTAssertFalse(tickets.sideBySide(390, 2), "a phone")
+
+        // children a line has no room for go onto the next, and a line's children share it
+        let three = RatioRow(weights: [1, 3, 1], spacing: 10, top: true, least: 100)
+        XCTAssertEqual(three.lines(320, 3), [0..<3])
+        XCTAssertEqual(three.lines(319, 3), [0..<2, 2..<3], "cell by cell, not all at once")
+        XCTAssertEqual(three.lines(150, 3), [0..<1, 1..<2, 2..<3])
+        XCTAssertEqual(three.widths(250, liking: [0, 0, 0], line: 0..<2), [60, 180])
+        XCTAssertEqual(three.widths(250, liking: [0, 0, 0], line: 2..<3), [250])
+        XCTAssertEqual(plain.lines(10, 3), [0..<3])
+        XCTAssertTrue(RatioRow(weights: [2, 3], spacing: 14, top: true).sideBySide(390, 2), "shares alone never stack")
+    }
+
+    func testARowsChildrenAreAsWideAsTheyLikeUnlessItSharesItsWidth() {
+        let plain = RatioRow(weights: nil, spacing: 10, top: true)
+        XCTAssertEqual(plain.widths(500, liking: [80, 60, 100]), [80, 60, 100], "what each would like, the rest left over")
+        XCTAssertEqual(plain.widths(130, liking: [80, 60, 100]), [36.666666666666664, 27.5, 45.833333333333336], "narrowed in proportion")
+        XCTAssertEqual(RatioRow(weights: [1, 3], spacing: 10, top: true).widths(410, liking: [0, 0]), [100, 300])
+        XCTAssertEqual(RatioRow(weights: nil, spacing: 10, top: true, least: 50).widths(410, liking: [0, 0]), [200, 200], "a least width shares the line equally")
+
+        // where room is left over, :distribute says where the children stand
+        func placing(_ d: RatioRow.Distribute) -> [CGFloat] {
+            let p = RatioRow(weights: nil, spacing: 10, top: true, distribute: d).placing(500, widths: [80, 60, 100])
+            return [p.start, p.gap]
+        }
+        XCTAssertEqual(placing(.start), [0, 10])
+        XCTAssertEqual(placing(.center), [120, 10])
+        XCTAssertEqual(placing(.end), [240, 10])
+        XCTAssertEqual(placing(.between), [0, 130])
+    }
+
+    func testARowReadsItsLayoutFromItsPane() {
+        let row = RowPane.layout(
+            ["align": "top", "distribute": "between", "ratio": [2, 3], "gap": ["length": "0.5rem", "amount": "0.5", "unit": "rem"],
+             "min": ["length": "13rem", "amount": "13", "unit": "rem"]], top: true, em: 16)
+        XCTAssertEqual(row.weights, [2, 3])
+        XCTAssertEqual(row.spacing, 8)
+        XCTAssertEqual(row.least, 208)
+        XCTAssertEqual(row.distribute, .between)
+        let plain = RowPane.layout(["align": "top", "distribute": "start"], top: true)
+        XCTAssertNil(plain.weights)
+        XCTAssertNil(plain.least)
+        XCTAssertEqual(plain.spacing, 14)
     }
 
     func testTimelineGraphAndColumnsAdaptToPhoneBoxes() {

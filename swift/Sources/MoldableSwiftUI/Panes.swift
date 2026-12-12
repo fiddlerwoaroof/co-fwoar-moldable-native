@@ -104,19 +104,37 @@ struct MeasurePane: View {
     }
 }
 
-/// A row: its children side by side in the proportions of `ratio`; where the box is
-/// too narrow for them, one under another (adapting to its box, not the window).
+/// A row: its children side by side as the core's `row-layout` says — each as wide as
+/// what it holds, or sharing the width by `ratio`; where the row names a least width
+/// (`min`), children its box has no room for wrap onto further lines (adapting to its
+/// box, not the window).
 struct RowPane: View {
     let pane: JSON
     let ctx: PaneContext
+    @ScaledMetric(relativeTo: .body) private var em: CGFloat = 16
 
-    /// The row's layout: its children's shares of the width.
-    static func layout(_ pane: JSON, top: Bool) -> RatioRow {
-        RatioRow(weights: (pane["ratio"]?.array ?? []).compactMap(\.number), spacing: 14, top: top)
+    /// A length of the pane's (`{"amount", "unit"}`) in points; a share of the box (%) has none.
+    static func points(_ length: JSON?, em: CGFloat) -> CGFloat? {
+        guard let n = length?["amount"]?.string.flatMap({ Double($0) }).map({ CGFloat($0) }) else { return nil }
+        switch length?["unit"]?.string {
+        case "rem", "em": return n * em
+        case "ch": return n * em / 2
+        case "px": return n
+        default: return nil
+        }
+    }
+
+    /// The row's layout, from what the pane says of it.
+    static func layout(_ pane: JSON, top: Bool, em: CGFloat = 16) -> RatioRow {
+        RatioRow(
+            weights: pane["ratio"]?.array.map { $0.compactMap(\.number) },
+            spacing: points(pane["gap"], em: em) ?? 14, top: top,
+            least: points(pane["min"], em: em),
+            distribute: pane["distribute"]?.string.flatMap(RatioRow.Distribute.init(rawValue:)) ?? .start)
     }
 
     var body: some View {
-        let row = Self.layout(pane, top: pane["align"]?.string != "stretch")
+        let row = Self.layout(pane, top: pane["align"]?.string != "stretch", em: em)
         row {
             ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
         }

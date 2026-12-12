@@ -132,14 +132,17 @@ final class EffectsTests: XCTestCase {
             FillColumn.heights(shares: [1, nil], own: [0, 500], total: 200, spacing: 14), [0, 500],
             "what is not a row is never cut: a row gets what is left, and no less than nothing")
 
-        let row: JSON = ["tag": "row", "kind": "container", "ratio": [1, 1], "children": [["tag": "text"], ["tag": "text"]]]
+        let row: JSON = [
+            "tag": "row", "kind": "container", "ratio": [1, 1], "min": ["length": "13rem", "amount": "13", "unit": "rem"],
+            "children": [["tag": "text"], ["tag": "text"]],
+        ]
         let grown: JSON = ["tag": "row", "kind": "container", "grow": 2, "ratio": [1], "children": [["tag": "text"]]]
         XCTAssertEqual(FillPane.share(row), 1, "a row with no :grow has one share")
         XCTAssertEqual(FillPane.share(grown), 2)
         XCTAssertNil(FillPane.share(["tag": "text", "kind": "text"]), "what is not a row keeps its own height")
         let pane: JSON = ["tag": "stack", "kind": "container", "fill": true, "children": [row, grown]]
         XCTAssertTrue(FillPane.roomy(pane, width: 900))
-        XCTAssertFalse(FillPane.roomy(pane, width: 390), "a phone: the rows are one under another, nothing filled")
+        XCTAssertFalse(FillPane.roomy(pane, width: 390), "a phone: a row that names a least width wraps, nothing filled")
     }
 
     func testAFillingStackDraws() async throws {
