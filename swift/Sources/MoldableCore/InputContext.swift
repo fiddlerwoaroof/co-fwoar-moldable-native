@@ -294,7 +294,8 @@ extension Session {
         }
         let prepared = (try? core.prepareSheet(asking: asking, view: view, remembered: Remembered.all)) ?? [:]
         let reads = (prepared["reads"]?.object ?? [:]).compactMapValues(\.string)
-        live = (prepared["live"]?.object ?? [:]).compactMapValues(\.string)
+        release()
+        for (name, value) in prepared["live"]?.object ?? [:] { value.string.map { setLive(name, $0) } }
         self.asking = Asking(
             command: command, given: given, doc: doc, title: prepared["title"]?.string ?? doc, fields: fields,
             tree: view.map(PaneTree.init), reads: reads,
@@ -303,22 +304,19 @@ extension Session {
         notice = nil
     }
 
-    /// What a gadget of the sheet holds now (typed, chosen).
-    public func setLive(_ name: String, _ value: String) { live[name] = value }
-
     /// The sheet is accepted: what it holds is the command's arguments, and it runs
     /// (an object left empty is then pointed at).
     public func acceptSheet() async {
         guard let asking, let table = commandTable else { return }
         var values: [String: String] = [:]
         for f in asking.fields {
-            if let v = live[asking.reads[f.arg] ?? f.arg] { values[f.arg] = v }
+            if let v = held(asking.reads[f.arg] ?? f.arg) { values[f.arg] = v }
         }
         for (held, name) in asking.remembers {
-            if let v = live[held] { Remembered.keep(name, v) }
+            if let v = self.held(held) { Remembered.keep(name, v) }
         }
         self.asking = nil
-        live = [:]
+        release()
         if asking.naming {
             // the object wanted, named: it answers the argument as one pointed at does
             guard let wanted, let naming = wanted.naming else { return }
@@ -342,7 +340,7 @@ extension Session {
     /// The sheet is cancelled: the command is not run.
     public func cancelSheet() {
         asking = nil
-        live = [:]
+        release()
     }
 
     /// The command's question is answered yes: it runs.

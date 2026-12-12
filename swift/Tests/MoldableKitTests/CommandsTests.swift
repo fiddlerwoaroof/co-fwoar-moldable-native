@@ -38,7 +38,16 @@ final class CommandsTests: XCTestCase {
         XCTAssertNil(command("cmd+tab").shortcut, "nor a key named by a word")
     }
 
-    func testToolbarGroupsAndZeroArgSheetEllipsesComeFromTheTable() {
+    func testToolbarGroupsAndZeroArgSheetEllipsesComeFromTheTable() throws {
+        // a bar's commands are the core's rows for the table (which, in what group and
+        // order: `loop/toolbar`), each with what its command says of itself — as a
+        // session has them (`Session.toolbarCommands`, of the table in force)
+        let core = try Core()
+        func bar(_ table: JSON) throws -> [TableCommand] { TableCommand.toolbar(try core.toolbar(table: table), in: table) }
+        func group(_ name: String, _ table: JSON) throws -> [TableCommand] { try bar(table).filter { $0.toolbar == name } }
+        func groups(_ table: JSON) throws -> [String] {
+            try bar(table).reduce(into: []) { all, c in if let g = c.toolbar, all.last != g { all.append(g) } }
+        }
         let richTable: JSON = [
             "commands": [
                 "edit-current": [
@@ -63,7 +72,7 @@ final class CommandsTests: XCTestCase {
         XCTAssertEqual(menus.map(\.menu), ["Page"])
         XCTAssertEqual(menus[0].items.map(\.menuTitle), ["Edit Page…", "Share Page…"], ":sheet true adds ellipsis on 0-arg commands")
 
-        let pageGroup = TableCommand.toolbarGroup("page", in: richTable)
+        let pageGroup = try group("page", richTable)
         XCTAssertEqual(pageGroup.map(\.name), ["edit-current", "share-current"])
         XCTAssertEqual(pageGroup.first?.shortTitle, "Edit Page")
         XCTAssertNil(pageGroup.first?.customID)
@@ -73,7 +82,7 @@ final class CommandsTests: XCTestCase {
 
         // the groups, by name, the frame's own last; one a shown document's command names
         // is among them while its table is in force (the document's over the frame's)
-        XCTAssertEqual(TableCommand.toolbarGroups(in: richTable), ["annotate", "page"])
+        XCTAssertEqual(try groups(richTable), ["annotate", "page"])
         var shown = richTable
         if case .object(var top) = shown, case .object(var commands)? = top["commands"] {
             commands["command-palette"] = ["doc": "Run a command by name", "toolbar": "primary", "symbol": "command"]
@@ -81,14 +90,18 @@ final class CommandsTests: XCTestCase {
             top["commands"] = .object(commands)
             shown = .object(top)
         }
-        XCTAssertEqual(TableCommand.toolbarGroups(in: shown), ["annotate", "page", "recipes", "primary"])
-        XCTAssertEqual(TableCommand.toolbarGroup("recipes", in: shown).map(\.name), ["start-over"])
+        XCTAssertEqual(try groups(shown), ["annotate", "page", "recipes", "primary"])
+        XCTAssertEqual(try group("recipes", shown).map(\.name), ["start-over"])
         XCTAssertEqual(
-            TableCommand.barGroups(in: shown, without: ["annotate", "page"]).map(\.name), ["start-over", "command-palette"],
+            try bar(shown).filter { !["annotate", "page"].contains($0.toolbar) }.map(\.name), ["start-over", "command-palette"],
             "a bar that leaves a page's groups to a menu: the document's own, then the frame's")
-        XCTAssertEqual(TableCommand.barGroups(in: richTable, without: ["annotate", "page"]), [], "the document left: gone")
+        XCTAssertEqual(try bar(richTable).filter { !["annotate", "page"].contains($0.toolbar) }, [], "the document left: gone")
+        // a row whose command the table does not hold is what the row says
+        XCTAssertEqual(
+            TableCommand.toolbar([["mine", "tools", "Mine", "Mine: do it", "hammer", false], ["bad"]], in: richTable),
+            [TableCommand(name: "mine", title: "Mine", toolbar: "tools", symbol: "hammer")])
 
-        let annotateGroup = TableCommand.toolbarGroup("annotate", in: richTable)
+        let annotateGroup = try group("annotate", richTable)
         XCTAssertEqual(annotateGroup.map(\.menuTitle), ["Annotate a Passage…"])
         XCTAssertEqual(annotateGroup.first?.shortTitle, "Annotate")
         XCTAssertEqual(annotateGroup.first?.customID, "app.annotate")
