@@ -124,10 +124,16 @@ final class LiveTests: XCTestCase {
         // commands of the table in force that name a toolbar group, as the core has them
         let table = try XCTUnwrap(s.commandTable)
         XCTAssertEqual(s.rows(of: "commands/toolbar"), try s.core.toolbar(table: table))
+        XCTAssertEqual(s.toolbarRows, s.rows(of: "commands/toolbar"), "the platform's toolbar is made of these rows")
+        XCTAssertFalse(s.toolbarRows.isEmpty)
         XCTAssertEqual(
-            s.rows(of: "commands/toolbar").compactMap { $0.first?.string },
-            TableCommand.toolbarGroups(in: table).flatMap { TableCommand.toolbarGroup($0, in: table) }.map(\.name),
-            "the rows are the commands the platform's toolbar is made of")
+            s.toolbarCommands.map(\.name), s.rows(of: "commands/toolbar").compactMap { $0.first?.string },
+            "in the rows' order: nothing is sorted or grouped again")
+        XCTAssertEqual(
+            s.toolbarCommands.map(\.toolbar), s.rows(of: "commands/toolbar").map { $0[1].string }, "each in the row's group")
+        XCTAssertEqual(s.toolbarGroups.last, "primary", "the frame's own group last")
+        XCTAssertEqual(s.toolbarGroups.flatMap { s.toolbarGroup($0) }, s.toolbarCommands)
+        XCTAssertEqual(s.barCommands(without: ["primary"]), s.toolbarCommands.filter { $0.toolbar != "primary" })
         let toolbar = try XCTUnwrap(s.tree?.root?.children.first { $0.tag == "toolbar" })
         XCTAssertEqual(toolbar["follows"]?.string, "commands/toolbar")
         XCTAssertEqual(toolbar["rows"]?.string, "toolbar", "a follower drawn from the rows says the kind")
@@ -136,5 +142,80 @@ final class LiveTests: XCTestCase {
         // an application's own component answers the same way
         s.provide(live: "commands") { _, _ in [[.string("mine")]] }
         XCTAssertEqual(s.followed("commands/toolbar"), ["mine"])
+        s.provide(live: "commands") { _, _ in [["mine", "tools", "Mine", "Mine: do it", "hammer", false]] }
+        XCTAssertEqual(
+            s.toolbarCommands, [TableCommand(name: "mine", title: "Mine", toolbar: "tools", symbol: "hammer")],
+            "and the platform's toolbar is made of what it says")
+    }
+
+    /// Before a frame is drawn no pane provides the toolbar's rows: they are the core's
+    /// for the table in force, and once the frame's `:commands` is there, its rows.
+    func testTheToolbarIsTheCoresRowsWhereNoPaneProvidesThem() async throws {
+        let s = try await routedSession()
+        await s.show("live")
+        let table = try XCTUnwrap(s.commandTable)
+        let asked = try s.core.toolbar(table: table)
+        XCTAssertEqual(s.toolbarRows, asked)
+        // the document shown has the `:commands`; a session with only a frame's table
+        let bare = Session(transport: LocalTransport(core: try Core(), documents: [:]), core: try Core())
+        XCTAssertEqual(bare.toolbarRows, [], "no table: no toolbar")
+        bare.frameTree = PaneTree(["table": table, "root": ["tag": "main", "children": []]])
+        XCTAssertNil(bare.publisher(of: "commands/toolbar"))
+        XCTAssertEqual(bare.toolbarRows, asked, "the core's answer for the table in force")
+        XCTAssertEqual(bare.toolbarCommands.map(\.name), asked.compactMap { $0.first?.string })
+        // the table in force changes: the rows are asked for again
+        bare.frameTree = PaneTree(["table": ["commands": [:]], "root": ["tag": "main", "children": []]])
+        XCTAssertEqual(bare.toolbarRows, [])
+    }
+
+    /// What a gadget holds is a live source of one row, by the name the gadget provides
+    /// its value under: read as any live source is, let go of when its sheet is over —
+    /// and not what the application said itself. Each source is observed on its own.
+    func testWhatAGadgetHoldsIsALiveSource() async throws {
+        let s = try await routedSession()
+        XCTAssertNil(s.held("word-field/value"))
+        XCTAssertEqual(s.rows(of: "word-field/value"), [])
+        s.setLive("word-field/value", "lace")
+        s.setLive("form:reply:1/text", "so")
+        XCTAssertEqual(s.held("word-field/value"), "lace")
+        XCTAssertEqual(s.rows(of: "word-field/value"), [["lace"]], "one row of one value")
+        XCTAssertEqual(s.followed("word-field/value"), ["lace"])
+        XCTAssertTrue(s.follows("word-field/value", "lace"))
+        XCTAssertEqual(s.live, ["word-field/value": "lace", "form:reply:1/text": "so"])
+
+        s.publish("route/current", [["route:graph"]])
+        XCTAssertEqual(s.live.count, 2, "what the application says is not a gadget's")
+
+        // a change to one source draws again what reads it, and nothing that reads another
+        var drawn: [String] = []
+        withObservationTracking {
+            _ = s.followed("route/current")
+        } onChange: {
+            drawn.append("route")
+        }
+        withObservationTracking {
+            _ = s.held("word-field/value")
+        } onChange: {
+            drawn.append("field")
+        }
+        withObservationTracking {
+            _ = s.held("never/said")
+        } onChange: {
+            drawn.append("never")
+        }
+        s.setLive("word-field/value", "engine")
+        XCTAssertEqual(drawn, ["field"], "a key typed in a field draws no follower of the router again")
+        s.setLive("never/said", "now")
+        XCTAssertEqual(drawn, ["field", "never"], "what read a source nothing was said of is drawn when something is")
+
+        // a form's values go when what they are in is drawn again; a sheet's with the sheet
+        s.release { $0.hasPrefix("form:") }
+        XCTAssertNil(s.held("form:reply:1/text"))
+        XCTAssertEqual(s.held("word-field/value"), "engine")
+        s.release()
+        XCTAssertEqual(s.live, [:])
+        XCTAssertEqual(s.rows(of: "word-field/value"), [])
+        XCTAssertEqual(s.followed("route/current"), ["route:graph"], "the application's own stays, its to take back")
+        s.publish("route/current", nil)
     }
 }

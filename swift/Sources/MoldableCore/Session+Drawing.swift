@@ -156,7 +156,7 @@ extension Session {
     @discardableResult
     private func shown(name: String, _ tree: PaneTree, offline: Bool, scroll: ScreenScrollState) -> [String] {
         answers = [:]
-        if asking == nil { live = live.filter { !$0.key.hasPrefix("form:") } }
+        if asking == nil { release { $0.hasPrefix("form:") } }
         let asked = unanswered(tree)
         var nextTested: JSON = [:]
         if !asked.isEmpty, case .document(let before) = displayed, before.name == name { nextTested = before.tested }

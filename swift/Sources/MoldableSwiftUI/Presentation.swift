@@ -339,7 +339,7 @@ private struct ArgumentsSheet: View {
                             TextField(
                                 field.arg,
                                 text: Binding(
-                                    get: { session.live[field.arg] ?? "" },
+                                    get: { session.held(field.arg) ?? "" },
                                     set: { session.setLive(field.arg, $0) })
                             )
                             .onSubmit { accept() }
