@@ -74,10 +74,12 @@ public struct Gadget {
 
     /// The command a new value runs: `value-changed` with the value last — tagged as a
     /// plain value whenever a person typed it (`text-field`, `text-area`) or `plain` says so
-    /// (whereas an `option-pane`'s choices carry their own marks).
+    /// (whereas an `option-pane`'s choices carry their own marks — and so do those of a
+    /// field that accepts only what it offers, `strict`: a menu of more than a menu holds).
     public func changed(to value: String) -> JSON? {
         guard let base = spec["value-changed"]?.array else { return nil }
-        let typed = kind == "text-field" || kind == "text-area" || spec["plain"]?.bool == true
+        let chosen = kind == "text-field" && spec["strict"]?.bool == true
+        let typed = (kind == "text-field" && !chosen) || kind == "text-area" || spec["plain"]?.bool == true
         let arg: JSON = typed ? .value(value) : .string(value)
         return .array(base + [arg])
     }
