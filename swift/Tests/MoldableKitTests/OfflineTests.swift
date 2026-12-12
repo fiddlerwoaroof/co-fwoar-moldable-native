@@ -45,6 +45,12 @@ final class Answering: Transport, @unchecked Sendable {
         if refuses { throw HTTPTransport.Refused(status: 403, message: "this capability does not allow reading the whole graph") }
         return answer
     }
+    /// The states it was told the UI was in.
+    var states: [JSON] = []
+    func applicable(name: String, objects: [String], state: JSON) async throws -> JSON? {
+        states.append(state)
+        return try await applicable(name: name, objects: objects)
+    }
 }
 
 /// A server that keeps output records: its trees' panes say their tokens, and one drawn
@@ -306,6 +312,27 @@ final class OfflineTests: XCTestCase {
         await session.show("own")
         await session.answering?.value
         XCTAssertEqual(session.tested, ["1": ["ada": true]], "the copy's answer")
+    }
+
+    /// The server is asked with the state shown, so it also answers the commands that
+    /// say `:when` — over the graph as it is now; until it has, and for another state,
+    /// what the tree came with stands (ticket:91b3073d).
+    func testTheServerIsAskedWithTheStateAndAnswersTheCommands() async throws {
+        let server = Answering(try server())
+        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        server.answer = ["1": ["ada": true], "commands": ["visit": true]]
+        await session.show("own", state: ["who": "grace"])
+        await session.answering?.value
+        XCTAssertEqual(server.states.last?["who"], "grace", "the state the UI is in")
+        XCTAssertEqual(session.tested, ["1": ["ada": true]], "the translators' answers, as ever")
+        XCTAssertEqual(session.applying["commands"], ["visit": true], "the commands', beside them")
+
+        // another state: the answer was of the last one, and is not kept
+        server.answer = ["1": ["ada": true]]
+        await session.run(["clear-slot", "who"])
+        XCTAssertEqual(session.applying["commands"], session.tree?.enabledCommands, "what the tree came with")
+        await session.answering?.value
+        XCTAssertEqual(session.applying["commands"], session.tree?.enabledCommands, "a server that says nothing of them")
     }
 
     /// A tree drawn again is asked for with the tokens of the panes held, and the panes
