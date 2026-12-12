@@ -16,6 +16,7 @@ extension FrameManager {
         register("dialog") { p, c in AnyView(DialogPane(pane: p, ctx: c)) }
         register("import") { p, c in AnyView(ImportPane(pane: p, ctx: c)) }
         register("grid") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, ctx: c)) }
+        register("edit") { p, c in AnyView(EditPane(pane: p, ctx: c)) }
         // text
         register("heading") { p, _ in AnyView(HeadingPane(pane: p)) }
         register("text") { p, _ in

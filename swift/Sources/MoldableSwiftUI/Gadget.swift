@@ -15,6 +15,10 @@ import SwiftUI
 /// | `grid` | rows of fields, a button to add one and one to take each out | — (it holds its rows, as written) |
 /// | `file-chooser` | a button that opens the platform's file picker | `file`, the name the server kept the file under last |
 ///
+/// A gadget that holds its value under a live name an `:edit` pane says it edits
+/// (`EditPane`) gives it to that pane's command: a choice as it is made, a field's text
+/// on Return, and anything by the pane's own button (`Session.commit(live:)`).
+///
 /// A text is marked a plain value ("=…") where the gadget says `plain`; an option's
 /// value carries its own mark. No pane names a command but through its gadget.
 ///
@@ -95,9 +99,18 @@ extension PaneContext {
     public func change(_ gadget: Gadget, to value: String) {
         if let live = gadget.live {
             session.setLive(live, value)
+            // a choice is given as it is made: where the gadget holds a value edited in
+            // place (an :edit pane's), its command runs (text is given by Return or Set)
+            if gadget.kind == "option-pane" || gadget.kind == "toggle-button" { commit(live) }
         } else if let command = gadget.changed(to: value) {
             run(command)
         }
+    }
+
+    /// What is held under a live name is given, where it is a value edited in place
+    /// (`Session.commit(live:)`: nothing is run for any other name).
+    public func commit(_ live: String) {
+        Task { await session.commit(live: live) }
     }
 
     /// Whether a gadget can be used: its command, if it issues one, is enabled.
@@ -196,8 +209,11 @@ private struct TextGadget: View {
             ? Binding<String>(get: { text ?? given }, set: { text = $0 })
             : Binding<String>(get: { ctx.held(gadget) ?? "" }, set: { ctx.change(gadget, to: $0) })
         let submit = {
-            if gadget.live != nil {
-                Task { await ctx.session.acceptSheet() }
+            if let live = gadget.live {
+                // in a sheet Return accepts it; a value edited in place is given
+                Task {
+                    if ctx.session.asking != nil { await ctx.session.acceptSheet() } else { await ctx.session.commit(live: live) }
+                }
             } else {
                 ctx.change(gadget, to: text ?? given)
             }
