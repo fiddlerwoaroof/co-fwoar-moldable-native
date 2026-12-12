@@ -221,7 +221,9 @@
 (defn run
   "Run a command `[name arg ...]` from `table` on `state`, as the browser's command
   loop runs it. An argument is a name in `given` (a translator's \"object\" is the
-  presentation it fired on), a literal, or missing. -> one of
+  presentation it fired on), a literal, or missing — and one it lacks that says
+  a slot ([name type {\"slot\" slot}]) is what that slot of `state` holds, given
+  as itself (interact/slot-args). -> one of
 
     {\"state\" (the new state) \"changed\" (whether it changed)
      \"effects\" [the effects left for the host, bound]}     it ran
@@ -252,6 +254,8 @@
   ([table [name & supplied] given state tested]
   (if-let [cmd (get-in table ["commands" name])]
     (let [specs   (vec (get cmd "args"))
+          ;; an argument it lacks that says a slot is what the slot holds
+          supplied (interact/slot-args specs supplied state)
           doc     (or (get cmd "doc") name)
           history (get given history-key)
           ;; what its arguments already are: not proposed for another of them
@@ -265,8 +269,9 @@
 
         (and (not (get given accepted-key)) (interact/needs-sheet? cmd supplied))
         {"asking" {"command" name "doc" doc
-                   "args" (vec (for [[i [arg type kind]] (map-indexed vector specs)
-                                     :let [v (or (shown-value given type (nth supplied i nil))
+                   "args" (vec (for [[i [arg type :as spec]] (map-indexed vector specs)
+                                     :let [kind (interact/arg-kind spec)
+                                           v (or (shown-value given type (nth supplied i nil))
                                                  ;; an object it lacks: the last pointed at that fits
                                                  (get proposed arg))]]
                                  ;; "is": the kind of value it says it is — asked for

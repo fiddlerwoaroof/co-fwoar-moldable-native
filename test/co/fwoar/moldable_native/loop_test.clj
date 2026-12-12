@@ -529,3 +529,30 @@
       (is (empty? (filter #{"set-slot"} (loop/disabled t {"commands" {"set-slot" true}})))))
     (testing "a table that inherits keeps what the session may do"
       (is (= ["read"] (get (loop/inherit {"ops" ["read"] "commands" {}} {"commands" {"x" {}}}) "ops"))))))
+
+(deftest an-argument-a-command-lacks-is-what-its-slot-holds
+  ;; ticket:44fe1cd9: [name type {"slot" slot}] — run with nothing given (a key, a
+  ;; toolbar's item, the palette), the command is about what the document shows
+  (g/adapt! objects/adapter)
+  (let [t (-> (table)
+              (assoc-in ["commands" "greet"] {"doc" "Greet" "args" [["who" "person" {"slot" "who"}]]
+                                              "do" [["describe" "who"]]})
+              (assoc-in ["commands" "tell"] {"doc" "Tell" "args" [["who" "person" {"slot" "who"}] ["what" "any"]]
+                                             "do" [["describe" "who"] ["copy" "what"]]}))]
+    (testing "run with nothing given, it has the object the slot holds"
+      (is (= {"state" {"who" "ada"} "changed" false "effects" [["describe" {"type" "person" "object" "ada"}]]}
+             (loop/run t ["greet"] {} {"who" "ada"}))))
+    (testing "one it is given outranks the slot"
+      (is (= [["describe" grace]] (get (loop/run t ["greet" "object"] {"object" grace} {"who" "ada"}) "effects"))))
+    (testing "an empty slot: the object is wanted, as any it lacks"
+      (is (= {"arg" "who" "type" "person" "index" 0}
+             (select-keys (get (loop/run t ["greet"] {} {"who" nil}) "wanting") ["arg" "type" "index"]))))
+    (testing "what else it lacks is asked for in its sheet, which holds what the slot gave"
+      (let [asking (get (loop/run t ["tell"] {} {"who" "ada"}) "asking")]
+        (is (= [{"arg" "who" "type" "person" "value" "ada"} {"arg" "what" "type" "any"}] (get asking "args"))
+            "and the slot is not said as a kind of value (\"is\")")
+        (is (= [["describe" {"type" "person" "object" "ada"}] ["copy" {"value" "hello"}]]
+               (get (loop/run t (loop/accepted t ["tell"] {"who" "ada" "what" "hello"})
+                              {loop/accepted-key true} {"who" "grace"})
+                    "effects"))
+            "what the sheet gave is run, whatever the slot holds by then")))))
