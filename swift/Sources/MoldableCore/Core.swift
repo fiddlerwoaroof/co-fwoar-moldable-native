@@ -183,6 +183,12 @@ public final class Core {
         return command.isNull ? nil : command
     }
 
+    /// The UI document a command shows, where it is the router's `show-ui`: the one
+    /// it names, or the list of the UIs where it names none; nil for any other.
+    public func document(shownBy command: JSON) throws -> String? {
+        try json("document", [command.serialized]).string
+    }
+
     /// Where a command that has run is shown, by the frame's route table ->
     /// {"path" "history"}, or nil where no route is for it.
     public func executed(table: JSON, frame: String, command: JSON, given: JSON = [:]) throws -> JSON? {

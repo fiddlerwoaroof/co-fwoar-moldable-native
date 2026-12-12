@@ -42,25 +42,35 @@ public struct DescribedObject: Identifiable, Sendable {
     }
 }
 
-/// A view being molded in place (the framework's `design`): the view, the object in
-/// hand, and the designer's address at the server — the one the web's "✎ design this
-/// view" link has.
+/// What is being molded in place, in the server's designer: a view (the framework's
+/// `design`: the view and the object in hand — the address the web's "✎ design this
+/// view" link has), or a UI document by its name (`design-ui`: one there is, or a new
+/// one of that name).
 public struct MoldedView: Identifiable, Sendable, Equatable {
     public let view: String
     public let object: String
+    /// The designer's address at the server.
+    public let address: String
     public var id: String { address }
 
+    /// `/ui/view:<tag>?design=1&object=<ref>`.
     public init(view: String, object: String) {
         self.view = view
         self.object = object
+        self.address = "/ui/view:" + Self.enc(view) + "?design=1&object=" + Self.enc(object)
     }
 
-    /// `/ui/view:<tag>?design=1&object=<ref>`.
-    public var address: String {
+    /// `/ui/<name>?design=1`: the designer on a UI document (a view's is `view:<tag>`).
+    public init(document name: String) {
+        self.view = name
+        self.object = ""
+        self.address = "/ui/" + Self.enc(name, keeping: ":") + "?design=1"
+    }
+
+    private static func enc(_ text: String, keeping more: String = "") -> String {
         var unreserved = CharacterSet.alphanumerics
-        unreserved.insert(charactersIn: "-._~")
-        func enc(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? text }
-        return "/ui/view:" + enc(view) + "?design=1&object=" + enc(object)
+        unreserved.insert(charactersIn: "-._~" + more)
+        return text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? text
     }
 }
 
@@ -252,7 +262,7 @@ extension Session {
     }
 
     /// Show a tree the application made itself (what it draws with no document:
-    /// the wiki's gallery of its UIs, Ask, or the graph explorer), in place of the UI
+    /// the wiki's Ask, or the graph explorer), in place of the UI
     /// shown, owning `model` inside `displayed` until another screen replaces it.
     public func present(_ made: PaneTree, model: AnyObject? = nil) {
         generation += 1

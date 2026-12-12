@@ -47,6 +47,12 @@
   drawings are given, and calls `install!` — co.fwoar.moldable-native.core for the
   framework's own application, wiki.native for the wiki.
 
+  The panes of a tree are kept from one drawing to the next (the framework's
+  output records). One that draws what a capability answered is kept while the
+  port's host object says the same `version()` — any string, changed whenever what
+  the host answers from changes (a page's text kept since); a host with no such
+  function is taken to answer the same for as long as the graph stands.
+
   Nothing reaches outside: no fetch, no page, no clock. What a component needs from
   elsewhere (a page's text) is a capability its host answers — through what the
   application `configure!`s, which may ask the port's host object (`host`); where
@@ -113,7 +119,11 @@
                 (merge (given snapshot)
                        {:library     library
                         :cache       cache
-                        :cap-version :local
+                        ;; what the capabilities answer from is the host's: a pane
+                        ;; that reads it is kept until the host says it holds
+                        ;; something else (its `version`; a host that says none
+                        ;; holds one thing for as long as the graph stands)
+                        :cap-version (or (host "version") :local)
                         :state       (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})))))
 
 (defn ^:export panes
@@ -355,6 +365,13 @@
   [table frame path]
   (out (loop/address (in table) (routes/of-document (ui/parse frame)) path)))
 
+(defn ^:export document
+  "A command (JSON: what an address runs, `address`) -> the name of the UI document
+  it shows where it is the router's `show-ui` — the list of the UIs where it names
+  none (loop/list-document) — as JSON, or null for any other command."
+  [command]
+  (out (loop/document (in command))))
+
 (defonce ^{:private true
            :doc "What the application says a command shows (shows!), or nil."}
   showing (atom nil))
@@ -460,6 +477,7 @@
              :applicable   applicable
              :inherit      inherit
              :address      address
+             :document     document
              :executed     executed
              :current      current
              :toolbar      toolbar

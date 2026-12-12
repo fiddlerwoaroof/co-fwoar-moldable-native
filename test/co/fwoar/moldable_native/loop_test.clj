@@ -79,6 +79,15 @@
       (is (= [["show-ui" {"value" "browse"}]] (get (loop/run t ["show-ui" "browse"] {} {}) "effects")))
       (is (= [["show-ui" {"value" "=draft"}]] (get (loop/run t ["show-ui" {"value" "=draft"}] {} {}) "effects"))
           "a tagged plain value beginning with '=' reaches the host intact")
+      ;; ticket:fccecb5d: the address of no UI in particular shows the document
+      ;; that lists them, as the browser's client/list-document
+      (is (= [["show-ui" {"value" "uis"}]] (get (loop/run t ["show-ui" ""] {} {}) "effects"))
+          "a show-ui that names none shows the list of them")
+      (is (= "uis" (loop/document ["show-ui" ""])))
+      (is (= "uis" (loop/document ["show-ui" {"value" ""}])))
+      (is (= "browse" (loop/document ["show-ui" "browse"])))
+      (is (= "browse" (loop/document ["show-ui" {"value" "browse"}])))
+      (is (nil? (loop/document ["show-page" "x"])))
       (is (= [["inspect" {"type" "entity" "object" "grace"}]]
              (get (loop/run t ["inspect" "grace"] {} {}) "effects"))))
     (testing "a missing argument is asked for, not guessed: a value in a sheet of all of

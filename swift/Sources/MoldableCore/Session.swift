@@ -369,8 +369,8 @@ public final class Session {
             if currentPath == "/ui/\(d.name)" { return true }
             guard let frame,
                 let resolved = try? core.address(table: table, frame: frame, path: currentPath),
-                resolved[0]?.string == "show-ui",
-                resolved[1]?.text == d.name
+                // (the address of no UI in particular shows the document that lists them)
+                (try? core.document(shownBy: resolved)) == d.name
             else { return false }
             return true
         }()

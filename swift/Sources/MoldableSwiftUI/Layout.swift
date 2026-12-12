@@ -87,20 +87,36 @@ struct DetailsPane: View {
     }
 }
 
-/// One link, followed through the application's routes.
+/// A link followed through the application's routes — or several, one for each row of
+/// the pane's source (`links`), each on a line of its own: a finger can take any of
+/// them. Nothing is drawn where there is no address.
 struct LinkPane: View {
     let pane: JSON
     let ctx: PaneContext
 
-    var body: some View {
-        let address = pane["address"]?.string ?? ""
-        Button {
-            Task { _ = await ctx.session.follow(address) }
-        } label: {
-            Text(pane["label"]?.string ?? address).foregroundStyle(.tint).contentShape(Rectangle())
+    /// The links a `:link` pane holds: its `links` where it has several, else its one
+    /// `address` and `label` — none where the address is empty.
+    static func links(of pane: JSON) -> [(address: String, label: String)] {
+        let several = (pane["links"]?.array ?? []).map {
+            (address: $0["address"]?.string ?? "", label: $0["label"]?.string ?? "")
         }
-        .buttonStyle(.plain)
-        .fingerSized(alignment: .leading)
+        let all = several.isEmpty ? [(address: pane["address"]?.string ?? "", label: pane["label"]?.string ?? "")] : several
+        return all.filter { !$0.address.isEmpty }.map { ($0.address, $0.label.isEmpty ? $0.address : $0.label) }
+    }
+
+    var body: some View {
+        let links = Self.links(of: pane)
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(links.enumerated()), id: \.offset) { _, link in
+                Button {
+                    Task { _ = await ctx.session.follow(link.address) }
+                } label: {
+                    Text(link.label).foregroundStyle(.tint).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fingerSized(alignment: .leading)
+            }
+        }
     }
 }
 
