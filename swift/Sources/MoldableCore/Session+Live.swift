@@ -77,13 +77,12 @@ public extension Session {
         return followed(source).contains(key)
     }
 
-    /// Of a follower's entries — each going to an address, called `key` by the source
-    /// it `follows` — the one for what is shown: the entry whose address is the very one
-    /// shown; else the entry the followed source names, the first of the source's rows
-    /// (the most particular) that one of them is called by. -> its index, or nil.
-    func marked(among entries: [(address: String, key: String?, follows: String?)]) -> Int? {
-        let shown = address?.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init)
-        if let shown, let at = entries.firstIndex(where: { $0.address == shown }) { return at }
+    /// Of a follower's entries — each called `key` by the live source it `follows` — the
+    /// one for what is shown: the entry the followed source names, the first of the
+    /// source's rows (the most particular) that one of them is called by — as the
+    /// browser marks a follower's rows (`co.fwoar.moldable.live/publish!`). An entry that
+    /// follows nothing is never it; no address is compared. -> its index, or nil.
+    func marked(among entries: [(key: String?, follows: String?)]) -> Int? {
         var asked = Set<String>()
         for entry in entries {
             guard let source = entry.follows, asked.insert(source).inserted else { continue }

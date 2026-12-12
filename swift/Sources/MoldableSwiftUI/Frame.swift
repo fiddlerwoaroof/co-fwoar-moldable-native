@@ -69,7 +69,7 @@ struct LinksPane: View {
     @MainActor static func activeAddress(in pane: JSON, session: Session) -> String? {
         guard pane["follows"]?.string != nil else { return nil }
         let entries = entries(of: pane)
-        return session.marked(among: entries).map { entries[$0].address }
+        return session.marked(among: entries.map { ($0.key, $0.follows) }).map { entries[$0].address }
     }
 
     var body: some View {
@@ -164,7 +164,7 @@ public struct SidebarItem: Equatable, Hashable, Sendable {
     public var title: AttributedString
     public var subtitle: String?
     public var systemImage: String?
-    /// Where it goes: the item is chosen while the session shows this very address.
+    /// Where it goes (and what names the item to the platform's sidebar).
     public var address: String
     /// What the live source it follows calls it (a link's key, a page's ref): the item
     /// is chosen while that source names it (`Session.marked`).
@@ -307,13 +307,12 @@ public enum FrameParts {
             }
     }
 
-    /// The sidebar's item for what is shown (`Session.marked`): the one whose address is
-    /// the session's path (a fragment is a place on the page), else the one the live
-    /// source it follows names — the router's `:current`, by a link's key or a page's ref.
+    /// The sidebar's item for what is shown (`Session.marked`): the one the live source it
+    /// follows names — the router's `:current`, by a link's key or a page's ref.
     @MainActor static func shownAddress(in aside: JSON?, session: Session, manager: FrameManager) -> String? {
         guard let aside else { return nil }
         let items = flattened(aside).flatMap { manager.sidebar(for: $0) ?? [] }.flatMap(\.items)
-        return session.marked(among: items.map { ($0.address, $0.key, $0.follows) }).map { items[$0].address }
+        return session.marked(among: items.map { ($0.key, $0.follows) }).map { items[$0].address }
     }
 }
 

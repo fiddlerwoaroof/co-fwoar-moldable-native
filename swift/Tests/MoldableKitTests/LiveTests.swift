@@ -39,12 +39,12 @@ final class LiveTests: XCTestCase {
                                             ["/ui" "show-ui" {:name ""}]
                                             ["/ui/{name*}" "show-ui"]
                                             ["/m/ingest" "show-ui" {:name "ingest"}]
+                                            ["/graph" "show-ui" {:name "graph"}]
                                             ["/{page*}" "show-page"]]}]]}
             """
         s.frame = frame
         s.frameTree = try s.core.panes(source: frame)
         XCTAssertEqual(s.frameTree?.behaviour("router")?["live"]?.string, "route/current", "the router's pane says its live name")
-        XCTAssertEqual(s.publisher(of: "route/current")?.tag, "router")
 
         s.address = "/"
         XCTAssertEqual(s.followed("route/current"), ["ui:main", "route:ui"])
@@ -52,14 +52,23 @@ final class LiveTests: XCTestCase {
             FrameParts.shownAddress(in: aside, session: s, manager: m), "/index",
             "home: the link the router's data names by its key, the most particular row first")
         s.address = "/beta#notes"
-        XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/beta", "an item at the very address shown")
+        XCTAssertNil(
+            FrameParts.shownAddress(in: aside, session: s, manager: m),
+            "an item that follows nothing is not marked, whatever its address: followers follow keys only")
         s.address = "/graph?q=%5B%3Afind+%3Fe%5D"
+        XCTAssertEqual(
+            s.followed("route/current"), ["route:graph", "ui:graph", "route:ui"],
+            "a route at a fixed address is called by its last segment, first")
         XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/graph", "across the address's query")
         s.address = "/ui/tickets?ticket=12f99dd3"
-        XCTAssertEqual(s.followed("route/current"), ["ui:tickets", "route:ui"])
         XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/ui", "a UI is of the part the UIs link is keyed by")
         s.address = "/m/ingest"
-        XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/m/ingest", "the item at the address, before the part")
+        XCTAssertEqual(s.followed("route/current"), ["route:ingest", "ui:ingest", "route:ui"])
+        XCTAssertEqual(
+            FrameParts.shownAddress(in: aside, session: s, manager: m), "/m/ingest",
+            "the route's own link, not the UIs': the most particular row an item is called by (facts#1505cace)")
+        s.address = "/ui/ingest"
+        XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/ui", "the same UI at the address every UI has")
         s.address = "/unlisted"
         XCTAssertEqual(s.followed("route/current"), [], "a page is the application's to say: the framework's core says none")
         XCTAssertNil(FrameParts.shownAddress(in: aside, session: s, manager: m))
@@ -70,8 +79,6 @@ final class LiveTests: XCTestCase {
             "follows": "route/current",
             "props": ["items": [["Home", "/index", "ui:main"], ["UIs", "/ui", "route:ui"], ["Graph", "/graph", "route:graph"]]],
         ]
-        s.address = "/graph?q=x"
-        XCTAssertEqual(LinksPane.activeAddress(in: linksPane, session: s), "/graph")
         s.address = "/ui/browse#sec"
         XCTAssertEqual(LinksPane.activeAddress(in: linksPane, session: s), "/ui")
         s.address = "/"

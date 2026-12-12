@@ -248,9 +248,18 @@
                   nil))]
     (testing "a UI shown: its name and the part, as the browser's router publishes them"
       (is (= [["ui:browse" "ui" nil] ["route:ui" "ui" nil]] (loop/current table rows "/ui/browse")))
-      (is (= [["ui:" "ui" nil] ["route:ui" "ui" nil]] (loop/current table rows "/ui")) "the list of UIs")
-      (is (= [["ui:ingest" "ui" nil] ["route:ui" "ui" nil]] (loop/current table rows "/m/ingest" app))
-          "a UI at an address of its own is a UI still: the application is not asked what the framework knows"))
+      (is (= [["route:ui" "ui" nil] ["ui:" "ui" nil]] (loop/current table rows "/ui"))
+          "the list of UIs: the route's own row first, and its key once")
+      (is (= [["route:ui" "ui" nil] ["ui:" "ui" nil]] (loop/current table rows "/ui/")) "a slash ending it is not read"))
+    (testing "a route at a fixed address is called by its last segment, before the rest (facts#1505cace)"
+      (is (= [["route:ingest" "ui" nil] ["ui:ingest" "ui" nil] ["route:ui" "ui" nil]]
+             (loop/current table rows "/m/ingest" app))
+          "a UI at an address of its own: the route, then the UI, then the part")
+      (is (= [["ui:ingest" "ui" nil] ["route:ui" "ui" nil]] (loop/current table rows "/ui/ingest" app))
+          "the same UI at the address every UI has is of the UIs' part alone")
+      (is (= [["route:index" "index" "index.md"]] (loop/current table rows "/" app))
+          "the root has no segment to be called by: what the application says, and no more")
+      (is (= [] (loop/current table rows "/")) "and nothing, where no application says"))
     (testing "what the framework cannot say is the application's"
       (is (= [] (loop/current table rows "/usury")) "nothing, with no application to say")
       (is (= [["usury" "page" "wiki/usury.md"] ["route:page" "page" "wiki/usury.md"]]
@@ -262,6 +271,13 @@
     (testing "the rows are the ones the browser's router makes (routes/current-rows)"
       (is (= [["a" "page" "p"] ["route:page" "page" "p"]]
              (routes/current-rows {"ref" "a" "part" "page" "kind" "page" "path" "p"})))
+      (is (= [["route:graph" "graph" nil]]
+             (routes/current-rows {"route" "route:graph" "part" "graph" "kind" "graph"}))
+          "a route called what its part is: one row")
+      (is (= "route:ingest" (routes/own (routes/compile-routes rows) "/m/ingest")))
+      (is (nil? (routes/own (routes/compile-routes rows) "/ui/browse")) "a pattern that catches something")
+      (is (nil? (routes/own (routes/compile-routes rows) "/")) "no segment to be called by")
+      (is (nil? (routes/own (routes/compile-routes rows) "/usury")))
       (is (= [] (routes/current-rows {}))))))
 
 (deftest a-command-run-is-shown-at-its-address

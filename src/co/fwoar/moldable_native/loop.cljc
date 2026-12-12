@@ -371,18 +371,23 @@
 (defn current
   "What is being shown at an address, as the frame's :router provides it live (its
   :current: the rows the browser's router publishes as the address changes,
-  co.fwoar.moldable.routes/current-rows) -> [[key kind path] ...]: a row keyed by
-  the page's ref, one keyed \"ui:<name>\" where a UI is shown, one keyed
+  co.fwoar.moldable.routes/current-rows) -> [[key kind path] ...], the most
+  particular first, each key once: a row for the route itself where the address
+  is one the table fixes (\"/m/ingest\": \"route:ingest\"), one keyed by the
+  page's ref, one keyed \"ui:<name>\" where a UI is shown, one keyed
   \"route:<part>\"; none where no route fits the address. What follows the router
-  — a row of links, a catalog — marks its own entry by these keys. `shows`: what
-  the application says a command shows ((fn [command]) -> {\"ref\" \"part\" \"kind\"
-  \"name\" \"path\"}, or nil where it is not its own to say — the framework's
-  answer, `shows`, is then taken); may be nil."
+  — a row of links, a catalog — marks its own entry by these keys: the first of
+  them it has. `shows`: what the application says a command shows ((fn
+  [command]) -> {\"ref\" \"part\" \"kind\" \"name\" \"path\"}, or nil where it is
+  not its own to say — the framework's answer, `shows`, is then taken); may be nil."
   ([table route-rows path] (current table route-rows path nil))
   ([table route-rows path application]
-   (if-let [command (address table route-rows path)]
-     (routes/current-rows (or (when application (application command)) (shows command) {}))
-     [])))
+   (let [path (if (and (> (count path) 1) (str/ends-with? path "/")) (subs path 0 (dec (count path))) path)]
+     (if-let [command (address table route-rows path)]
+       (routes/current-rows
+        (assoc (or (when application (application command)) (shows command) {})
+               "route" (routes/own (routes/compile-routes route-rows) path)))
+       []))))
 
 (def parse-query interact/parse-query)
 
