@@ -241,7 +241,7 @@
   hold) may be run now (loop/enabled?): a gadget's own command, asked with the
   object it gives."
   [table tested command given state]
-  (boolean (loop/enabled? (in table) (in (or tested "{}")) (in command) (in (or given "{}")) (in (or state "{}")))))
+  (loop/enabled? (in table) (in (or tested "{}")) (in command) (in (or given "{}")) (in (or state "{}"))))
 
 (defn ^:export palette
   "The command table (JSON), what was typed and the answers the port holds
