@@ -9,10 +9,14 @@ public struct Island: View {
     public let html: String
     /// Where its links are followed (none: by the view it is drawn in).
     public let ctx: PaneContext?
+    /// The views with a table of their own the pane is drawn inside, innermost first
+    /// (the pane's "views"): its presentations are inside them too.
+    public let views: [String]
 
-    public init(html: String, ctx: PaneContext? = nil) {
+    public init(html: String, ctx: PaneContext? = nil, views: [String] = []) {
         self.html = html
         self.ctx = ctx
+        self.views = views
     }
 
     public var body: some View {
@@ -24,7 +28,7 @@ public struct Island: View {
     }
 
     private var text: some View {
-        Text(Island.attributed(html))
+        Text(Island.attributed(html, views: views))
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
@@ -37,9 +41,12 @@ public struct Island: View {
     @MainActor static var cache: [String: AttributedString] = [:]
 
     /// The HTML read as attributed text (on the main thread, as the reader requires).
-    @MainActor static func attributed(_ html: String) -> AttributedString {
-        if let hit = cache[html] { return hit }
-        let styled = "<div style=\"font-family: -apple-system; font-size: 13px\">\(Island.presentingLinks(html))</div>"
+    @MainActor static func attributed(_ html: String, views: [String] = []) -> AttributedString {
+        // (the same markup inside other views is another text: its links say them)
+        let key = views.isEmpty ? html : views.joined(separator: " ") + "\u{0}" + html
+        if let hit = cache[key] { return hit }
+        let styled =
+            "<div style=\"font-family: -apple-system; font-size: 13px\">\(Island.presentingLinks(html, views: views))</div>"
         var out = AttributedString(Island.plain(html))
         if let data = styled.data(using: .utf8),
             let read = try? NSAttributedString(
@@ -52,7 +59,7 @@ public struct Island: View {
         {
             out = Island.inheritingColor(AttributedString(read))
         }
-        cache[html] = out
+        cache[key] = out
         return out
     }
 
@@ -79,18 +86,66 @@ public struct Island: View {
     /// browser reads its presentation from `data-pt`, `data-pobj`, `data-eid` and
     /// `data-pisa`) pointing at that presentation instead, so following it is the select
     /// gesture on the object, as a click on it is in the browser.
-    static func presentingLinks(_ html: String) -> String {
+    ///
+    /// A presentation says the views with a table of their own it is drawn inside
+    /// ("views", innermost first), as the browser reads them off the elements around it:
+    /// the `data-scope` of the link and of each element it is in, then `outer` — the
+    /// views the island's pane is itself inside. So a gesture on it is resolved inside
+    /// those views, where their own translators apply.
+    static func presentingLinks(_ html: String, views outer: [String] = []) -> String {
+        // (markup that names no view and stands in none: only the links are read)
+        let scoped = !outer.isEmpty || html.contains("data-scope=")
         var out = ""
         var rest = Substring(html)
-        while let open = rest.range(of: "<a ") {
-            out += rest[..<open.lowerBound]
-            guard let close = tagEnd(rest[open.lowerBound...]) else { break }
-            let tag = rest[open.lowerBound..<close]
-            out += presenting(String(tag))
-            rest = rest[close...]
+        // the elements open where the reading is, each with the views it says
+        var open: [(name: String, views: [String])] = []
+        while let lt = rest.firstIndex(of: "<") {
+            out += rest[..<lt]
+            rest = rest[lt...]
+            let after = rest.index(after: lt)
+            guard after < rest.endIndex else { break }
+            if rest[after] == "/" {
+                guard let gt = rest.firstIndex(of: ">") else { break }
+                let name = rest[rest.index(after: after)..<gt].trimmingCharacters(in: .whitespaces).lowercased()
+                if let i = open.lastIndex(where: { $0.name == name }) { open.removeSubrange(i...) }
+                out += rest[...gt]
+                rest = rest[rest.index(after: gt)...]
+            } else if rest[after].isLetter {
+                guard let close = tagEnd(rest) else { break }
+                let (name, tag) = opening(String(rest[..<close]), in: scoped ? open : nil, outer)
+                out += tag.text
+                if scoped, !voids.contains(name), !tag.text.hasSuffix("/>") { open.append((name, tag.views)) }
+                rest = rest[close...]
+            } else {
+                out.append("<")
+                rest = rest[after...]
+            }
         }
         return out + rest
     }
+
+    /// An opening tag read: its element's name, the tag as it is kept — a link that
+    /// presents an object pointing at its presentation, which says the views it is in
+    /// (its own, those of the elements `open` around it, then `outer`) — and the views
+    /// the element itself says (`data-scope`). `open` nil: no view is looked for.
+    private static func opening(
+        _ tag: String, in open: [(name: String, views: [String])]?, _ outer: [String]
+    ) -> (name: String, tag: (text: String, views: [String])) {
+        let name = String(tag.dropFirst().prefix { $0.isLetter || $0.isNumber || $0 == "-" }).lowercased()
+        var own: [String] = []
+        if open != nil, tag.contains("data-scope="), let said = attributes("<a" + tag.dropFirst(1 + name.count))["data-scope"] {
+            own = said.split(separator: " ").map(String.init)
+        }
+        guard name == "a" else { return (name, (tag, own)) }
+        var views: [String] = []
+        for v in own + (open ?? []).reversed().flatMap(\.views) + outer where !views.contains(v) { views.append(v) }
+        return (name, (presenting(tag, views: views), own))
+    }
+
+    /// The elements that hold nothing, and so are never closed.
+    private static let voids: Set<String> = [
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+    ]
 
     /// Where a tag that starts `text` ends (after its `>`), quoted values skipped.
     private static func tagEnd(_ text: Substring) -> String.Index? {
@@ -156,7 +211,7 @@ public struct Island: View {
     }
 
     /// An `a` tag pointing at the object it presents, if it presents one.
-    private static func presenting(_ tag: String) -> String {
+    private static func presenting(_ tag: String, views: [String] = []) -> String {
         let attrs = attributes(tag)
         guard let type = attrs["data-pt"], !type.isEmpty else { return tag }
         var p: [String: JSON] = ["type": .string(type)]
@@ -164,6 +219,7 @@ public struct Island: View {
         if let eid = attrs["data-eid"].flatMap(Double.init) { p["eid"] = .number(eid) }
         if let also = attrs["data-pisa"], !also.isEmpty { p["also"] = .array(also.split(separator: " ").map { .string(String($0)) }) }
         if attrs["data-pvalue"] != nil { p["value"] = .bool(true) }
+        if !views.isEmpty { p["views"] = .array(views.map(JSON.string)) }
         guard let url = PresentationLink.url(for: .object(p)) else { return tag }
         var kept = attrs.filter { $0.key != "href" && $0.key != "a" }.map { "\($0.key)=\"\(escaped($0.value))\"" }.sorted()
         kept.insert("href=\"\(escaped(url.absoluteString))\"", at: 0)
