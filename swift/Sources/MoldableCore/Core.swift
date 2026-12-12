@@ -234,8 +234,12 @@ public final class Core {
     /// The commands of a table that may not be run now, by name
     /// (`co.fwoar.moldable-native.loop/disabled`): what a port draws disabled, or not
     /// at all — a gadget, a menu's entry, a toolbar's item.
-    public func disabled(table: JSON, tested: JSON = [:]) throws -> Set<String> {
-        Set((try json("disabled", [table.serialized, tested.serialized]).array ?? []).compactMap(\.string))
+    /// `state`: what the slots hold — a command about what a slot holds (an argument it
+    /// takes from the slot, its `:when` asking about that object) is answered for it.
+    public func disabled(table: JSON, tested: JSON = [:], state: JSON = [:]) throws -> Set<String> {
+        Set(
+            (try json("disabled", [table.serialized, tested.serialized, state.serialized]).array ?? [])
+                .compactMap(\.string))
     }
 
     /// Every command of `table` offered by name, narrowed to what was typed (`text`:
@@ -331,7 +335,11 @@ public final class Core {
         var args: [Any] = [command, supplied.serialized]
         if let specs = Self.specs(of: asking) {
             args += [specs.serialized, asking?["doc"]?.string ?? command]
-            if let source { args.append(source) }
+            // the document the command is run in: its text (its types), and its name (a
+            // view that accepts its own command)
+            let ui = asking?["ui"]?.string
+            if source != nil || ui != nil { args.append(source ?? "") }
+            if let ui { args.append(ui) }
         }
         let tree = try json("acceptPanes", args)
         return tree.isNull ? nil : tree

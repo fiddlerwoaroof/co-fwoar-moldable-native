@@ -344,7 +344,7 @@ extension Session {
             // as the copy keeps it — and reads its types from it, as the server does)
             if hasGraph {
                 let source = tree?.source ?? self.name.flatMap { cache?.source($0) }
-                view = try? core.acceptPanes(command: name, supplied: supplied, asking: asking, source: source)
+                view = try? core.acceptPanes(command: name, supplied: supplied, asking: asked, source: source)
             }
         }
         let prepared = (try? core.prepareSheet(asking: asking, view: view, remembered: Remembered.all)) ?? [:]

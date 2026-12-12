@@ -23,16 +23,21 @@
     menu(table, tested, presentation, context, labels)       the menu it raises
     pointerDoc(table, tested, presentation, context, labels) the line said while it is pointed at
     acceptPrompt(prompt, type)                               what to say while an argument is wanted
-    acceptPanes(command, supplied, specs, doc, source)
+    acceptPanes(command, supplied, specs, doc, source, ui)
                                                    the sheet a command's arguments are
                                                    asked for in; `source`, the document
                                                    it is run in, for that document's
                                                    own types
     run(table, command, given, state, tested)      what running a command does (one
                                                    that is not enabled is not run)
-    disabled(table, tested)                        the commands that may not be run
+    disabled(table, tested, state)                 the commands that may not be run
                                                    now, by name: drawn disabled, or
                                                    not at all
+    enabledCommand(table, tested, command, given, state)
+                                                   whether a command as written may
+                                                   be run (true or false): one whose
+                                                   :when is about an object it is
+                                                   given, asked with that object
     applicable(source, objects, state)             the document's tested translators
                                                    answered for objects (refs) and,
                                                    given the state, its commands
@@ -239,9 +244,19 @@
 
 (defn ^:export disabled
   "JSON strings in, JSON out: the commands of the table that may not be run now,
-  by name (loop/disabled)."
-  [table tested]
-  (out (loop/disabled (in table) (in (or tested "{}")))))
+  by name (loop/disabled). `state` (JSON, optional): what the slots hold — a
+  command about what a slot holds is answered for that object."
+  ([table tested] (disabled table tested nil))
+  ([table tested state]
+   (out (loop/disabled (in table) (in (or tested "{}")) (in (or state "{}"))))))
+
+(defn ^:export enabled-command
+  "JSON strings in -> whether a command as it is written (`command`: [name arg
+  ...]; `given`: what its arguments' names stand for; `state`: what the slots
+  hold) may be run now (loop/enabled?): a gadget's own command, asked with the
+  object it gives."
+  [table tested command given state]
+  (loop/enabled? (in table) (in (or tested "{}")) (in command) (in (or given "{}")) (in (or state "{}"))))
 
 (defn ^:export palette
   "The command table (JSON), what was typed and the answers the port holds
@@ -318,10 +333,12 @@
   no view accepts has the sheet its signature makes, and the answer is not null.
   Given the document the command is run in (`source`: its EDN text), an argument
   whose type only that document declares (`:ui/types`) is asked for by the view
-  that accepts one of its supertypes there."
-  ([command supplied] (accept-panes command supplied nil nil nil))
-  ([command supplied specs doc] (accept-panes command supplied specs doc nil))
-  ([command supplied specs doc source]
+  that accepts one of its supertypes there. `ui`: that document's name — a view
+  that accepts that document's own command is found by it."
+  ([command supplied] (accept-panes command supplied nil nil nil nil))
+  ([command supplied specs doc] (accept-panes command supplied specs doc nil nil))
+  ([command supplied specs doc source] (accept-panes command supplied specs doc source nil))
+  ([command supplied specs doc source ui]
    (let [{:keys [snapshot library]} @loaded
          {:keys [given around]} @application
          specs (when (seq specs) (in specs))
@@ -329,7 +346,8 @@
      (out (around #(ui/accept-panes snapshot library command (in (or supplied "{}"))
                                     (cond-> (given snapshot)
                                       (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc))
-                                      types       (assoc :types types))))))))
+                                      types       (assoc :types types)
+                                      (seq ui)    (assoc :ui ui))))))))
 
 (defn ^:export edit-panes
   "The view that :edits a kind of value, drawn over the graph loaded here as a
@@ -468,6 +486,7 @@
              :completions  completions
              :presented    presented-history
              :disabled     disabled
+             :enabledCommand enabled-command
              :accepted     accepted
              :named        named
              :prepareSheet prepare-sheet
