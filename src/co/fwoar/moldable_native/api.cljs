@@ -70,6 +70,7 @@
   (:require [co.fwoar.moldable-native.loop :as loop]
             [co.fwoar.moldable.cut :as cut]
             [co.fwoar.moldable.db :as d]
+            [co.fwoar.moldable.files]
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.ui :as ui]))
