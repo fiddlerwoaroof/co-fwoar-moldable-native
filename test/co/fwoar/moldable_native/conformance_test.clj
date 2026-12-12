@@ -98,6 +98,9 @@
                  [:table {:source :people :presents [nil :year] :views [nil "year-people"]}]
                  ;; rows edited in place (a gadget of its own class), a column of data
                  [:grid {:as :rows :columns ["word" ["year" :edn]] :rows "[[\"lace\" 1815] [\"moth\"]]"}]
+                 ;; a value edited in place: what a slot holds, in a field; a new value
+                 ;; runs the command
+                 [:edit {:as :held :value [:state :word] :command [:set-slot :word] :label "Word"}]
                  ;; a file to import: nothing here reads files, and it says so
                  [:import {:slot :word}]
                  [:inspector {:slot :who :tab :tab}]]}))
@@ -408,10 +411,10 @@
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
         (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region" "tabs" "details" "object-view"
-                "list" "tiles" "object-view" "object-view" "table" "list" "table" "grid" "import" "inspector"]
+                "list" "tiles" "object-view" "object-view" "table" "list" "table" "grid" "edit" "import" "inspector"]
                (map #(get % "tag") (get root "children"))))
         (testing "items by a view of their type, a value by a view of its type, and lazy tabs"
-          (let [[viewed tiles year misfit table years fixed grid import lazy] (drop 12 (get root "children"))
+          (let [[viewed tiles year misfit table years fixed grid edit import lazy] (drop 12 (get root "children"))
                 tabbed (last (get-in there ["own-tab" "root" "children"]))]
             (is (seq (get viewed "items")))
             (is (every? #(= "person-brief" (get % "view")) (get viewed "items")))
@@ -454,6 +457,10 @@
                      (get grid "gadget")))
               (is (= true (get import "unsupported")) "nothing in the core reads files")
               (is (not-any? #(contains? % "html") [grid import])))
+            (testing "a value edited in place: the name its view's gadget holds it under, and the command a new one runs"
+              (is (= {"edits" "held/value" "changed" ["set-slot" "word"] "label" "Word"}
+                     (select-keys edit ["edits" "changed" "label" "value" "html"])))
+              (is (= {"class" "text-field" "live" "held/value" "value" ""} (get-in edit ["children" 0 "gadget"]))))
             (is (= 0 (get-in lazy ["inspecting" "shown"])))
             (is (= 1 (count (filter #(contains? % "pane") (get-in lazy ["inspecting" "views"])))))
             (is (= "person-brief" (get-in tabbed ["inspecting" "views" (get-in tabbed ["inspecting" "shown"]) "tag"])))))

@@ -304,6 +304,35 @@ extension Session {
         notice = nil
     }
 
+    /// The pane that edits a value in place (an `:edit`) whose view holds the value
+    /// under the live name `name`: the one, in what is shown or in the frame, that says
+    /// it as what it "edits".
+    public func editing(live name: String) -> JSON? {
+        func walk(_ pane: JSON) -> JSON? {
+            if pane["edits"]?.string == name, pane["changed"] != nil { return pane }
+            return pane.children.lazy.compactMap(walk).first
+        }
+        return tree?.root.flatMap(walk) ?? frameTree?.root.flatMap(walk)
+    }
+
+    /// Whether a value edited in place under the live name `name` is held changed and
+    /// not yet given: what its gadget holds is not what the pane was drawn with.
+    public func uncommitted(live name: String) -> Bool {
+        guard let held = held(name), let pane = editing(live: name) else { return false }
+        return held != (pane["value"]?.string ?? "")
+    }
+
+    /// A value edited in place is given: where the live name `name` is one an `:edit`
+    /// pane says, and what is held under it is not what the pane was drawn with, the
+    /// pane's command runs through the one loop with the held value last, a plain
+    /// value — as the browser issues it when the element holding it changes. What was
+    /// held is then let go: the gadget shows what the tree, drawn again, gives it.
+    public func commit(live name: String) async {
+        guard let pane = editing(live: name), let base = pane["changed"]?.array, let held = held(name) else { return }
+        if held != (pane["value"]?.string ?? "") { await run(.array(base + [.value(held)])) }
+        release { $0 == name }
+    }
+
     /// The sheet is accepted: what it holds is the command's arguments, and it runs
     /// (an object left empty is then pointed at).
     public func acceptSheet() async {

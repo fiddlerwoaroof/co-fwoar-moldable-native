@@ -4,6 +4,7 @@
   the browser would fire, and running a command changes the state as the
   browser's loop does."
   (:require [clojure.test :refer [deftest is testing]]
+            [co.fwoar.moldable.db :as d]
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
             [co.fwoar.moldable.routes :as routes]
@@ -194,6 +195,35 @@
            (loop/accepted t ["jot" {"value" "a title"} {"value" "as it was"}] {"title" "a title" "text" "rewritten"})))
     (is (= {"word" "=rewritten"}
            (get (loop/run t ["jot" {"value" "a title"} {"value" "rewritten"}] {loop/accepted-key true} {}) "state")))))
+
+(deftest a-value-of-an-attribute-is-asked-for-by-what-the-attribute-holds
+  (g/adapt! objects/adapter)
+  (let [db    (d/db-with (d/empty-db {:object/id   {:db/unique :db.unique/identity}
+                                      :attr/ident  {:db/unique :db.unique/identity}
+                                      :attr/values {:db/cardinality :db.cardinality/many}})
+                         [{:object/id "ada" :person/rank "junior"}
+                          {:attr/ident :person/rank :attr/kind "value" :attr/values ["junior" "senior"]}])
+        snap  {:db db :schema {}}
+        ;; the framework's own table: `change`, whose new value is one of the attribute named
+        t     (-> (ui/table {:ui/title "t" :ui/layout [:stack]} db {}) json/write-str json/read-str)
+        cmd   ["change" {"value" "ada"} {"value" ":person/rank"} {"value" "junior"}]
+        asking (get (loop/run t cmd {} {}) "asking")
+        specs (vec (for [{:strs [arg type is]} (get asking "args")] (cond-> [arg type] is (conj is))))
+        view  (-> (ui/accept-panes snap {} "change" {"object" {"value" "ada"} "attribute" {"value" ":person/rank"}
+                                                     "from" {"value" "junior"}}
+                                   {:specs specs :doc (get asking "doc")})
+                  json/write-str json/read-str)
+        sheet (loop/prepare-sheet asking view)
+        menu  (->> (tree-seq coll? seq (get view "root")) (filter map?) (keep #(get % "gadget"))
+                   (filter #(= "arg-3/value" (get % "live"))) first)]
+    (is (= {"arg" "to" "type" "any" "is" {"of" "attribute"}} (last (get asking "args")))
+        "the loop says whose value it is with what it lacks")
+    (is (= ["to" "any" {"of" "attribute"}] (last specs)))
+    (is (= "arg-3/value" (get-in sheet ["reads" "to"])))
+    (is (= "option-pane" (get menu "class")) "a menu of the values the attribute's schema lists")
+    (is (= ["junior" "senior"] (map #(get % "value") (get menu "options"))))
+    (is (= ["change" {"value" "ada"} {"value" ":person/rank"} {"value" "junior"} {"value" "senior"}]
+           (loop/accepted t cmd {"object" "ada" "attribute" ":person/rank" "from" "junior" "to" "senior"})))))
 
 (deftest a-view-that-accepts-a-command-is-a-pane-tree-for-a-sheet
   (g/adapt! objects/adapter)

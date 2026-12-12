@@ -148,6 +148,11 @@ final class CoreTests: XCTestCase {
         let asking = try XCTUnwrap(try core.run(table: table, command: command, state: [:])["asking"])
         XCTAssertEqual(asking["args"]?[1]?["is"], "prose")
         XCTAssertEqual(Core.specs(of: asking), [["title", "any"], ["text", "any", "prose"]])
+        // a value of the attribute another argument names says whose it is, not a kind
+        let dependent: JSON = [
+            "args": [["arg": "attribute", "type": "any"], ["arg": "to", "type": "any", "is": ["of": "attribute"]]]
+        ]
+        XCTAssertEqual(Core.specs(of: dependent), [["attribute", "any"], ["to", "any", ["of": "attribute"]]])
         let made = try XCTUnwrap(
             try core.acceptPanes(command: "jot", supplied: ["title": .value("a title"), "text": .value("as it was")], asking: asking))
         XCTAssertEqual(made["args"], ["title": "arg-0/value", "text": "arg-1/value"])
