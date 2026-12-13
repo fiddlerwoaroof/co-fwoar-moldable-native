@@ -131,6 +131,38 @@ extension Session {
         return true
     }
 
+    /// One attribute of an object changed from the value it holds to another (the
+    /// `change` command, a view's one write): posted as the browser's command loop posts
+    /// it — `POST /api/change`, the object named by the `Moldable-Scope` header, to
+    /// which the server narrows the transport's token; the body names no entity — and
+    /// what is shown drawn again over the graph as it now is. A refusal (the object no
+    /// longer holds the old value; an attribute no view may change) is said, and nothing
+    /// is drawn again -> whether it was.
+    func change(_ parts: [JSON]) async -> Bool {
+        guard parts.count >= 4, let scope = BoundArg(json: parts[0])?.text, !scope.isEmpty else {
+            notice = "not changed: a change names its object, attribute, old and new values"
+            return false
+        }
+        // a value as the browser's loop reads one: a value's text, an object's ref, a
+        // literal ("=" its mark of a value) — and nothing as nothing
+        func value(_ x: JSON) -> JSON {
+            if let v = x["value"]?.string { return .string(v) }
+            if let o = x["object"] { return o }
+            if let s = x.string, s.hasPrefix("=") { return .string(String(s.dropFirst())) }
+            return x
+        }
+        let body: JSON = ["attr": .string(value(parts[1]).text), "old": value(parts[2]), "new": value(parts[3])]
+        do {
+            _ = try await transport.write("/api/change", body, headers: ["Moldable-Scope": scope])
+        } catch {
+            notice = "not changed: \(plainly(error))"
+            return false
+        }
+        notice = nil
+        await redraw()
+        return true
+    }
+
     /// The designer was closed: the components as they now are given to the core (and
     /// kept, where a copy is), and what is shown drawn again — in the state it was in,
     /// at the address it had — so the view just molded is the one seen.

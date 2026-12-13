@@ -37,6 +37,10 @@ public protocol Transport: Sendable {
     /// Ask the server to write something (an application's own route: a note filed) ->
     /// its answer. A transport with no server to write to refuses.
     func write(_ path: String, _ body: JSON) async throws -> JSON
+    /// The same with headers of the request's own (a view's change: `Moldable-Scope`,
+    /// the object the server narrows the token to). A transport that cannot send them
+    /// refuses, rather than write without them.
+    func write(_ path: String, _ body: JSON, headers: [String: String]) async throws -> JSON
     /// Ask the server for something an application reads beyond its UIs (a page's
     /// source, to edit) -> its answer.
     func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON
@@ -101,6 +105,10 @@ extension Transport {
     /// Where nothing draws the accepting view, a sheet asks with a field for each argument.
     public func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? { nil }
     public func write(_ path: String, _ body: JSON) async throws -> JSON { throw NotWritable() }
+    public func write(_ path: String, _ body: JSON, headers: [String: String]) async throws -> JSON {
+        guard headers.isEmpty else { throw NotWritable() }
+        return try await write(path, body)
+    }
     public func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON { throw NotWritable() }
     public func bytes(_ path: String, _ query: [URLQueryItem]) async throws -> Data { throw NotWritable() }
     public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON { throw NotWritable() }
@@ -161,9 +169,15 @@ public struct HTTPTransport: Transport {
 
     private func fetch(
         _ path: String, _ query: [URLQueryItem] = [], method: String = "GET",
-        body: Data? = nil, token presented: String? = nil, type: String = "application/json"
+        body: Data? = nil, token presented: String? = nil, type: String = "application/json",
+        headers: [String: String] = [:]
     ) async throws -> Data {
-        let request = try request(path, query, method: method, body: body.map { ($0, type) }, token: presented)
+        var request = try request(path, query, method: method, body: body.map { ($0, type) }, token: presented)
+        // (the request's own headers: never the carrier's, nor the authorization)
+        let carriers: Set<String> = ["authorization", "host", "connection", "content-length", "content-type", "cookie"]
+        for (name, value) in headers where !carriers.contains(name.lowercased()) {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
         let (status, data) = try await exchange.send(request)
         guard status == 200 else {
             let json = (try? JSON.parse(data)) ?? .null
@@ -202,6 +216,11 @@ public struct HTTPTransport: Transport {
     }
 
     public func write(_ path: String, _ body: JSON) async throws -> JSON { try await post(path, body) }
+    /// POST a JSON body with headers of its own -> the JSON answer: what carries a view's
+    /// change (`Moldable-Scope`), over the network or Iroh alike (the exchange's).
+    public func write(_ path: String, _ body: JSON, headers: [String: String]) async throws -> JSON {
+        try JSON.parse(try await fetch(path, method: "POST", body: Data(body.serialized.utf8), headers: headers))
+    }
     public func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON { try await get(path, query) }
 
     public func bytes(_ path: String, _ query: [URLQueryItem]) async throws -> Data { try await fetch(path, query) }
