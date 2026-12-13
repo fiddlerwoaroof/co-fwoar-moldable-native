@@ -370,6 +370,10 @@ public final class Session {
                 Self.open(url)
                 return false
             }
+        case "change":
+            // one attribute of an object, from the value it holds to another: its
+            // values as the core gave them (nothing is not the empty text)
+            return await change(Array(parts.dropFirst()))
         case "sort":
             // nothing for a session to do. A table whose document holds its order (a
             // `:sort` slot) is sorted by `set-slot`, its headings' command, and drawn
