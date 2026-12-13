@@ -262,6 +262,22 @@
   (loop/accept-prompt prompt type))
 
 (defonce ^{:private true
+           :doc "What the application says its own effects are, in the framework's
+  (effects!), or nil."}
+  saying (atom nil))
+
+(defn effects!
+  "What an application's own effects are for a port, said in effects the
+  framework names (loop/said-as): `f` is (fn [effect state]) -> the effects to do
+  in its place, or nil for one it leaves to the port as it is — what the
+  browser's application does in its own script (show the view of what is shown at
+  its address), said once here, so that no port writes it again. Asked with the
+  application's bindings (`configure!`'s `:around`)."
+  [f]
+  (reset! saying f)
+  nil)
+
+(defonce ^{:private true
            :doc "The history of presentations: what was last pointed at, the newest first
   (loop/pointed). The loop's state, kept here for as long as the core runs: every
   frame of the port shares it, and no port keeps one."}
@@ -273,14 +289,20 @@
   history of presentations, and an object it lacks is offered from it
   (\"wanting\"'s \"default\"; a sheet's field proposed). `tested`: the answers
   the port holds (as `gesture` takes them); a command that is not enabled is not
-  run ({\"disabled\" …}), and what it was pointed at with is not remembered."
+  run ({\"disabled\" …}), and what it was pointed at with is not remembered. The
+  effects it hands back are the framework's: one of the application's own is
+  said as the application says it (`effects!`)."
   ([table command given state] (run table command given state nil))
   ([table command given state tested]
    (let [table   (in table)
          command (in command)
          given   (in (or given "{}"))
          tested  (in (or tested "{}"))
-         out'    (loop/run table command (assoc given loop/history-key @presented) (in (or state "{}")) tested)]
+         ran     (loop/run table command (assoc given loop/history-key @presented) (in (or state "{}")) tested)
+         says    @saying
+         out'    (if says
+                   ((:around @application) #(loop/said-as ran says))
+                   ran)]
      (when-not (contains? out' "disabled")
        (swap! presented loop/pointed command given))
      (out out'))))
