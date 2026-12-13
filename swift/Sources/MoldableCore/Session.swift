@@ -331,7 +331,11 @@ public final class Session {
         switch what {
         case "show-ui":
             if let name = arg?.text, !name.isEmpty {
-                await show(name, state: queryState)
+                // in the state the core gives it with it, where it gives one (an
+                // application's effect said as showing a view: `effects!`), over the
+                // address's query
+                let given = parts.count > 2 ? parts[2].object ?? [:] : [:]
+                await show(name, state: .object((queryState.object ?? [:]).merging(given) { $1 }))
                 return true
             }
         case "inspect":

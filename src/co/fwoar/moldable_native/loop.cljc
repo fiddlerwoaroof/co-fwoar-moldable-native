@@ -341,6 +341,25 @@
           {"state" state' "changed" (not= state state') "effects" effects})))
     {"unknown" name})))
 
+(defn said-as
+  "What `run` handed back (`out`), its effects of the application's own said as
+  effects every port does: `says` is the application's (fn [effect state]) -> the
+  effects to do in its place ([[name arg ...] ...]: none, one or more), or nil
+  for an effect it leaves as it is; asked with the state the command left. So an
+  effect the browser's application does in its own script (going to the address
+  of a view of what is shown) is the core's to say for a port, which only does
+  what the framework names — `navigate`, `show-ui` … — and never what the
+  application's own effects mean. `out` with no effects, or no `says`, is as it
+  was."
+  [out says]
+  (if (and says (contains? out "effects"))
+    (let [state (get out "state")]
+      (update out "effects"
+              (fn [effects]
+                (into [] (mapcat (fn [e] (if-some [instead (says e state)] (map vec instead) [e])))
+                      effects))))
+    out))
+
 (defn accepted
   "What a command's sheet gave (`values`: {argument text}, what each of its fields
   holds) -> the command to run again, with `accepted-key` in what it is given."
