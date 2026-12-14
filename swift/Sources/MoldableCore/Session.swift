@@ -500,6 +500,16 @@ extension Session {
 extension Session {
     /// Whether the command called `name` may be run now (`disabledCommands`).
     public func enabled(_ name: String) -> Bool { !disabledCommands.contains(name) }
+
+    /// Whether a command as it is written ([name, arg …]) may be run now: asked of the
+    /// core with its arguments, so a `:when` about the object it is given is answered for
+    /// that object; one the name alone holds back is not asked again.
+    public func enabled(command: JSON) -> Bool {
+        guard let name = command.array?.first?.string else { return true }
+        guard enabled(name) else { return false }
+        guard let table = commandTable else { return true }
+        return (try? core.enabled(table: table, tested: applying, command: command, state: state)) ?? true
+    }
 }
 
 extension Session {
