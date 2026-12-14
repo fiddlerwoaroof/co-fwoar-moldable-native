@@ -8,7 +8,7 @@
 ;; It names the framework by the commit it was published at. Beside the framework in one
 ;; repository (libs/moldable), :dev uses that copy instead.
 {:paths ["src" "resources"]
- :deps {org.clojure/clojure {:mvn/version "1.12.0"}
+ :deps {org.clojure/clojure {:mvn/version "1.12.8"}
         ;; HTTP over Iroh (co.fwoar.moldable-native.iroh): the Kotlin binding of iroh-ffi,
         ;; with its native libraries for macOS arm64, Linux and Windows (about 25 MB)
         computer.iroh/iroh {:mvn/version "1.2.0"}
@@ -17,4 +17,4 @@
  :aliases {:dev  {:override-deps {co.fwoar/moldable {:local/root "../moldable"}}}
            :test {:extra-paths ["test"]}
            ;; compiling the core: ./build.sh
-           :cljs {:extra-deps {thheller/shadow-cljs {:mvn/version "3.5.14"}}}}}
+           :cljs {:extra-deps {thheller/shadow-cljs {:mvn/version "3.6.0"}}}}}

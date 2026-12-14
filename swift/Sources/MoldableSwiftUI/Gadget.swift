@@ -45,9 +45,14 @@ public struct Gadget {
     /// The name of the command it issues — its activation's, else its new value's —
     /// or nil where it issues none (it holds its value for a sheet): a gadget whose
     /// command is not enabled is drawn disabled (`Session.enabled`).
-    public var commandName: String? {
-        activation?.array?.first?.string ?? spec["value-changed"]?.array?.first?.string
-            ?? spec["file"]?.array?.first?.string
+    public var commandName: String? { command?.array?.first?.string }
+
+    /// The command it issues as it writes it ([name, arg …]): its activation, else its new
+    /// value's, else its files' — what whether it may be used is asked of
+    /// (`PaneContext.enabled`), with the object it gives the command.
+    public var command: JSON? {
+        [activation, spec["value-changed"], spec["file"]].lazy.compactMap { $0 }
+            .first { $0.array?.first?.string != nil }
     }
 
     /// The command a push-button that sends a form runs: its activation with the
@@ -159,10 +164,12 @@ extension PaneContext {
         Task { await session.commit(live: live) }
     }
 
-    /// Whether a gadget can be used: its command, if it issues one, is enabled.
+    /// Whether a gadget can be used: its command, if it issues one, is enabled — asked
+    /// as the gadget writes it, so one whose `:when` is about the object the gadget gives
+    /// it is answered for that object (as the browser's `client/enablement!`).
     @MainActor
     public func enabled(_ gadget: Gadget) -> Bool {
-        gadget.commandName.map(session.enabled) ?? true
+        gadget.command.map { session.enabled(command: $0) } ?? true
     }
 
     /// What a gadget holds: its live value, else what it was drawn with.

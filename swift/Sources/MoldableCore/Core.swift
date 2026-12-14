@@ -242,6 +242,19 @@ public final class Core {
                 .compactMap(\.string))
     }
 
+    /// Whether a command as it is written (`command`: [name, arg …]) may be run now: as
+    /// `disabled` says of its name, except that one whose `:when` is about an object it
+    /// is given is answered for the object it is written with — a gadget's own command,
+    /// asked with what the gadget gives it. `given`: what its arguments' names stand for.
+    public func enabled(
+        table: JSON, tested: JSON = [:], command: JSON, given: JSON = [:], state: JSON = [:]
+    ) throws -> Bool {
+        try call(
+            "enabledCommand",
+            [table.serialized, tested.serialized, command.serialized, given.serialized, state.serialized]
+        ).toBool()
+    }
+
     /// Every command of `table` offered by name, narrowed to what was typed (`text`:
     /// every word of it in the command's name, what it does or its label) ->
     /// [{"command" "doc" ["key"] "args"}], the first what accepting the text runs: what

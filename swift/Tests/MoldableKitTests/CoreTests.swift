@@ -1,6 +1,7 @@
 import XCTest
 
 @testable import MoldableCore
+import MoldableSwiftUI
 
 /// The fixtures (Fixtures/, written by co.fwoar.moldable-native.fixtures): what the
 /// core is given, and each document's pane tree as the server made it.
@@ -76,6 +77,28 @@ final class CoreTests: XCTestCase {
             table: .object(table), command: ["pick", "object"], given: ["object": grace], state: ["who": "ada"],
             tested: ["commands": ["pick": true]])
         XCTAssertEqual(out["state"], ["who": "grace"])
+    }
+
+    func testAGadgetsCommandIsAnsweredForTheObjectItGives() throws {
+        // (a :when about the object a command is given is answered per object: a gadget is
+        // asked with the object it writes, as the browser's client/enablement! asks)
+        let core = try Fixtures.core()
+        guard case .object(var table)? = try Fixtures.trees["own"]?["table"],
+            case .object(var commands)? = table["commands"], case .object(var pick)? = commands["pick"]
+        else { return XCTFail("no table") }
+        pick["tested"] = true
+        pick["about"] = "who"
+        commands["pick"] = .object(pick)
+        table["commands"] = .object(commands)
+        let tested: JSON = ["commands": ["pick": ["ada": true]]]
+        XCTAssertTrue(try core.enabled(table: .object(table), tested: tested, command: ["pick", "ada"]))
+        XCTAssertFalse(try core.enabled(table: .object(table), tested: tested, command: ["pick", "grace"]))
+        XCTAssertTrue(try core.enabled(table: .object(table), tested: tested, command: ["pick"]), "the object not known yet: asked for")
+        // a gadget writes its command: whether it may be used is asked of it
+        let button = Gadget(["class": "push-button", "label": "Grace", "activate": ["pick", "grace"]])
+        XCTAssertEqual(button.command, ["pick", "grace"])
+        XCTAssertEqual(button.commandName, "pick")
+        XCTAssertNil(Gadget(["class": "text-field"]).command)
     }
 
     func testTheCommandLoopRunsWhatTheBrowserRuns() throws {
