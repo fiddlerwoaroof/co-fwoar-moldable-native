@@ -123,7 +123,15 @@
 (def ^:private state-effects #{"set" "clear" "assign" "unassign" "drill"})
 
 (defn- plain [x] (if (map? x) (:object x) x))
-(defn- stored [x] (if (map? x) (when (seq (str (:object x))) (interact/object-key x)) (not-empty x)))
+(defn- stored
+  "What a gadget's assign puts in a slot: an object's ref, a value with its
+  mark; empty clears it (a field emptied holds nothing)."
+  [x] (if (map? x) (when (seq (str (:object x))) (interact/object-key x)) (not-empty x)))
+
+(defn- given
+  "What a set puts in a slot: what it was given, the empty text included (only
+  `clear` and `unassign` empty a slot)."
+  [x] (if (map? x) (when (some? (:object x)) (interact/object-key x)) x))
 
 (def ^:private bound-arg interact/bound-arg)
 
@@ -131,7 +139,7 @@
   "One state effect on the state (as the browser's command loop does it)."
   [state [effect a b] depth]
   (case effect
-    "set"      (assoc state a (stored b))
+    "set"      (assoc state a (given b))
     "clear"    (assoc state a nil)
     "assign"   (assoc state (plain a) (stored b))
     "unassign" (assoc state (plain a) nil)

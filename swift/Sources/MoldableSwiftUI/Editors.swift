@@ -100,15 +100,40 @@ public struct FormView: View {
     }
 }
 
-/// A query written and run: its box (run by its button: the slot is set, and the UI
-/// drawn again), and what the graph answers in the view the component names.
+/// A query written and run: the application's examples in a menu (one chosen fills the
+/// box and is answered), its box (run by its button: the slots are set, and the UI drawn
+/// again), what it is given, the views its answer may be drawn in, and what the graph
+/// answers in the view chosen.
 struct QueryPane: View {
     let pane: JSON
     let ctx: PaneContext
 
     var body: some View {
+        let views = (pane["views"]?.array ?? []).map(Gadget.init)
         VStack(alignment: .leading, spacing: 12) {
+            if let presets = pane["presets"] { GadgetView(presets, label: presets["label"]?.string, ctx: ctx) }
             GadgetView(pane["gadget"] ?? .null, ctx: ctx)
+            if let inputs = pane["inputs"]?.string {
+                HStack(spacing: 6) {
+                    Text("given").font(.caption).foregroundStyle(.secondary)
+                    Text(inputs).font(.callout.monospaced()).textSelection(.enabled)
+                    if let clear = pane["clear-inputs"] { DismissGadget(gadget: Gadget(clear), ctx: ctx) }
+                }
+            }
+            if !views.isEmpty {
+                // (the one shown is the one the pane marks active)
+                let shown = views.firstIndex { $0.spec["active"]?.bool == true } ?? 0
+                HStack {
+                    let choose = Binding(get: { shown }, set: { at in if views.indices.contains(at) { ctx.activate(views[at]) } })
+                    Picker("View", selection: choose) {
+                        ForEach(Array(views.enumerated()), id: \.offset) { at, v in Text(v.label ?? "").tag(at) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    if let rows = pane["answer"]?["rows"]?.array {
+                        Text("\(rows.count) row\(rows.count == 1 ? "" : "s")").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }
+                }
+            }
             if let answer = pane["answer"] {
                 if let error = answer["error"]?.string {
                     Text(error).foregroundStyle(.red).font(.callout.monospaced()).textSelection(.enabled)

@@ -64,6 +64,8 @@ extension FrameManager {
         // controls
         register("value") { p, c in AnyView(ValuePane(pane: p, ctx: c)) }
         register("button") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, ctx: c)) }
+        // the moves an object may make from where it stands: a button each, side by side
+        register("moves") { p, c in AnyView(MovesPane(pane: p, ctx: c)) }
         register("input") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, label: p["label"]?.string, ctx: c)) }
         // what a view that :accepts a command asks with: gadgets holding their values
         register("field") { p, c in AnyView(GadgetView(p["gadget"] ?? .null, label: p["label"]?.string, ctx: c)) }
@@ -559,5 +561,24 @@ extension View {
         #else
         return self.contentShape(Rectangle())
         #endif
+    }
+}
+
+// MARK: moves
+
+/// The moves an object may make from where it stands (`:moves`): the core says which
+/// apply, a button each — panes as any button's — drawn side by side; none, nothing.
+struct MovesPane: View {
+    let pane: JSON
+    let ctx: PaneContext
+    var body: some View {
+        if !pane.children.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(pane["label"]?.string ?? "Moves")
+        }
     }
 }

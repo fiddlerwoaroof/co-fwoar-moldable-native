@@ -118,6 +118,10 @@
         (is (= {"word" "=lace"} (get (loop/run t again {loop/accepted-key true} {"word" nil}) "state"))))
       (is (= ["note" {"value" ""} {"value" ""}] (loop/accepted t ["note"] {}))
           "what the sheet left empty is the empty value"))
+    (testing "a set keeps what it is given, the empty text included: only clear empties a slot"
+      (let [t (assoc-in t ["commands" "choose"] {"args" [["path" "any"]] "do" [["set" "chosen" "path"] ["set" "pane" "node"] ["set" "open" false]]})]
+        (is (= {"chosen" "" "pane" "node" "open" false} (get (loop/run t ["choose" ""] {} {"chosen" "0,1"}) "state")))
+        (is (= {"chosen" "0,1" "pane" "node" "open" false} (get (loop/run t ["choose" "0,1"] {} {}) "state")))))
     (testing "an object the sheet left empty keeps what the command had, else is pointed at"
       (let [t (assoc-in t ["commands" "meet"] {"args" [["who" "person"] ["word" "any"]] "do" [["set" "who" "who"]]})]
         (is (= ["meet" "grace" {"value" "hi"}] (loop/accepted t ["meet" "grace"] {"who" " " "word" "hi"})))
