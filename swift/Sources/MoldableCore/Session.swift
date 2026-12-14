@@ -331,7 +331,11 @@ public final class Session {
         switch what {
         case "show-ui":
             if let name = arg?.text, !name.isEmpty {
-                await show(name, state: queryState)
+                // in the state the core gives it with it, where it gives one (an
+                // application's effect said as showing a view: `effects!`), over the
+                // address's query
+                let given = parts.count > 2 ? parts[2].object ?? [:] : [:]
+                await show(name, state: .object((queryState.object ?? [:]).merging(given) { $1 }))
                 return true
             }
         case "inspect":
@@ -370,6 +374,10 @@ public final class Session {
                 Self.open(url)
                 return false
             }
+        case "change":
+            // one attribute of an object, from the value it holds to another: its
+            // values as the core gave them (nothing is not the empty text)
+            return await change(Array(parts.dropFirst()))
         case "sort":
             // nothing for a session to do. A table whose document holds its order (a
             // `:sort` slot) is sorted by `set-slot`, its headings' command, and drawn

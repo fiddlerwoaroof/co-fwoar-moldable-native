@@ -628,3 +628,21 @@
       (is (not-any? #{"ring"} (loop/disabled t answers {"who" "grace"})))
       (is (not-any? #{"ring" "card.call"} (loop/disabled t answers))
           "with no state, which object is not known: not held back by name"))))
+
+(deftest an-applications-effect-is-said-in-the-frameworks
+  ;; what the browser's application does in its own script, said once by its core for
+  ;; every port (api/effects!): the port does only what the framework names
+  (let [says (fn [[effect & args] state]
+               (case effect
+                 "go-near" [["navigate" {"object" (get state "page") "href" (str "/near/" (get state "page"))}]]
+                 "twice"   [["copy" (first args)] ["copy" (first args)]]
+                 "nothing" []
+                 nil))
+        out  {"state" {"page" "p"} "changed" false
+              "effects" [["go-near"] ["show-ui" {"value" "x"}] ["twice" {"value" "t"}] ["nothing"]]}]
+    (is (= [["navigate" {"object" "p" "href" "/near/p"}] ["show-ui" {"value" "x"}]
+            ["copy" {"value" "t"}] ["copy" {"value" "t"}]]
+           (get (loop/said-as out says) "effects"))
+        "each said in its place, in order, with the state the command left; one not said, as it was")
+    (is (= out (loop/said-as out nil)) "with nothing to say, as it was")
+    (is (= {"asking" {}} (loop/said-as {"asking" {}} says)) "what did not run has no effects to say")))

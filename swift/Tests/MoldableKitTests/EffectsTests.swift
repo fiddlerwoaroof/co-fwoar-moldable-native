@@ -9,6 +9,8 @@ import XCTest
 final class Writable: Transport, @unchecked Sendable {
     let inner: Transport
     var written: [(path: String, body: JSON)] = []
+    /// The headers each write was sent with, beside it.
+    var headers: [[String: String]] = []
     var refuses = false
     var drawn: [String] = []
     init(_ inner: Transport) { self.inner = inner }
@@ -31,6 +33,13 @@ final class Writable: Transport, @unchecked Sendable {
     func write(_ path: String, _ body: JSON) async throws -> JSON {
         if refuses { throw HTTPTransport.Refused(status: 400, message: "no such attribute") }
         written.append((path, body))
+        headers.append([:])
+        return answers
+    }
+    func write(_ path: String, _ body: JSON, headers: [String: String]) async throws -> JSON {
+        if refuses { throw HTTPTransport.Refused(status: 409, message: "ada's :person/born is 1816, not \"1815\"") }
+        written.append((path, body))
+        self.headers.append(headers)
         return answers
     }
     func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON {
@@ -85,6 +94,56 @@ final class EffectsTests: XCTestCase {
         await s.run(["schema-remove", .value("nothing")])
         XCTAssertEqual(s.notice, "not done: no such attribute")
         XCTAssertEqual(server.drawn, [])
+    }
+
+    /// A view's change (ticket 0a13abf5): posted as the browser posts it, the object its
+    /// scope — a header, never a token or an entity in the body — and what is shown drawn
+    /// again; a refusal is said, and nothing drawn.
+    func testAChangeIsPostedScopedToItsObjectAndARefusalSaid() async throws {
+        let (s, server) = try await session()
+        await s.show("own")
+        server.drawn = []
+        let ada: JSON = ["eid": 3, "type": "person", "title": "Ada Lovelace", "object": "ada", "ns": "person"]
+        await s.run(["change", "object", .value(":person/born"), .value("1815"), .value("1816")], given: ["object": ada])
+        XCTAssertNil(s.asking, "nothing lacked: nothing asked")
+        XCTAssertEqual(server.written.last?.path, "/api/change")
+        XCTAssertEqual(server.written.last?.body, ["attr": ":person/born", "old": "1815", "new": "1816"])
+        XCTAssertEqual(server.headers.last, ["Moldable-Scope": "ada"])
+        XCTAssertEqual(server.drawn, ["own"], "drawn again over the graph as it now is")
+        XCTAssertNil(s.notice)
+
+        server.refuses = true
+        server.drawn = []
+        let before = server.written.count
+        await s.run(["change", "object", .value(":person/born"), .value("1815"), .value("1817")], given: ["object": ada])
+        XCTAssertEqual(server.written.count, before)
+        XCTAssertEqual(s.notice, #"not changed: ada's :person/born is 1816, not "1815""#)
+        XCTAssertEqual(server.drawn, [])
+    }
+
+    /// Over HTTP (and so over Iroh, whose exchange carries the same requests) the scope
+    /// is a header of the request, the token the transport's own Bearer.
+    func testAChangeTravelsWithItsScopeHeader() async throws {
+        // (an exchange that writes each request as bytes, as Iroh's carrier does)
+        let exchange = RecordingExchange { _ in (200, Data(#"{"ref":"ada"}"#.utf8)) }
+        let http = HTTPTransport(base: URL(string: "http://wiki.test/")!, token: "tok", exchange: exchange)
+        _ = try await http.write(
+            "/api/change", ["attr": ":person/born", "old": "1815", "new": "1816"],
+            headers: ["Moldable-Scope": "ada", "Authorization": "Bearer other"])
+        let r = try XCTUnwrap(exchange.requests.last)
+        XCTAssertTrue(String(decoding: HTTP1.encode(r), as: UTF8.self).contains("Moldable-Scope: ada\r\n"))
+        XCTAssertEqual(r.httpMethod, "POST")
+        XCTAssertEqual(r.url?.path, "/api/change")
+        XCTAssertEqual(r.value(forHTTPHeaderField: "Moldable-Scope"), "ada")
+        XCTAssertEqual(r.value(forHTTPHeaderField: "Authorization"), "Bearer tok", "the transport's token, never one asked for")
+        XCTAssertEqual(r.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(try JSON.parse(r.httpBody ?? Data()), ["attr": ":person/born", "old": "1815", "new": "1816"])
+        // a transport with no server refuses, rather than write without the scope
+        let local = LocalTransport(core: try Fixtures.core(), documents: [:])
+        do {
+            _ = try await local.write("/api/change", [:], headers: ["Moldable-Scope": "ada"])
+            XCTFail("written with nowhere to write")
+        } catch is NotWritable {}
     }
 
     func testAnObjectIsDescribedOverWhatIsShown() async throws {
