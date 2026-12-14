@@ -93,7 +93,7 @@
     (testing "a missing argument is asked for, not guessed: a value in a sheet of all of
               them, holding what the command has; an object pointed at"
       (is (= {"asking" {"command" "set-slot" "doc" "Put a value in a slot"
-                        "args" [{"arg" "slot" "type" "slot" "value" "word"} {"arg" "value" "type" "any"}]}}
+                        "args" [{"arg" "slot" "type" "state-slot" "value" "word"} {"arg" "value" "type" "any"}]}}
              (loop/run t ["set-slot" "word"] {} {})))
       (is (= "lace" (get-in (loop/run t ["note" {"value" "lace"}] {} {}) ["asking" "args" 0 "value"])))
       (is (= "=lace" (get-in (loop/run t ["note" {"value" "=lace"}] {} {}) ["asking" "args" 0 "value"])))
