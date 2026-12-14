@@ -12,6 +12,7 @@
             [clojure.test :refer [deftest is testing]]
             [co.fwoar.moldable.builtin :as builtin]
             [co.fwoar.moldable.cut :as cut]
+            [co.fwoar.moldable.designing] ; the designer frame's components, as the store and the core load them
             [co.fwoar.moldable.files] ; the :files gadget, as the store and the core load it
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.interact :as interact]
