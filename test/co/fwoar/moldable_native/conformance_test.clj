@@ -12,6 +12,7 @@
             [clojure.test :refer [deftest is testing]]
             [co.fwoar.moldable.builtin :as builtin]
             [co.fwoar.moldable.cut :as cut]
+            [co.fwoar.moldable.designing] ; the designer frame's components, as the store loads them: what says a document is the browser's
             [co.fwoar.moldable.files] ; the :files gadget, as the store and the core load it
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.interact :as interact]
@@ -133,7 +134,11 @@
                  [:scroll-observer {:as :scroll :source :years}]]}))
 
 (defn- documents []
-  (concat (for [[n text] (merge (builtin/documents) (builtin/guide))] {"name" n "source" text "state" {}})
+  ;; every document the framework comes with that a port is given: not one that is a
+  ;; part of a browser tool (ui/browser-only?: the designer's frame)
+  (concat (for [[n text] (merge (builtin/documents) (builtin/guide))
+                :when (not (ui/browser-only? (ui/parse text) {}))]
+            {"name" n "source" text "state" {}})
           [{"name" "live" "source" live-document "state" {}}
            {"name" "own" "source" own-document "state" {}}
            {"name" "own-grace" "source" own-document "state" {"who" "grace"}}
