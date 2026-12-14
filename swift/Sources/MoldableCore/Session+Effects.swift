@@ -151,7 +151,14 @@ extension Session {
             if let s = x.string, s.hasPrefix("=") { return .string(String(s.dropFirst())) }
             return x
         }
-        let body: JSON = ["attr": .string(value(parts[1]).text), "old": value(parts[2]), "new": value(parts[3])]
+        var fields: [String: JSON] = ["attr": .string(value(parts[1]).text), "old": value(parts[2]), "new": value(parts[3])]
+        // a move that asks for a value (the `move` command): the attribute it asks for,
+        // and the value, set with it
+        if parts.count >= 6 {
+            let asks = value(parts[4]).text
+            if !asks.isEmpty { fields["with"] = .object([asks: value(parts[5])]) }
+        }
+        let body = JSON.object(fields)
         do {
             _ = try await transport.write("/api/change", body, headers: ["Moldable-Scope": scope])
         } catch {

@@ -31,7 +31,12 @@
                :entity/isa ["person"] :person/born 1815 :object/links [-2 -3]}
               {:db/id -2 :object/id "grace" :object/title "Grace Hopper" :object/type "person"
                :entity/isa ["person"] :person/born 1906}
-              {:db/id -3 :object/id "london" :object/title "London" :object/type "place" :entity/isa ["place"]}]))
+              {:db/id -3 :object/id "london" :object/title "London" :object/type "place" :entity/isa ["place"]}
+              ;; an attribute's moves, as the schema's :graph/moves makes them: which year
+              ;; a person born in 1815 may be said to be born in instead
+              {:move/attribute :person/born :move/from 1815 :move/to 1816 :move/label "Later" :move/order 0}
+              {:move/attribute :person/born :move/from 1815 :move/to 1814 :move/asks :object/title :move/order 1}
+              {:move/attribute :person/born :move/from 1906 :move/to 1815 :move/order 2}]))
 
 (def ^:private schema
   {":object/title" {":graph/doc" "what an object is called"}
@@ -118,6 +123,14 @@
                  ;; gadget, whose files the port holds)
                  [:acceptor {:type "files" :as :chosen :label "Files"}]]}))
 
+(def ^:private moves-document
+  "The moves a person may make from the year they were born: the framework's
+  composite object-moves, a button each."
+  (pr-str
+   '{:ui/title "Moves"
+     :ui/state {:who "ada"}
+     :ui/layout [:stack {} [:object-moves {:object [:state :who]}]]}))
+
 (def ^:private live-document
   "A frame's live data: what provides it (a :router's :current, a :commands'
   :toolbar, a :scroll-observer's :reading) and what follows each."
@@ -145,7 +158,10 @@
            {"name" "own-empty" "source" own-document "state" {"who" nil "path" nil}}
            {"name" "own-missing" "source" own-document "state" {"who" "nobody" "word" "lace"}}
            {"name" "own-tab" "source" own-document "state" {"tab" "=person-brief"}}
-           {"name" "own-sorted" "source" own-document "state" {"order" "=1 desc 1"}}]))
+           {"name" "own-sorted" "source" own-document "state" {"order" "=1 desc 1"}}
+           ;; the moves an object may make from what it holds (the :moves gadget)
+           {"name" "moves" "source" moves-document "state" {}}
+           {"name" "moves-grace" "source" moves-document "state" {"who" "grace"}}]))
 
 (def ^:private own-components
   "Composites of the tests' own, beside the framework's: a view that :accepts a
@@ -493,6 +509,13 @@
           (let [here (on-the-jvm doc)]
             (is (some? (get here "root")) "the server makes a tree")
             (is (= here (get there name)))))))
+    (testing "the moves an object may make are buttons' panes, the core's as the server's"
+      (let [moves (fn [n] (->> (tree-seq coll? seq (get-in there [n "root"])) (filter #(and (map? %) (= "moves" (get % "tag")))) first))]
+        (is (= [["change" "ada" ":person/born" 1815 1816] ["move" "ada" ":person/born" 1815 1814 ":object/title"]]
+               (map #(get-in % ["gadget" "activate"]) (get (moves "moves") "children"))))
+        (is (= ["Later" "1814…"] (map #(get-in % ["gadget" "label"]) (get (moves "moves") "children"))))
+        (is (= [["change" "grace" ":person/born" 1906 1815]]
+               (map #(get-in % ["gadget" "activate"]) (get (moves "moves-grace") "children"))))))
     (testing "the trees are not trivially equal: the own document has native panes with rows"
       (let [root (get-in there ["own" "root"])]
         (is (= ["heading" "text" "row" "stat" "value" "button" "choose" "markdown" "region" "tabs" "details" "object-view"
