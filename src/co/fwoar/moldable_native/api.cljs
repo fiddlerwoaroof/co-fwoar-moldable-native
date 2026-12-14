@@ -70,7 +70,6 @@
   (:require [co.fwoar.moldable-native.loop :as loop]
             [co.fwoar.moldable.cut :as cut]
             [co.fwoar.moldable.db :as d]
-            [co.fwoar.moldable.designing] ; the designer frame's components (its document is one the framework comes with), as the store loads them
             [co.fwoar.moldable.files]
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.routes :as routes]

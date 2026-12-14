@@ -298,7 +298,8 @@ public struct HTTPTransport: Transport {
     }
 
     public func listing() async throws -> [UIEntry] {
-        (try await get("/api/ui")["uis"]?.array ?? []).compactMap { ui in
+        // (a part of a browser tool — the designer's frame — is the browser's alone)
+        (try await get("/api/ui")["uis"]?.array ?? []).filter { $0["browser"]?.bool != true }.compactMap { ui in
             ui["name"]?.string.map {
                 UIEntry(
                     name: $0,
