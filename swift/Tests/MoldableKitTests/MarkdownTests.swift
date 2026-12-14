@@ -50,6 +50,31 @@ final class MarkdownTests: XCTestCase {
         }
     }
 
+    /// A table's row is as tall as its tallest cell once that cell wraps: a long cell
+    /// does not spill over the rows beside it (it did, the row kept one line's height).
+    func testATableRowGrowsWithAWrappedCell() async throws {
+        let s = try await session()
+        let manager = FrameManager.standard()
+        let ctx = PaneContext(session: s, manager: manager)
+        let mctx = MarkdownContext(pane: ctx, extensions: manager.markdown, notes: [:])
+        func table(_ second: String) -> JSON {
+            let row: (String, String) -> JSON = { a, b in
+                let a = JSON.string(a), b = JSON.string(b)
+                return ["tr", [:], ["td", [:], a], ["td", [:], b]]
+            }
+            return ["table", [:], ["tbody", [:], row("G1", second), row("G2", "short")]]
+        }
+        func height(_ second: String) throws -> CGFloat {
+            let renderer = ImageRenderer(content: MarkdownTable(table: table(second), ctx: mctx).frame(width: 900))
+            renderer.scale = 1
+            return try XCTUnwrap(renderer.nsImage).size.height
+        }
+        let long = String(repeating: "a cell long enough to wrap at the width a cell may have ", count: 4)
+        let one = try height("short")
+        let wrapped = try height(long)
+        XCTAssertGreaterThan(wrapped, one * 2, "the row with a wrapped cell grows to hold its lines (\(one) → \(wrapped))")
+    }
+
     /// Open in New Window: where the application can open windows, a window at the
     /// object's address; where it cannot (a phone), the address followed here.
     func testOpenInANewWindowOpensOneWhereThereAreWindows() async throws {

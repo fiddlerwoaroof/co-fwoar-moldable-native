@@ -295,7 +295,8 @@ struct MarkdownTable: View {
                             FigureText.text(ctx.inline(cell.markdownChildren))
                                 .fontWeight(row.head ? .semibold : .regular)
                                 .multilineTextAlignment(MarkdownTable.alignment(cell))
-                                .frame(maxWidth: 360, alignment: MarkdownTable.frameAlignment(cell))
+                                .frame(maxWidth: .infinity, alignment: MarkdownTable.frameAlignment(cell))
+                                .modifier(WrapsWithin(width: MarkdownTable.cellWidth))
                                 .gridColumnAlignment(MarkdownTable.horizontal(cell))
                         }
                     }
@@ -306,6 +307,9 @@ struct MarkdownTable: View {
             .fixedSize()
         }
     }
+
+    /// The widest a cell is before its text wraps.
+    static let cellWidth: CGFloat = 360
 
     static func alignment(_ cell: JSON) -> TextAlignment {
         switch cell.markdownAttrs["align"]?.string {
@@ -332,6 +336,34 @@ struct MarkdownTable: View {
 
 /// Content at its own width where the box has room for it; scrolled sideways where
 /// it has not (a wide table, a long line of code on a phone).
+/// A cell as wide as its text, up to `width`, and as tall as the text is when it
+/// wraps at the width it is given. A table is drawn at its ideal size (nothing is
+/// proposed to it), and `.frame(maxWidth:)` alone then clips the text's one-line
+/// ideal width while keeping its one-line height: a wrapped cell spills over the
+/// rows beside it. This asks the text again at the width it will have.
+struct WrapsWithin: ViewModifier {
+    let width: CGFloat
+    func body(content: Content) -> some View {
+        WrapsWithinLayout(width: width) { content }
+    }
+}
+
+private struct WrapsWithinLayout: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let ideal = view.sizeThatFits(.unspecified).width
+        let given = min(proposal.width ?? ideal, ideal, width)
+        return view.sizeThatFits(ProposedViewSize(width: given, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let given = ProposedViewSize(width: bounds.width, height: bounds.height)
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: given)
+    }
+}
+
 struct SidewaysIfWide<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
