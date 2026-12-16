@@ -105,9 +105,9 @@
             [co.fwoar.moldable.cut :as cut]
             [co.fwoar.moldable.db :as d]
             [co.fwoar.moldable.files]
-            [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.kept :as kept]
             [co.fwoar.moldable.routes :as routes]
+            [co.fwoar.moldable.snapshot :as sent]
             [co.fwoar.moldable.ui :as ui]))
 
 (defonce ^:private loaded (atom {:snapshot nil :library {}}))
@@ -146,14 +146,14 @@
 (defn ^:export load
   "Take the graph to draw over (see the namespace's doc)."
   [snapshot]
-  (swap! loaded assoc :snapshot (g/load-snapshot snapshot))
+  (swap! loaded assoc :snapshot (sent/load-snapshot snapshot))
   nil)
 
 (defn ^:export set-library
   "Take the composite components to draw with: {tag: EDN text}. One that does not
   read or check is left out, as the server's store leaves it out."
   [sources]
-  (swap! loaded assoc :library (ui/load-library sources) :cache (ui/make-output-cache))
+  (swap! loaded assoc :library (sent/load-library sources) :cache (ui/make-output-cache))
   nil)
 
 (defn- tree [source state]
@@ -205,7 +205,7 @@
   "The library and the schema that came with a view's data, or nil where it names them only."
   [^js out]
   (when-let [^js f (.-frame out)]
-    {:library (ui/load-library (.-library f)) :schema (js->clj (.-schema f))}))
+    {:library (sent/load-library (.-library f)) :schema (js->clj (.-schema f))}))
 
 (defn ^:export view-pane
   "One view of an object apart from its UI, **made from the view's data** — what the
