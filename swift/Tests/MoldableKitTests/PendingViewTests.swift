@@ -59,7 +59,7 @@ final class PendingViewTests: XCTestCase {
                 core: try Fixtures.core(), documents: ["i": ("I", Self.inspecting)],
                 snapshot: try XCTUnwrap(inputs["snapshot"]).serialized,
                 library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string)))
-        let s = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let s = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         if copied { _ = await s.sync() }
         await s.show("i")
         return (s, server)

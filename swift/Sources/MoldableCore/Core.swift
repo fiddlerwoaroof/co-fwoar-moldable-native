@@ -7,16 +7,33 @@ import os
 /// runs are decided by the same code as on the server and in the browser — never by
 /// Swift written beside it.
 ///
-/// Everything crosses the bridge as JSON text. Not thread-safe: use one from one
-/// actor (a `Session` keeps its own on the main actor).
-public final class Core {
+/// Everything crosses the bridge as JSON text. The engine starts with the first call, on
+/// whichever thread makes it. One call at a time, from any thread: the long ones are made
+/// on the core's own thread (`CoreRoom`), and one made elsewhere meanwhile waits for them.
+public final class Core: @unchecked Sendable {
     public struct Failure: Error, CustomStringConvertible {
         public var description: String
     }
+    /// What the application's core asks of its port: a function given a string (or
+    /// nothing) -> a string, or nil for null. Called on the thread the core draws on.
+    public typealias Host = @Sendable (String?) -> String?
 
-    private let context: JSContext
-    private let api: JSValue
-    private var thrown: String?
+    /// The engine once it has started.
+    private struct Engine {
+        let context: JSContext
+        let api: JSValue
+        let thrown: Thrown
+    }
+    /// What the script last threw.
+    private final class Thrown { var text: String? }
+
+    private let script: @Sendable () throws -> String
+    /// What is to be done before the next call (`first`).
+    private let waiting = OSAllocatedUnfairLock<[@Sendable (Core) -> Void]>(initialState: [])
+    private var host: [String: Host]
+    private var engine: Result<Engine, any Error>?
+    // (recursive: what the core asks of its host is asked while it draws)
+    private let lock = NSRecursiveLock()
 
     /// The script `../build.sh` compiles, as this package carries it.
     public static func bundledScript() throws -> String {
@@ -26,23 +43,63 @@ public final class Core {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    public init(script: String? = nil) throws {
+    /// A core that runs `script` (the framework's own, or an application's), read and
+    /// evaluated at the first call; `host`: what it may ask of its port, by name
+    /// (`provide`). Where the script cannot be read or run, every call says so.
+    public init(script: @escaping @Sendable () throws -> String = { try Core.bundledScript() }, host: [String: Host] = [:]) {
+        self.script = script
+        self.host = host
+    }
+
+    /// Have `work` done before the next call, on the thread that makes it: what is asked
+    /// after this finds it done, and nobody waits for it now (the copy of the graph, loaded
+    /// as a window opens).
+    func first(_ work: @escaping @Sendable (Core) -> Void) { waiting.withLock { $0.append(work) } }
+
+    /// Whether the copy kept was loaded (`load(kept:)`): nil where it was never asked to be.
+    private(set) var copied: Result<Bool, Failure>?
+
+    /// Load the graph and the components a copy keeps -> whether it keeps any (`copied`).
+    @discardableResult
+    func load(kept cache: OfflineCache) -> Result<Bool, Failure> {
+        let loaded = Result {
+            guard let snapshot = cache.snapshot else { return false }
+            try load(snapshot: snapshot)
+            try setLibrary(cache.library ?? [:])
+            return true
+        }
+        .mapError { Failure(description: plainly($0)) }
+        copied = loaded
+        return loaded
+    }
+
+    private func started() throws -> Engine {
+        for work in waiting.withLock({ waiting in
+            defer { waiting = [] }
+            return waiting
+        }) { work(self) }
+        if let engine { return try engine.get() }
+        let made = Result { try start() }
+        engine = made
+        return try made.get()
+    }
+
+    private func start() throws -> Engine {
         guard let context = JSContext() else { throw Failure(description: "no JavaScript context") }
-        self.context = context
-        var failure: String?
-        context.exceptionHandler = { _, exception in failure = exception?.toString() }
-        let script = try script ?? Core.bundledScript()
+        let thrown = Thrown()
+        context.exceptionHandler = { _, exception in thrown.text = exception?.toString() ?? "an exception" }
+        let script = try script()
         let start = ContinuousClock.now
         let interval = Core.signposter.beginInterval("evaluate", id: Core.signposter.makeSignpostID())
         context.evaluateScript(script)
         Core.signposter.endInterval("evaluate", interval)
         MainThreadWatch.note("core evaluate", since: start)
-        if let failure { throw Failure(description: "the core's script failed: \(failure)") }
+        if let failure = thrown.text { throw Failure(description: "the core's script failed: \(failure)") }
         guard let api = context.objectForKeyedSubscript("moldableCore"), api.isObject, !api.isUndefined else {
             throw Failure(description: "the core's script left no moldableCore")
         }
-        self.api = api
-        context.exceptionHandler = { [weak self] _, exception in self?.thrown = exception?.toString() ?? "an exception" }
+        for (name, answer) in host { Core.provide(name, answer, in: context) }
+        return Engine(context: context, api: api, thrown: thrown)
     }
 
     /// Each call into the core is an interval (subsystem co.fwoar.moldable, category core;
@@ -51,33 +108,46 @@ public final class Core {
     static let signposter = OSSignposter(subsystem: "co.fwoar.moldable", category: "core")
 
     private func call(_ name: String, _ args: [Any]) throws -> JSValue {
-        thrown = nil
+        let engine = try started()
+        engine.thrown.text = nil
         let start = ContinuousClock.now
         let interval = Core.signposter.beginInterval("call", id: Core.signposter.makeSignpostID(), "\(name, privacy: .public)")
-        let result = api.invokeMethod(name, withArguments: args)
+        let result = engine.api.invokeMethod(name, withArguments: args)
         Core.signposter.endInterval("call", interval)
         MainThreadWatch.note("core \(name)", since: start)
-        if let thrown { throw Failure(description: "\(name): \(thrown)") }
+        if let thrown = engine.thrown.text { throw Failure(description: "\(name): \(thrown)") }
         guard let result else { throw Failure(description: "\(name): no answer") }
         return result
     }
 
     private func json(_ name: String, _ args: [Any]) throws -> JSON {
-        let value = try call(name, args)
-        if value.isNull || value.isUndefined { return .null }
-        return try JSON.parse(value.toString())
+        guard let text = try string(name, args) else { return .null }
+        return try JSON.parse(text)
     }
 
     private func string(_ name: String, _ args: [Any]) throws -> String? {
-        let value = try call(name, args)
-        return value.isNull || value.isUndefined ? nil : value.toString()
+        try lock.withLock {
+            let value = try call(name, args)
+            return value.isNull || value.isUndefined ? nil : value.toString()
+        }
+    }
+
+    private func bool(_ name: String, _ args: [Any]) throws -> Bool {
+        try lock.withLock { try call(name, args).toBool() }
     }
 
     /// Answer the core's host object (`moldableHost`): its function `name`, given a
     /// string (or nothing) -> a string, or nil for null. What an application's core asks
     /// of its port (the wiki's: a page's text, from the offline copy) is answered here;
-    /// the core calls it while it draws, on the caller's thread.
-    public func provide(_ name: String, _ answer: @escaping (String?) -> String?) {
+    /// the core calls it while it draws, on the thread it draws on.
+    public func provide(_ name: String, _ answer: @escaping Host) {
+        first { core in
+            core.host[name] = answer
+            if case .success(let engine)? = core.engine { Core.provide(name, answer, in: engine.context) }
+        }
+    }
+
+    private static func provide(_ name: String, _ answer: @escaping Host, in context: JSContext) {
         let host: JSValue
         if let kept = context.objectForKeyedSubscript("moldableHost"), kept.isObject {
             host = kept
@@ -97,11 +167,11 @@ public final class Core {
     public func offered(_ name: String, _ args: [String]) throws -> String? { try string("offered", [name] + args) }
 
     /// The graph to draw over: a snapshot as the server writes one ({db, schema}).
-    public func load(snapshot: String) throws { _ = try call("load", [snapshot]) }
+    public func load(snapshot: String) throws { _ = try string("load", [snapshot]) }
 
     /// The composite components to draw with: tag -> EDN text.
     public func setLibrary(_ sources: [String: String]) throws {
-        _ = try call("setLibrary", [JSON.object(sources.mapValues(JSON.string)).serialized])
+        _ = try string("setLibrary", [JSON.object(sources.mapValues(JSON.string)).serialized])
     }
 
     /// A UI document (its EDN text) in a state -> its pane tree.
@@ -151,7 +221,7 @@ public final class Core {
     /// Might something be dropped on this presentation (a drop translator names one of
     /// its types)?
     public func dropTarget(table: JSON, _ presentation: JSON) throws -> Bool {
-        try call("dropTarget", [table.serialized, presentation.serialized]).toBool()
+        try bool("dropTarget", [table.serialized, presentation.serialized])
     }
 
     /// The menu a presentation raises: [{"command" "label" ["gesture"] …}], best first,
@@ -272,10 +342,9 @@ public final class Core {
     public func enabled(
         table: JSON, tested: JSON = [:], command: JSON, given: JSON = [:], state: JSON = [:]
     ) throws -> Bool {
-        try call(
+        try bool(
             "enabledCommand",
-            [table.serialized, tested.serialized, command.serialized, given.serialized, state.serialized]
-        ).toBool()
+            [table.serialized, tested.serialized, command.serialized, given.serialized, state.serialized])
     }
 
     /// Every command of `table` offered by name, narrowed to what was typed (`text`:
@@ -292,8 +361,7 @@ public final class Core {
     /// are none. From none, down is the first and up the last; past an end it goes
     /// round, as the browser's arrow keys do.
     public func paletteStep(count: Int, selected: Int?, by: Int) throws -> Int? {
-        let v = try call("paletteStep", [count, selected.map { $0 as Any } ?? NSNull(), by])
-        return v.isNumber ? Int(v.toInt32()) : nil
+        try string("paletteStep", [count, selected.map { $0 as Any } ?? NSNull(), by]).flatMap(Int.init)
     }
 
     /// Of what a field that completes offers (`options`: [{"value" "text"}]), those that
@@ -429,7 +497,7 @@ public final class Core {
 
 extension Session {
     /// Register a host callback (`moldableHost.<name>`) on the session's core.
-    public func provide(_ name: String, _ answer: @escaping (String?) -> String?) { core.provide(name, answer) }
+    public func provide(_ name: String, _ answer: @escaping Core.Host) { core.provide(name, answer) }
 
     /// What the application's core offers beyond the framework's own (`Core.offered`):
     /// the wiki's, a formula as MathML -> its answer, or nil.

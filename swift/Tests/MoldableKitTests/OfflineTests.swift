@@ -155,7 +155,7 @@ final class OfflineTests: XCTestCase {
 
     func testAnotherScreenOnItsWayIsToldFromTheSameOneDrawnAgain() async throws {
         let server = Watched(try server())
-        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let session = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         var seen: [[Bool]] = []
         server.asked = { seen.append([session.loading, session.arriving]) }
 
@@ -173,14 +173,14 @@ final class OfflineTests: XCTestCase {
         let server = Watched(try server())
         let cache = OfflineCache(directory: dir)
         // the first launch: nothing kept, the frame is the server's, and is kept
-        let first = Session(transport: server, core: try Core(), cache: cache)
+        let first = Session(transport: server, core: Core(), cache: cache)
         let loaded = await first.loadFrame("own")
         XCTAssertTrue(loaded)
         let drawn = try XCTUnwrap(first.frameTree)
         XCTAssertEqual(cache.frame("own")?.tree, drawn, "kept as it was drawn")
 
         // the next: the frame is there before the server is asked for it
-        let second = Session(transport: server, core: try Core(), cache: cache)
+        let second = Session(transport: server, core: Core(), cache: cache)
         var hadFrameWhenAsked: [Bool] = []
         server.asked = { hadFrameWhenAsked.append(second.frameTree != nil) }
         let again = await second.loadFrame("own")
@@ -193,7 +193,7 @@ final class OfflineTests: XCTestCase {
         // and with the server out of reach it stands, with nothing said
         let down = Flaky(server)
         down.down = true
-        let third = Session(transport: down, core: try Core(), cache: cache)
+        let third = Session(transport: down, core: Core(), cache: cache)
         let offline = await third.loadFrame("own")
         XCTAssertTrue(offline)
         try await Task.sleep(for: .milliseconds(50))
@@ -203,7 +203,7 @@ final class OfflineTests: XCTestCase {
 
     func testAUIIsReadFromTheCopyWhenTheServerIsOutOfReach() async throws {
         let server = try server()
-        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let session = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         XCTAssertFalse(session.hasGraph, "nothing kept yet")
         let kept = await session.sync()
         XCTAssertEqual(kept, session.uis.count)
@@ -242,7 +242,7 @@ final class OfflineTests: XCTestCase {
              :ui/layout [:stack [:button {:command [:sail] :label "Sail"}]]}
             """
         let server = try server(adding: ["ports": ports])
-        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let session = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         await session.sync()
         func named() async throws -> JSON {
             await session.show("ports")
@@ -264,9 +264,9 @@ final class OfflineTests: XCTestCase {
 
     func testANewSessionReadsTheCopyKeptBefore() async throws {
         let server = try server()
-        _ = await Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir)).sync()
+        _ = await Session(transport: server, core: Core(), cache: OfflineCache(directory: dir)).sync()
         server.down = true
-        let later = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let later = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         XCTAssertTrue(later.hasGraph)
         await later.refreshListing()
         XCTAssertTrue(later.offline)
@@ -282,7 +282,7 @@ final class OfflineTests: XCTestCase {
 extension OfflineTests {
     func testTestedTranslatorsAreAnsweredOnTheDevice() async throws {
         let server = try server()
-        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let session = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         let ada: JSON = ["eid": 3, "type": "person", "title": "Ada Lovelace", "object": "ada", "ns": "person"]
         let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
 
@@ -335,7 +335,7 @@ extension OfflineTests {
     /// server cannot be.
     func testTestedTranslatorsAreAnsweredByTheServerWhenItCanBeAsked() async throws {
         let server = Answering(try server())
-        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let session = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         let ada: JSON = ["eid": 3, "type": "person", "title": "Ada Lovelace", "object": "ada", "ns": "person"]
         let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
 
@@ -377,7 +377,7 @@ extension OfflineTests {
     /// what the tree came with stands (ticket:91b3073d).
     func testTheServerIsAskedWithTheStateAndAnswersTheCommands() async throws {
         let server = Answering(try server())
-        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let session = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         server.answer = ["1": ["ada": true], "commands": ["visit": true]]
         await session.show("own", state: ["who": "grace"])
         await session.answering?.value
@@ -409,7 +409,7 @@ extension OfflineTests {
     /// is asked for.
     func testADrawingAgainKeepsThePanesTheServerLeavesOut() async throws {
         let server = Keeping()
-        let session = Session(transport: server, core: try Core())
+        let session = Session(transport: server, core: Core())
         await session.show("doc")
         XCTAssertEqual(server.known, [.null], "another screen: nothing of it is held")
         XCTAssertEqual(session.tree?.root?.children.map { $0["text"] }, [["one"], ["two"]])

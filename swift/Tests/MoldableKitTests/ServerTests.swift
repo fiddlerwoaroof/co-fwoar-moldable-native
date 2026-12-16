@@ -64,7 +64,7 @@ final class ServerTests: XCTestCase {
         }
         let session = Session(
             transport: HTTPTransport(base: base, token: ProcessInfo.processInfo.environment["MOLDABLE_TOKEN"]),
-            core: try Core())
+            core: Core())
         await session.refreshListing()
         var made = 0
         func pending(_ x: JSON) -> [JSON] {
@@ -91,7 +91,7 @@ final class ServerTests: XCTestCase {
         }
         let session = Session(
             transport: HTTPTransport(base: base, token: ProcessInfo.processInfo.environment["MOLDABLE_TOKEN"]),
-            core: try Core())
+            core: Core())
         await session.refreshListing()
         XCTAssertFalse(session.uis.isEmpty, session.notice ?? "no UIs")
         let manager = FrameManager.standard()
@@ -124,7 +124,7 @@ final class ServerTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("moldable-server-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let flaky = Flaky(HTTPTransport(base: base, token: ProcessInfo.processInfo.environment["MOLDABLE_TOKEN"]))
-        let reader = Session(transport: flaky, core: try Core(), cache: OfflineCache(directory: dir))
+        let reader = Session(transport: flaky, core: Core(), cache: OfflineCache(directory: dir))
         let kept = await reader.sync()
         XCTAssertEqual(kept, session.uis.count, reader.notice ?? "")
         var online: [String: PaneTree] = [:]

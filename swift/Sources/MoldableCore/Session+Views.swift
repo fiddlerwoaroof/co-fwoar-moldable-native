@@ -26,30 +26,30 @@ extension Session {
     public func view(_ entry: JSON, in drawn: DrawnUI? = nil) async throws -> JSON? {
         guard let ui = drawn ?? drawnUI else { return nil }
         let told = ui.json()
-        let asked = try core.viewAsked(in: told, entry)
+        let asked = try await room.ask { try $0.viewAsked(in: told, entry) }
         let shown = drawn == nil ? drawing : nil
         if asked["view"] != nil { return took(asked, of: ui, drawing: shown) }
-        guard let request = asked["request"] else { return took(try fromCopy(entry, in: ui), of: ui, drawing: shown) }
+        guard let request = asked["request"] else { return took(try await fromCopy(entry, in: ui), of: ui, drawing: shown) }
         do {
             let answer = try await transport.view(request)
             // what came with it for the copy (the wiki's texts), as with a tree
             received?(ui.name, PaneTree(.object((answer.object ?? [:]).filter { ["texts", "like"].contains($0.key) })))
-            return took(try core.viewAnswered(in: told, entry, answer), of: ui, drawing: shown)
+            return took(try await room.ask { try $0.viewAnswered(in: told, entry, answer) }, of: ui, drawing: shown)
         } catch let refused as HTTPTransport.Refused {
             throw refused
         } catch {
             try Task.checkCancellation()
-            guard hasGraph, ui.source ?? cache?.source(ui.name) != nil else { throw error }
-            return took(try fromCopy(entry, in: ui), of: ui, drawing: shown)
+            guard await readied(), ui.source ?? cache?.source(ui.name) != nil else { throw error }
+            return took(try await fromCopy(entry, in: ui), of: ui, drawing: shown)
         }
     }
 
     /// The view made by the core, over the copy of the graph.
-    private func fromCopy(_ entry: JSON, in ui: DrawnUI) throws -> JSON {
+    private func fromCopy(_ entry: JSON, in ui: DrawnUI) async throws -> JSON {
         guard let source = ui.source ?? cache?.source(ui.name) else {
             throw Core.Failure(description: "this view is not in the offline copy")
         }
-        return try core.viewDrawn(in: ui.json(withSource: source), entry)
+        return try await room.ask { try $0.viewDrawn(in: ui.json(withSource: source), entry) }
     }
 
     /// A view made: its pane, and — in the UI shown — what its gestures and gadgets run
@@ -71,8 +71,9 @@ extension Session {
     private func answerView(_ objects: [String], of ui: DrawnUI, drawing mine: Int) async {
         var said = ui.offline ? nil : try? await transport.applicable(name: ui.name, objects: objects, state: ui.state)
         guard mine == drawing else { return }
-        if said?.object == nil, hasGraph, let source = ui.source {
-            said = try? core.applicable(source: source, objects: objects, state: ui.state)
+        if said?.object == nil, await readied(), let source = ui.source {
+            said = try? await room.ask { try $0.applicable(source: source, objects: objects, state: ui.state) }
+            guard mine == drawing else { return }
         }
         guard let said, said.object != nil, case .document(var d) = displayed else { return }
         let all = d.viewsTested.answers(with: said)

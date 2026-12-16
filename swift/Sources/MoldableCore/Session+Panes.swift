@@ -37,8 +37,8 @@ extension Session {
             received?(name, tree)
             return tree
         } catch {
-            guard hasGraph, let source = cache?.source(name) else { throw error }
-            var tree = try core.panes(source: source, state: state)
+            guard await readied(), let source = cache?.source(name) else { throw error }
+            var tree = try await room.ask { try $0.panes(source: source, state: state) }
             tree.source = source
             return tree
         }

@@ -157,7 +157,7 @@ final class LiveTests: XCTestCase {
         let asked = try s.core.toolbar(table: table)
         XCTAssertEqual(s.toolbarRows, asked)
         // the document shown has the `:commands`; a session with only a frame's table
-        let bare = Session(transport: LocalTransport(core: try Core(), documents: [:]), core: try Core())
+        let bare = Session(transport: LocalTransport(core: Core(), documents: [:]), core: Core())
         XCTAssertEqual(bare.toolbarRows, [], "no table: no toolbar")
         bare.frameTree = PaneTree(["table": table, "root": ["tag": "main", "children": []]])
         XCTAssertNil(bare.publisher(of: "commands/toolbar"))

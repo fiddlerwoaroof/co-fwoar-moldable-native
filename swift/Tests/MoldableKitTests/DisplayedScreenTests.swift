@@ -15,7 +15,7 @@ final class DisplayedScreenTests: XCTestCase {
                 core: try Fixtures.core(), documents: docs,
                 snapshot: try XCTUnwrap(inputs["snapshot"]).serialized,
                 library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string)))
-        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let session = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         if syncCopy { _ = await session.sync() }
         return (server, session, dir)
     }

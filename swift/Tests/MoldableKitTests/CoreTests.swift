@@ -16,7 +16,7 @@ enum Fixtures {
 
     /// A core over the fixtures' graph and library.
     static func core() throws -> Core {
-        let core = try Core()
+        let core = Core()
         let inputs = try inputs
         try core.load(snapshot: try XCTUnwrap(inputs["snapshot"]).serialized)
         try core.setLibrary((inputs["library"]?.object ?? [:]).compactMapValues(\.string))

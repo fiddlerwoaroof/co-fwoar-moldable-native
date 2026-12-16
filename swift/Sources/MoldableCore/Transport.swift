@@ -388,12 +388,11 @@ public struct HTTPTransport: Transport {
 
 /// Pane trees made on the device by the core, over a graph it was given: no server.
 /// (Phase 3's offline reading; here it serves tests and previews.)
-public final class LocalTransport: Transport, @unchecked Sendable {
-    private let core: Core
+public final class LocalTransport: Transport {
+    private let core: CoreRoom
     private let documents: [String: (title: String, source: String)]
     private let graph: String
     private let components: [String: String]
-    private let lock = NSLock()
 
     /// `documents`: name -> (title, EDN text). `snapshot` and `library` are what it
     /// gives a session that syncs from it (the core is given them by its maker).
@@ -401,7 +400,7 @@ public final class LocalTransport: Transport, @unchecked Sendable {
         core: Core, documents: [String: (title: String, source: String)],
         snapshot: String = "{}", library: [String: String] = [:]
     ) {
-        self.core = core
+        self.core = CoreRoom(core)
         self.documents = documents
         self.graph = snapshot
         self.components = library
@@ -418,18 +417,18 @@ public final class LocalTransport: Transport, @unchecked Sendable {
     public func acceptPanes(command: String, supplied: JSON, asking: JSON?) async throws -> JSON? {
         // (the document the command is run in, as the server reads it from `ui`: its own types)
         let source = (asking?["ui"]?.string).flatMap { documents[$0]?.source }
-        return try lock.withLock { try core.acceptPanes(command: command, supplied: supplied, asking: asking, source: source) }
+        return try await core.ask { try $0.acceptPanes(command: command, supplied: supplied, asking: asking, source: source) }
     }
 
     /// The document's tested translators, answered by the core over the graph it was given.
     public func applicable(name: String, objects: [String]) async throws -> JSON? {
         guard let doc = documents[name] else { return nil }
-        return try lock.withLock { try core.applicable(source: doc.source, objects: objects) }
+        return try await core.ask { try $0.applicable(source: doc.source, objects: objects) }
     }
 
     public func applicable(name: String, objects: [String], state: JSON) async throws -> JSON? {
         guard let doc = documents[name] else { return nil }
-        return try lock.withLock { try core.applicable(source: doc.source, objects: objects, state: state) }
+        return try await core.ask { try $0.applicable(source: doc.source, objects: objects, state: state) }
     }
 
     /// The view made by the core over the graph it was given, as the server would answer
@@ -439,16 +438,15 @@ public final class LocalTransport: Transport, @unchecked Sendable {
         let name = body["name"]?.string ?? ""
         guard let doc = documents[name] else { throw Core.Failure(description: "no UI called \(name)") }
         let drawn: JSON = ["name": .string(name), "state": body["state"] ?? [:], "source": .string(doc.source)]
-        var pending: [String: JSON] = [:]
-        for key in ["object", "view", "type"] { pending[key] = body[key] }
-        let made = try lock.withLock { try core.viewDrawn(in: drawn, ["pending": .object(pending)]) }
+        let pending = (body.object ?? [:]).filter { ["object", "view", "type"].contains($0.key) }
+        let made = try await core.ask { try $0.viewDrawn(in: drawn, ["pending": .object(pending)]) }
         guard let view = made["view"] else { throw Core.Failure(description: "no such view in \(name)") }
         return ["view": view]
     }
 
     public func panes(name: String, state: JSON) async throws -> PaneTree {
         guard let doc = documents[name] else { throw Core.Failure(description: "no UI called \(name)") }
-        var tree = try lock.withLock { try core.panes(source: doc.source, state: state) }
+        var tree = try await core.ask { try $0.panes(source: doc.source, state: state) }
         tree.source = doc.source
         return tree
     }

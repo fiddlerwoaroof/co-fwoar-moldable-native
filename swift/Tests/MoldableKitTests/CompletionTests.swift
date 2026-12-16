@@ -104,7 +104,7 @@ final class CompletionTests: XCTestCase {
             library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string))
         let server = Completing(local)
         let flaky = Flaky(server)
-        let s = Session(transport: flaky, core: try Core(), cache: OfflineCache(directory: dir))
+        let s = Session(transport: flaky, core: Core(), cache: OfflineCache(directory: dir))
         await s.sync()
         await s.show("own")
         let options = JSON.array((0..<120).map { i in ["value": .string("p\(i)"), "text": .string("Person \(i)")] })

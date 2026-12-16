@@ -51,9 +51,9 @@ extension Session {
             guard mine == generation else { return }
             // (shown already, from what was fetched ahead: it stays, its translators
             // answered from the copy)
-            guard atHand == nil else { return tested(fromCopy: asked, drawing: mine) }
-            drawFromCopy(name: name, state: state, scroll: scroll, since: start, after: error)
-            retry = onRetry
+            guard atHand == nil else { return await tested(fromCopy: asked, drawing: mine) }
+            await drawFromCopy(name: name, state: state, scroll: scroll, since: start, after: error)
+            if mine == generation { retry = onRetry }
         }
     }
 
@@ -94,14 +94,16 @@ extension Session {
         if let said, said.object != nil {
             tested(said)
         } else {
-            tested(fromCopy: objects, drawing: mine)
+            await tested(fromCopy: objects, drawing: mine)
         }
     }
 
     /// The tested translators answered by the core, over the copy of the graph.
-    private func tested(fromCopy objects: [String], drawing mine: Int) {
-        guard mine == generation, !objects.isEmpty, hasGraph, let source = tree?.source,
-            let said = try? core.applicable(source: source, objects: objects, state: state)
+    private func tested(fromCopy objects: [String], drawing mine: Int) async {
+        guard mine == generation, !objects.isEmpty, hasGraph, let source = tree?.source else { return }
+        let state = state
+        guard let said = try? await room.ask({ try $0.applicable(source: source, objects: objects, state: state) }),
+            mine == generation
         else { return }
         tested(said)
     }
@@ -137,19 +139,24 @@ extension Session {
     /// is one, and what went wrong said.
     private func drawFromCopy(
         name: String, state: JSON, scroll: ScreenScrollState, since start: ContinuousClock.Instant, after error: Error
-    ) {
-        guard hasGraph, let source = cache?.source(name) else {
+    ) async {
+        let mine = generation
+        let readied = await readied()
+        guard mine == generation else { return }
+        guard readied, let source = cache?.source(name) else {
             notice = "Couldn't show this. \(plainly(error))"
             return
         }
         do {
-            var tree = try core.panes(source: source, state: state)
+            var tree = try await room.ask { try $0.panes(source: source, state: state) }
+            guard mine == generation else { return }
             tree.source = source
             let asked = shown(name: name, tree, offline: true, scroll: scroll)
-            tested(fromCopy: asked, drawing: generation)
             logDrawn(name, state, fetch: nil, since: start)
             notice = offlineNotice(error)
+            await tested(fromCopy: asked, drawing: mine)
         } catch {
+            guard mine == generation else { return }
             notice = "Couldn't draw this from the offline copy. \(plainly(error))"
         }
     }

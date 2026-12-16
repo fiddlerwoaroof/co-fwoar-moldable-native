@@ -178,7 +178,7 @@ extension Session {
         guard molding != nil else { return }
         molding = nil
         if hasGraph, let library = try? await transport.library() {
-            try? core.setLibrary(library)
+            try? await room.ask { try $0.setLibrary(library) }
             try? cache?.saveLibrary(library)
         }
         // (a UI may have been made: the list of them is asked for again)

@@ -109,7 +109,7 @@ final class FrameTests: XCTestCase {
     @MainActor
     func testBehavioursAndEmptyIslandsDrawNothing() throws {
         let m = FrameManager.standard()
-        let session = Session(transport: LocalTransport(core: try Core(), documents: [:]), core: try Core())
+        let session = Session(transport: LocalTransport(core: Core(), documents: [:]), core: Core())
         let ctx = PaneContext(session: session, manager: m)
         for pane: JSON in [
             ["tag": "router", "kind": "behaviour", "html": "<span data-behaviour=\"router\"></span>"],

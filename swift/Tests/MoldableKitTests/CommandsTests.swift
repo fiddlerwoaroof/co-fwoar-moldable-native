@@ -42,7 +42,7 @@ final class CommandsTests: XCTestCase {
         // a bar's commands are the core's rows for the table (which, in what group and
         // order: `loop/toolbar`), each with what its command says of itself — as a
         // session has them (`Session.toolbarCommands`, of the table in force)
-        let core = try Core()
+        let core = Core()
         func bar(_ table: JSON) throws -> [TableCommand] { TableCommand.toolbar(try core.toolbar(table: table), in: table) }
         func group(_ name: String, _ table: JSON) throws -> [TableCommand] { try bar(table).filter { $0.toolbar == name } }
         func groups(_ table: JSON) throws -> [String] {
@@ -155,7 +155,7 @@ final class DropTests: XCTestCase {
     /// What a drop runs is the core's: the :drop translator for what is dragged and where
     /// it is let go, as the browser finds it.
     func testADropRunsWhatItsTranslatorSays() throws {
-        let core = try Core()
+        let core = Core()
         let table: JSON = [
             "root": "entity", "types": ["person": ["entity"], "place": ["entity"]],
             "commands": ["visit": ["doc": "Visit", "args": [["who", "person"], ["where", "place"]]]],

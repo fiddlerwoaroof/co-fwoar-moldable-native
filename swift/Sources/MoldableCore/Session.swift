@@ -27,9 +27,13 @@ import UIKit
 public final class Session {
     public let transport: Transport
     let core: Core
+    /// The core on its own thread: where the graph is loaded and trees are drawn.
+    let room: CoreRoom
     public let cache: OfflineCache?
-    /// Whether the core holds a copy of the graph (synced, or kept from before).
+    /// Whether the core holds a copy of the graph (synced, or kept from before) — or is
+    /// taking one up, which whoever asks it to draw over the copy waits for (`readied`).
     public private(set) var hasGraph = false
+    @ObservationIgnored private var takingUp: Task<Void, Never>?
     /// Told each tree the server sends (a UI's name, its tree): where an application
     /// keeps what came with it (`PaneTree.extras`), to draw it again offline.
     @ObservationIgnored public var received: ((String, PaneTree) -> Void)?
@@ -180,20 +184,36 @@ public final class Session {
     public init(transport: Transport, core: Core, cache: OfflineCache? = nil) {
         self.transport = transport
         self.core = core
+        self.room = CoreRoom(core)
         self.cache = cache
-        if let cache { hasGraph = loadCopy(cache) }
+        if let cache, cache.syncedAt != nil {
+            // the copy kept is taken up on the core's thread, before anything else is asked of
+            // it: the window is drawn, and the server asked, meanwhile
+            hasGraph = true
+            core.first { $0.load(kept: cache) }
+            takingUp = Task { [weak self, room] in
+                let copied = try? await room.ask { core in
+                    _ = try? core.presented()  // (any call: what was to be done first is)
+                    return core.copied
+                }
+                self?.took(up: copied)
+            }
+        }
     }
 
-    /// Give the core the copy kept: the graph and the components -> whether there was one.
-    private func loadCopy(_ cache: OfflineCache) -> Bool {
-        guard let snapshot = cache.snapshot else { return false }
-        do {
-            try core.load(snapshot: snapshot)
-            try core.setLibrary(cache.library ?? [:])
-            return true
-        } catch {
-            notice = "The offline copy couldn't be read. \(plainly(error))"
-            return false
+    /// Whether there is a copy for the core to draw from, once it has been taken up.
+    func readied() async -> Bool {
+        await takingUp?.value
+        return hasGraph
+    }
+
+    private func took(up copied: Result<Bool, Core.Failure>?) {
+        switch copied {
+        case .success(let had): hasGraph = had
+        case .failure(let failure):
+            hasGraph = false
+            notice = "The offline copy couldn't be read. \(failure.description)"
+        case nil: break
         }
     }
 
@@ -233,7 +253,7 @@ public final class Session {
                     }
                 }
             }
-            hasGraph = loadCopy(cache)
+            took(up: try? await room.ask { $0.load(kept: cache) })
             let said = "Copied \(kept) UIs to read offline."
             notice = said
             // said, then gone: a success is not left standing under the page
@@ -464,7 +484,7 @@ extension Session {
             return true
         } catch {
             if let kept, kept.version != nil, kept.version == cache?.snapshotVersion { return true }
-            if hasGraph, let source = cache?.source(name), let made = try? core.panes(source: source) {
+            if await readied(), let source = cache?.source(name), let made = try? await room.ask({ try $0.panes(source: source) }) {
                 var made = made
                 made.source = source
                 show(made)
