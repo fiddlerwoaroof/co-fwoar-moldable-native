@@ -488,6 +488,40 @@
                "types" (merge (get parent "types") (get child "types"))
                "translators" (into own more)))))
 
+;; A mode (the browser's is co.fwoar.moldable.client/mode!): a tool that takes the place
+;; of what is shown — the designer — has commands of its own, in force over the rest
+;; while it is shown, a state its commands set, and conditions only it knows (something
+;; to undo). Here it is data, held by the port for as long as the tool is shown:
+;; {"commands" {name command} "state" {slot value} "holds" {name true}}.
+
+(defn in-mode
+  "A command table with a `mode`'s commands over it: the one in force while its tool is
+  shown. With no mode, the table."
+  [table mode]
+  (if-let [commands (not-empty (get mode "commands"))]
+    (update (if (map? table) table {}) "commands" merge commands)
+    table))
+
+(defn mode-tested
+  "The tested answers with what the `mode`'s tool says of its own commands: one that
+  says it is conditional (\"tested\") applies where it is among those that hold."
+  [tested mode]
+  (if-let [commands (get mode "commands")]
+    (update (or tested {}) "commands"
+            #(merge (apply dissoc % (keys commands)) (get mode "holds")))
+    tested))
+
+(defn run-in-mode
+  "`run` while a tool is shown. `table` is the one in force (`in-mode`), `tested` its
+  answers (`mode-tested`). A command of the mode's own runs on the mode's state, and
+  the answer says so (\"mode\" true): its \"state\" is the mode's, its effects are the
+  tool's to do, and it is the tool that is drawn again, never the UI shown. Any other
+  runs as `run` runs it, on `state`."
+  [table command given state tested mode]
+  (if (contains? (get mode "commands") (first command))
+    (assoc (run table command given (or (get mode "state") {}) tested) "mode" true)
+    (run table command given state tested)))
+
 (defn address
   "What an address shows, by the application's route table (the :routes of its
   frame's :router: rows [pattern command extra]) -> the command to run, [name arg

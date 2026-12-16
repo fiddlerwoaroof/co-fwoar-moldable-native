@@ -3,7 +3,8 @@
   swift/Tests/MoldableKitTests/Fixtures/inputs.json (what the core is given) and
   trees.json (each document's pane tree as the server makes it). The Swift tests
   run the core in JavaScriptCore over the inputs and require the trees, and draw
-  the trees with the SwiftUI port.
+  the trees with the SwiftUI port. designer.json is what a designer asked of a server
+  and was answered (designer-test/recorded).
 
     clojure -M:dev:test -m co.fwoar.moldable-native.fixtures    write them again
 
@@ -13,7 +14,8 @@
             [clojure.test :refer [deftest is]]
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
-            [co.fwoar.moldable-native.conformance-test :as conformance]))
+            [co.fwoar.moldable-native.conformance-test :as conformance]
+            [co.fwoar.moldable-native.designer-test :as designer]))
 
 (def ^:private dir "swift/Tests/MoldableKitTests/Fixtures")
 
@@ -21,7 +23,9 @@
   (g/adapt! objects/adapter)
   (let [docs (conformance/all-documents)]
     {"inputs.json" (conformance/inputs docs)
-     "trees.json"  (conformance/trees docs)}))
+     "trees.json"  (conformance/trees docs)
+     ;; (last: its server is an application of its own, which adapts the graph its way)
+     "designer.json" (designer/recorded)}))
 
 (defn- text [x] (str (json/write-str x :escape-unicode false :escape-slash false) "\n"))
 

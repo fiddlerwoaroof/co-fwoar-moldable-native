@@ -67,6 +67,20 @@
                                                    the route table of the frame
                                                    (a UI document's EDN text)
 
+  a tool's mode, its commands in force while it is shown (loop/run-in-mode), and the
+  designer, which is one (co.fwoar.moldable-native.designer), every argument and answer
+  a JSON string:
+
+    inMode(table, mode)                            the table in force
+    modeTested(tested, mode)                       the answers in force
+    runInMode(table, command, given, state, tested, mode)
+                                                   `run`; {mode: true …} where the
+                                                   command is the tool's
+    designerOpening(address)                       what to read to open the designer
+    designerOpened(opening, answers)               it is opened: what `designerStep` answers
+    designerStep(command, frame)                   one of its commands run: {shown effects
+                                                   [canvas]}, the canvas where it changed
+
   What an object is, this does not say: an application's core is a namespace that
   tells the framework (co.fwoar.moldable.graph/adapt!), may `configure!` what its
   drawings are given, and calls `install!` — co.fwoar.moldable-native.core for the
@@ -83,7 +97,8 @@
   application `configure!`s, which may ask the port's host object (`host`); where
   nothing answers, a component that needs one draws as it does wherever the
   capability is missing."
-  (:require [co.fwoar.moldable-native.loop :as loop]
+  (:require [co.fwoar.moldable-native.designer :as designer]
+            [co.fwoar.moldable-native.loop :as loop]
             [co.fwoar.moldable.cut :as cut]
             [co.fwoar.moldable.db :as d]
             [co.fwoar.moldable.files]
@@ -656,6 +671,58 @@
   [columns rows]
   (ui/grid-value (vec (in columns)) (vec (in rows))))
 
+(defn ^:export in-mode
+  "JSON strings in, JSON out: a command table with a mode's commands over it."
+  [table mode]
+  (out (loop/in-mode (in-table table) (in mode))))
+
+(defn ^:export mode-tested
+  "JSON strings in, JSON out: the tested answers with what a mode says of its commands."
+  [tested mode]
+  (out (loop/mode-tested (in (or tested "{}")) (in mode))))
+
+(defn ^:export run-in-mode
+  "JSON strings in, JSON out: `run` while a tool is shown — a command of its own is run
+  on the mode's state, and the answer says so (loop/run-in-mode)."
+  [table command given state tested mode]
+  (let [mode (in mode)]
+    (out (loop/run-in-mode (in-table table) (in command) (in (or given "{}")) (in (or state "{}"))
+                           (loop/mode-tested (in (or tested "{}")) mode) mode))))
+
+(defonce ^{:private true
+           :doc "The designer's state: one designer to a core, kept here as long as it is open."}
+  designing (atom nil))
+
+(defn- design!
+  "Run a command of the designer's on `state` -> what the port is told: what is shown of it,
+  what is left to do and, where the copy was drawn again, its canvas."
+  [state command]
+  (let [{:strs [effects] left "state"} (designer/step state command)]
+    (reset! designing left)
+    (js/JSON.stringify
+     (object-of (cond-> {"shown" (designer/shown left) "effects" effects}
+                  (not (identical? (get state "draft") (get left "draft"))) (assoc "canvas" (designer/canvas left)))
+                (volatile! 0)))))
+
+(defn ^:export designer-opening
+  "A designer's address -> {\"name\" \"params\" \"reads\"}, JSON, or null (designer/opening)."
+  [address]
+  (out (designer/opening address)))
+
+(defn ^:export designer-opened
+  "JSON strings in: the designer begun on what was read for an `opening` ({what
+  answer}) -> as `designer-step` answers."
+  [opening answers]
+  (design! (designer/opened (in opening) (in answers)) ["open"]))
+
+(defn ^:export designer-step
+  "JSON strings in, JSON out: a command of the designer's run, with its frame's state as
+  the loop holds it (the mode's) -> {\"shown\" \"effects\" [\"canvas\"]}."
+  [command frame]
+  (let [state @designing]
+    (when (nil? state) (throw (js/Error. "no designer is open")))
+    (design! (cond-> state (some? frame) (assoc "frame" (in frame))) (in command))))
+
 (defonce ^:private offers (atom {}))
 
 (defn offer!
@@ -717,4 +784,10 @@
              :stateQuery   state-query
              :historyStep  history-step
              :gridValue    grid-value
+             :inMode       in-mode
+             :modeTested   mode-tested
+             :runInMode    run-in-mode
+             :designerOpening designer-opening
+             :designerOpened  designer-opened
+             :designerStep    designer-step
              :offered      offered}))

@@ -696,3 +696,26 @@
     (is (nil? (:key (want {"basis" nil}))))
     (is (= {:draw true} (want {"offline" true})))
     (is (nil? (loop/view-wanted drawn (dissoc entry "pending") nil)) "a view with its pane leaves nothing to ask")))
+
+(deftest a-mode-puts-a-tools-commands-in-force
+  ;; ticket:6c6427bb: what the browser's client/mode! does, as data
+  (let [table  {"commands" {"pick" {"args" [["who" "any"]] "do" [["set" "who" "who"]]}
+                            "save" {"doc" "The page's" "args" [] "do" [["save-page"]]}}}
+        mode   {"commands" {"save" {"doc" "The tool's" "args" [] "do" [["tool-save"]] "tested" true "toolbar" "work"}
+                            "take" {"args" [["it" "any"]] "do" [["set" "held" "it"]]}}
+                "state" {"held" "a"} "holds" {}}
+        in     (loop/in-mode table mode)
+        tested (loop/mode-tested {"commands" {"save" true "other" true}} mode)
+        run    (fn [command mode tested] (loop/run-in-mode in command {} {"who" "x"} tested mode))]
+    (is (= "The tool's" (get-in in ["commands" "save" "doc"])) "its own are over the rest")
+    (is (= table (loop/in-mode table nil)))
+    (is (= ["save"] (map first (loop/toolbar in))) "one that names a group is in the bar")
+    (is (= {"other" true} (get tested "commands")) "whether one of its own applies is the tool's to say, and nobody else's")
+    (is (= {"disabled" {"command" "save" "doc" "The tool's"} "mode" true} (run ["save"] mode tested)))
+    (let [mode (assoc mode "holds" {"save" true})]
+      (is (= {"mode" true "state" {"held" "a"} "changed" false "effects" [["tool-save"]]}
+             (run ["save"] mode (loop/mode-tested {} mode)))))
+    (is (= {"mode" true "state" {"held" "b"} "changed" true "effects" []} (run ["take" "b"] mode tested))
+        "its commands set its state")
+    (is (= {"state" {"who" "y"} "changed" true "effects" []} (run ["pick" "y"] mode tested))
+        "any other is the UI's, on the UI's")))

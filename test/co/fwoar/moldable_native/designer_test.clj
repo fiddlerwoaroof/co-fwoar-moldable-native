@@ -1,0 +1,174 @@
+(ns co.fwoar.moldable-native.designer-test
+  "The designer a native port shows (ticket:6c6427bb), against a store that is the
+  framework's own application over an empty project: opened from its address, a node
+  selected, a property set through the command its pane names, undone, saved."
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
+            [co.fwoar.moldable.app :as app]
+            [co.fwoar.moldable-native.designer :as designer]
+            [co.fwoar.moldable-native.loop :as loop]))
+
+(defn- server []
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory "designer" (make-array java.nio.file.attribute.FileAttribute 0)))
+        h    (app/handler root {:auth? false})]
+    {:root root
+     :ask  (fn [method uri body]
+             (let [{:keys [status body]} (h (cond-> {:request-method method :uri uri} body (assoc :body (json/write-str body))))]
+               (if (= 200 status) {"answer" (json/read-str body)} {"failed" (str status) "status" status})))}))
+
+(defn- step
+  "A command run and everything it leaves done, as a port does it -> the state, the effects
+  that were not posts under :left."
+  [{:keys [ask]} state command]
+  (let [{:strs [effects] state "state"} (designer/step state command)]
+    (reduce (fn [state [effect path body reply :as all]]
+              (if (= "post" effect)
+                (step {:ask ask} state (conj reply (dissoc (ask :post path body) "status")))
+                (vary-meta state update :left (fnil conj []) all)))
+            state effects)))
+
+(defn- run
+  "A command run through the loop, in the designer's mode, as a gadget or the bar runs it."
+  [server state command]
+  (let [{:strs [mode]} (designer/shown state)
+        table (loop/in-mode {} mode)
+        out   (loop/run-in-mode table command {} {} (loop/mode-tested {} mode) mode)]
+    (if-not (get out "effects")
+      (vary-meta state assoc :refused out)
+      (let [state (assoc state "frame" (get out "state"))]
+        (reduce (fn [state effect] (step server state effect)) state (get out "effects"))))))
+
+(defn- open [{:keys [ask] :as server} address]
+  (let [{:strs [reads] :as opening} (designer/opening address)]
+    (step server (designer/opened opening (into {} (for [[k path] reads] [k (get (ask :get path nil) "answer")]))) ["open"])))
+
+(defn- field [state name]
+  (let [{:strs [fields common]} (get (designer/shown state) "properties")]
+    (first (filter #(= name (get % "name")) (concat fields common)))))
+
+;; ------------------------------------------------------- the Swift package's fixture
+
+(def ^:private designed
+  "{:ui/title \"People and places\" :ui/state {:who nil} :ui/sources {:all {:query [:find ?e :where [?e :object/id]]}} :ui/layout [:stack [:heading {:level 2} \"Everyone\"] [:row {:ratio [2 1]} [:section {:title \"Notes\"} [:text \"One line of text.\" \"And another.\"]] [:list {:source :all}]] [:edit {:value \"a note\" :command [:set-slot :who] :label \"Note\"}]]}")
+
+(defn recorded
+  "What a designer asked of a server and was answered, for the Swift package's tests
+  (Fixtures/designer.json): opened on a document, the heading's level set, saved ->
+  {\"reads\" {path answer} \"posts\" [[path commands answer] ...]}."
+  []
+  (let [{:keys [ask]} (server)
+        said  (atom {"reads" {} "posts" []})
+        used  #{":stack" ":heading" ":row" ":section" ":text" ":list" ":edit"}
+        ask'  (fn [method uri body]
+                (let [out  (ask method uri body)
+                      note (cond-> (get out "answer")
+                             (= uri "/api/ui") (-> (select-keys ["components"])
+                                                   (update "components" (fn [cs] (filterv #(used (get % "tag")) cs))))
+                             (= uri "/api/ui/page") (select-keys ["source"]))]
+                  (if (= :get method)
+                    (swap! said assoc-in ["reads" uri] note)
+                    (swap! said update "posts" conj [uri (get body "commands") note]))
+                  (assoc out "answer" note)))
+        _     (ask :post "/api/ui-save" {"name" "page" "source" designed})
+        its   {:ask ask'}
+        state (open its "/ui/page?design=1")
+        on    (run its state ["design-select" "0"])]
+    (run its (run its on ["design-set-prop" "level" {"value" "3"}]) ["designer-save"])
+    @said))
+
+(deftest opened-from-its-address
+  (is (= {"name" "view:wine-card" "params" {"design" "1" "object" "a b"}
+          "reads" {"session" "/api/session" "components" "/api/ui" "saved" "/api/ui/view:wine-card"}}
+         (designer/opening "/ui/view:wine-card?design=1&object=a%20b")))
+  (is (nil? (designer/opening "/ui")))
+  (is (nil? (designer/opening "/Some-page"))))
+
+(deftest a-document-designed-and-saved
+  (let [{:keys [root ask] :as server} (server)
+        file  (io/file root "ui" "page.edn")
+        _     (ask :post "/api/ui-save" {"name" "page" "source" "{:ui/title \"P\" :ui/layout [:stack [:heading {:level 2} \"Hello\"] [:text \"one\" \"two\"]]}"})
+        state (open server "/ui/page?design=1")
+        shown (designer/shown state)]
+    (testing "as it opens: its outline, nothing selected, nothing to save"
+      (is (= ["page" "UI" false false nil] (map shown ["title" "subtitle" "edited" "amiss" "selected"])))
+      (is (= {"class" "outline" "value-changed" ["design-select"]
+              "rows" [{"id" "" "title" "stack" "symbol" "rectangle.split.2x1"
+                       "children" [{"id" "0" "title" "heading" "detail" "Hello" "symbol" "textformat"}
+                                   {"id" "1" "title" "text" "detail" "one" "symbol" "textformat"}]}]}
+             (get-in shown ["outline" "gadget"])))
+      (is (= [nil []] [(get shown "properties") (get-in shown ["problems" "problems"])]))
+      (is (= ["designer-undo" "designer-redo" "designer-hide-properties" "designer-show-properties" "designer-save"]
+             (map first (loop/toolbar (loop/in-mode {} (get shown "mode")))))
+          "its bar, from its table")
+      (is (= {"designer-hide-properties" true} (get-in shown ["mode" "holds"]))))
+    (testing "a component placed, then taken away"
+      (let [menus (get-in shown ["palette" "menus"])
+            place (some #(when (= "divider" (get % "label")) (get % "activate")) (mapcat #(get % "items") menus))
+            tags  (fn [state] (map #(get % "title") (get-in (designer/shown state) ["outline" "gadget" "rows" 0 "children"])))]
+        (is (= ["container" "view"] (map #(get % "label") (take 2 menus))))
+        (is (false? (get-in shown ["palette" "remove" "enabled"])) "nothing is selected to be taken away")
+        (let [more (run server state (or place ["design-add" "text"]))]
+          (is (= 3 (count (tags more))))
+          (is (= [2] (get (designer/shown more) "selected")) "what was placed is selected")
+          (is (true? (get-in (designer/shown more) ["palette" "remove" "enabled"])))
+          (is (= (tags state) (tags (run server more (get-in (designer/shown more) ["palette" "remove" "activate"]))))))))
+    (testing "the canvas: a tree whose nodes say where they are, and no command of it in force"
+      (let [c (designer/canvas state)]
+        (is (= [{} ["heading" [0]]] [(get c "table") ((juxt #(get % "tag") #(get % "path")) (get-in c ["root" "children" 0]))]))))
+    (testing "a command that does not apply is not run"
+      (is (= "designer-save" (get-in (meta (run server state ["designer-save"])) [:refused "disabled" "command"]))))
+    (is (= ["stack" []] [(get-in (designer/shown (run server state ["design-select" ""])) ["properties" "title"])
+                         (get (designer/shown (run server state ["design-select" ""])) "selected")])
+        "the root's path is the empty text")
+    (let [on    (run server state ["design-select" "0"])
+          level (field on "level")]
+      (testing "a node selected: its properties, each a pane that names the command"
+        (is (= ["heading" [0]] [(get-in (designer/shown on) ["properties" "title"]) (get (designer/shown on) "selected")]))
+        (is (= [true ["design-set-prop" "level"] "property-level/value" "2"]
+               [(get level "set") (get-in level ["pane" "changed"]) (get-in level ["pane" "edits"])
+                (get-in level ["pane" "children" 0 "gadget" "value"])]))
+        (is (= ["id" "class"] (sort-by {"id" 0 "class" 1} (map #(get % "name") (get-in (designer/shown on) ["properties" "common"])))))
+        (is (= "Hello" (get-in (field on "text") ["pane" "value"])) "a text component's text is the first"))
+      (let [set   (run server on (conj (get-in level ["pane" "changed"]) {"value" "3"}))
+            shown (designer/shown set)]
+        (testing "set: an edit, to undo and to save"
+          (is (= "3" (get-in (field set "level") ["pane" "value"])))
+          (is (true? (get shown "edited")))
+          (is (= "UI" (get shown "subtitle")) "that it has changes is the window's mark")
+          (is (= {"designer-undo" true "designer-save" true "designer-hide-properties" true} (get-in shown ["mode" "holds"])))
+          (is (= [0] (get shown "selected")) "and the node is still the one selected"))
+        (testing "undone and done again"
+          (let [back (run server set ["designer-undo"])]
+            (is (= "2" (get-in (field back "level") ["pane" "value"])))
+            (is (false? (get (designer/shown back) "edited")))
+            (is (= "3" (get-in (field (run server back ["designer-redo"]) "level") ["pane" "value"])))))
+        (testing "saved"
+          (let [saved (run server set ["designer-save"])]
+            (is (re-find #":level 3" (slurp file)))
+            (is (= [false 1] (map (designer/shown saved) ["edited" "saves"])))))
+        (testing "left without saving: nothing written, and the port is told it is left"
+          (is (= [["navigate" nil]] (:left (meta (step server set ["leave"])))))))
+      (testing "a value that does not fit: said, and the problem is listed where nothing is selected"
+        (let [bad   (run server (run server on ["design-set-prop" "nope" {"value" "1"}]) ["design-select" "0"])
+              shown (designer/shown bad)]
+          (is (true? (get shown "amiss")) (get shown "subtitle"))))
+      (testing "the properties are folded away by the bar's command, and shown"
+        (let [folded (run server on ["designer-hide-properties"])]
+          (is (false? (get (designer/shown folded) "right")))
+          (is (get-in (designer/shown folded) ["mode" "holds" "designer-show-properties"])))))))
+
+(deftest a-new-view-and-a-store-that-does-not-answer
+  (let [server (server)
+        state  (open server "/ui/view:thing-view?design=1&object=x&presents=thing&first=prompt")
+        shown  (designer/shown state)]
+    (is (= ["thing-view" true] (map shown ["title" "edited"])) "there is none saved: it is a change already")
+    (is (re-find #"^View" (get shown "subtitle")))
+    (is (true? (get-in shown ["mode" "holds" "designer-save"])))
+    (testing "a server older than this, whose draft is HTML: its own designer is to be shown"
+      (is (= {"state" state "effects" [["elsewhere"]]}
+             (designer/step state ["drafted" {"before" "x"} {"answer" {"source" "{}" "html" ""}}]))))
+    (let [off   (assoc server :ask (fn [& _] {"failed" "no network"}))
+          still (run off (run off state ["design-select" "0"]) ["design-set-prop" "title" {"value" "T"}])]
+      (is (= ["View — no network" true] (map (designer/shown still) ["subtitle" "amiss"])))
+      (is (= (get state "source") (get still "source")) "and nothing is lost"))))
