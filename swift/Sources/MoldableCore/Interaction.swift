@@ -80,6 +80,7 @@ public struct Interaction: Sendable {
     /// The tested answers in force: the basis's, and a tool's for its own commands.
     var tested: JSON = [:]
     var disabled: Set<String> = []
+    var withheld: [String: String] = [:]
     var toolbar: [[JSON]]?
     var current: [[JSON]] = []
     var answers: [JSON: Answer] = [:]
@@ -147,7 +148,10 @@ extension CoreRoom {
                 if !sameTable { core.inherit(into: &out) }
                 core.tested(into: &out)
                 core.disabled(into: &out)
-                if !sameTable { out.toolbar = out.table.flatMap { try? core.toolbar(table: $0) } }
+                if !sameTable {
+                    out.toolbar = out.table.flatMap { try? core.toolbar(table: $0) }
+                    out.withheld = out.table.flatMap { try? core.withheld(table: $0) } ?? [:]
+                }
                 core.current(into: &out)
                 return out
             }

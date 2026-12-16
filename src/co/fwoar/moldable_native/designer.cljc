@@ -128,10 +128,77 @@
      "right"      (copy/side-open? state "right")
      "selected"   (when node selected)}))
 
+;; What draws nothing is still there to be selected: a canvas says which nodes those are,
+;; and what is to be read in the place of each.
+
+(defn- awaited
+  "The slots a node of the outline reads that hold nothing — itself, or through a source
+  one of its properties names — by name, in order. An input that says it is optional is
+  not waited for."
+  [{:strs [sources state]} spec {:strs [props]}]
+  (let [bare    (fn [x] (str/replace (str x) #"^:" ""))
+        types   (into {} (for [p (get spec "props")] [(bare (get p "name")) (bare (get p "type"))]))
+        read-in (fn [text] (map second (re-seq #"\[:state :([^\s\]]+)\]" (str/replace (str text) #"\[:optional \[[^\]]*\]\]" ""))))
+        reads   (fn [[prop text]]
+                  (case (get types prop)
+                    "slot"   [(bare text)]
+                    "source" (let [{:strs [query inputs]} (first (filter #(= (bare text) (get % "name")) sources))]
+                               (concat (read-in query) (read-in inputs)))
+                    (read-in text)))]
+    (vec (distinct (filter #(contains? #{nil ""} (get state %)) (mapcat reads (sort-by key props)))))))
+
+(def ^:private said-of-any
+  "What a pane says whatever it draws: a pane with no more than this has nothing in it."
+  ["tag" "kind" "path" "of" "props" "presents" "object" "uid" "token" "problem"])
+
+(defn- empty-markup?
+  "Is there nothing to see in the HTML a node draws?"
+  [html]
+  (and (not (re-find #"<(?:img|svg|canvas|video|iframe|input|button|select|textarea|hr)\b" html))
+       (str/blank? (str/replace html #"<[^>]*>|&nbsp;" ""))))
+
+(defn- draws-nothing?
+  "Does the pane of a node draw nothing, as far as its data says? (A port finds out the
+  rest as it draws: what came to no size.)"
+  [{:strs [kind html children problem hidden] :as pane} waits]
+  (boolean
+   (or (= "behaviour" kind) hidden
+       (if html (empty-markup? html)
+           (and (empty? (dissoc (apply dissoc pane said-of-any) "children"))
+                (empty? children)
+                (or (= "container" kind) problem (seq waits)))))))
+
+(defn- in-its-place
+  "A pane with what is read where it is, if it draws nothing: \"placeholder\" {\"label\" its
+  component and why, \"vacant\" whether it is known to draw nothing}."
+  [draft vocab {:strs [path kind problem hidden] :as pane}]
+  (if-let [{:strs [tag] :as node} (designing/node-at (get draft "outline") path)]
+    (let [waits (awaited draft (designing/spec-of vocab tag) node)
+          why   (cond
+                  (seq waits)                         (str "waits for " (str/join ", " waits))
+                  problem                             (if (map? problem) (or (get problem "message") "nothing to show") (str problem))
+                  (or hidden (= "behaviour" kind))    "works unseen"
+                  (= "container" kind)                "empty"
+                  :else                               "nothing to show")]
+      (assoc pane "placeholder" {"label" (str tag ": " why) "vacant" (draws-nothing? pane waits)}))
+    pane))
+
+(defn- with-placeholders
+  "A canvas's panes, each node of the layout with its `in-its-place`."
+  [draft vocab x]
+  (cond
+    (map? x)    (let [x (into {} (for [[k v] x]
+                                   [k (if (#{"props" "doc" "table"} k) v (with-placeholders draft vocab v))]))]
+                  (if (and (contains? x "tag") (vector? (get x "path"))) (in-its-place draft vocab x) x))
+    (vector? x) (mapv #(with-placeholders draft vocab %) x)
+    :else       x))
+
 (defn canvas
   "The working copy drawn, as a pane tree to show as a picture: its commands are not in
-  force (its table is empty), nothing in it acts."
+  force (its table is empty), nothing in it acts. Each node of the layout says what is
+  read in its place where it draws nothing (`in-its-place`), so that it can be seen and
+  selected."
   [state]
-  (let [{:strs [title root problems] drawn "state"} (get state "draft")]
+  (let [{:strs [title root problems] drawn "state" :as draft} (get state "draft")]
     (cond-> {"title" title "state" (or drawn {}) "table" {} "problems" (or problems []) "regions" []}
-      root (assoc "root" root))))
+      root (assoc "root" (with-placeholders draft (get state "vocab") root)))))

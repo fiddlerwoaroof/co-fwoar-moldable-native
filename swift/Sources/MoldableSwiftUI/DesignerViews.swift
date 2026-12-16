@@ -23,17 +23,96 @@ extension JSON {
     var pathKey: String { (array ?? []).map(\.text).joined(separator: ",") }
 }
 
+/// A node of a working copy on its canvas: as it is drawn — or, where it draws nothing, what
+/// the core says is to be read in its place (`co.fwoar.moldable-native.designer/canvas`:
+/// "placeholder", its "label" and whether it is "vacant"), so it can be seen and selected.
+/// Of one the core could not tell of, what it came to is measured: no height or no width is
+/// nothing drawn.
+struct InItsPlace: View {
+    let pane: JSON
+    let made: AnyView
+
+    var body: some View {
+        let label = pane["placeholder"]?["label"]?.string ?? pane.tag
+        if pane["placeholder"]?["vacant"]?.bool == true {
+            Placeholder(label: label).frame(height: ElseLayout.height)
+        } else {
+            ElseLayout {
+                made
+                // (as large as it is placed: nothing, unless it is needed)
+                GeometryReader { proxy in
+                    if proxy.size.height > 0 { Placeholder(label: label) }
+                }
+            }
+        }
+    }
+}
+
+/// The quiet, labelled box read where a node draws nothing.
+private struct Placeholder: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 5).strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+    }
+}
+
+/// Its first view; its last in its place where the first has no size.
+private struct ElseLayout: Layout {
+    static let height: CGFloat = 28
+    static let leastWidth: CGFloat = 120
+
+    /// What the first view is in a proposal: nil where that is nothing.
+    private func own(_ proposal: ProposedViewSize, _ subviews: Subviews) -> CGSize? {
+        guard subviews.count > 1 else { return nil }
+        let size = subviews[0].sizeThatFits(proposal)
+        // (none because it was offered none says nothing of it)
+        let isNothing = (size.width <= 0 && proposal.width != 0) || (size.height <= 0 && proposal.height != 0)
+        return isNothing ? nil : size
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        if let size = own(proposal, subviews) { return size }
+        // (asked how small it can be: what it can be read in, not nothing)
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? Self.leastWidth * 2
+        return CGSize(width: max(width, Self.leastWidth), height: Self.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let drawn = own(proposal, subviews) != nil
+        for (i, view) in subviews.enumerated() {
+            let isPlaceholder = i == subviews.count - 1
+            view.place(at: bounds.origin, proposal: isPlaceholder == drawn ? .zero : drawn ? proposal : ProposedViewSize(bounds.size))
+        }
+    }
+}
+
 /// The working copy as it would be shown, as a picture: a click selects the node it is on,
 /// and the node selected is outlined.
 struct DesignerCanvas: View {
     let designer: Designer
     let manager: FrameManager
+    /// The node last clicked here: it is in view already.
+    @State private var clicked: JSON?
 
     var body: some View {
         VStack(spacing: 0) {
             if let tree = designer.session.tree, let root = tree.root {
-                ScrollView {
-                    drawn(tree, root).padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        drawn(tree, root).padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    // one chosen in the outline is brought into view
+                    .onChange(of: designer.selected) { _, now in
+                        if let now, now != clicked { withAnimation { scroll.scrollTo(now) } }
+                        clicked = nil
+                    }
                 }
             } else if let failure = designer.failure {
                 ContentUnavailableView {
@@ -79,6 +158,7 @@ struct DesignerCanvas: View {
                 Color.clear.contentShape(Rectangle())
                     .onTapGesture { point in
                         guard let path = DrawnPlaces.node(at: point, among: places) else { return }
+                        if path != designer.selected { clicked = path }
                         Task { await designer.run(["design-select", .string(path.pathKey)]) }
                     }
                     .accessibilityHidden(true)
@@ -88,6 +168,12 @@ struct DesignerCanvas: View {
                         .frame(width: place.width + 8, height: place.height + 8)
                         .offset(x: place.minX - 4, y: place.minY - 4)
                         .allowsHitTesting(false)
+                    // (where it is, to be scrolled to: an offset moves only what is drawn)
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: max(0, place.minY - 4))
+                        Color.clear.frame(height: place.height + 8).id(selected)
+                    }
+                    .allowsHitTesting(false)
                 }
             }
         }
@@ -137,7 +223,9 @@ struct DesignerProperties: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(node["title"]?.string ?? "").font(.headline)
                         if let doc = node["doc"]?.string, !doc.isEmpty {
-                            Text(doc).font(.callout).foregroundStyle(.secondary).textCase(nil).lineLimit(6).help(doc)
+                            // (whole, however long: it is what the component is for)
+                            Text(doc).font(.callout).foregroundStyle(.secondary).textCase(nil)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

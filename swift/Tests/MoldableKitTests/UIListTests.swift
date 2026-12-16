@@ -29,6 +29,10 @@ final class UIListTests: XCTestCase {
         XCTAssertEqual(MoldedView(document: "view:wine card").address, "/ui/view:wine%20card?design=1")
         await s.molded()
         XCTAssertNil(s.molding)
+        // the one shown, from the menu bar
+        await s.run(["design-shown"])
+        XCTAssertEqual(s.molding?.address, "/ui/own?design=1")
+        await s.molded()
         // asking a model for one is the browser's designer's: said plainly, nothing opened
         await s.run(["ask-for-ui", "the poets by year"])
         XCTAssertNil(s.molding)

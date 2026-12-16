@@ -169,6 +169,12 @@
   ([table tested] (interact/disabled (env table tested)))
   ([table tested state] (interact/disabled (assoc (env table tested) :state state))))
 
+(defn withheld
+  "Why each command this session was not given the operations for may not be run, by
+  name (interact/withheld): said where it is drawn disabled, as a menu's entry is."
+  [table]
+  (interact/withheld (env table nil)))
+
 (defn accept-prompt
   "What to say while an argument is wanted: pointed at (an object of `type`)."
   [prompt type]

@@ -198,6 +198,16 @@
         (is (not (contains? (names {"commands" {"pick" false}}) "pick")))
         (is (not (contains? (names {"commands" {"pick" true}}) "show-home")) "an operation the session lacks")
         (is (contains? (set (map #(get % "command") (loop/palette t' "" false))) "pick") "no answers given: the whole list")))
+    (testing "a command the session was not given the operations for says why; one that only does not apply now does not"
+      (let [t'  (-> t (assoc "ops" ["read"]) (assoc-in ["commands" "pick" "tested"] true))
+            why (loop/withheld t')]
+        (is (some #{"design-shown"} (loop/disabled t' {})))
+        (is (= ["Go" "Design This View"] (map #(get-in t ["commands" "design-shown" %]) ["menu" "label"])) "listed in a menu all the same")
+        (is (= "Not allowed here: it needs “design”, which this connection was not given." (get why "design-shown")))
+        (is (re-find #"“design” and “ask”" (get why "ask-for-ui")))
+        (is (not-any? why ["pick" "show-home"]))
+        (is (= {} (loop/withheld t)) "a table that names no operations forbids none")
+        (is (= [["design-shown"]] (get (loop/run (assoc t "ops" ["design"]) ["design-shown"] {} {}) "effects")))))
     (testing "the command of the palette is in the table, and leaves its effect to the port"
       (is (= {"state" {} "changed" false "effects" [["palette"]]} (loop/run t ["command-palette"] {} {}))))
     (testing "what a command was pointed at with joins the history, the newest first"

@@ -208,19 +208,18 @@ public struct MoldableCommands: Commands {
     private func items(_ menus: [(menu: String, items: [TableCommand])], _ i: Int) -> some View {
         if menus.indices.contains(i), let session {
             ForEach(menus[i].items) { c in
-                if let symbol = c.symbol {
-                    Button(c.menuTitle, systemImage: symbol) {
-                        Task { await session.run([.string(c.name)]) }
+                let run = { _ = Task { await session.run([.string(c.name)]) } }
+                Group {
+                    if let symbol = c.symbol {
+                        Button(c.menuTitle, systemImage: symbol, action: run)
+                    } else {
+                        Button(c.menuTitle, action: run)
                     }
-                    .keyboardShortcut(c.shortcut)
-                    .disabled(!session.enabled(c.name))
-                } else {
-                    Button(c.menuTitle) {
-                        Task { await session.run([.string(c.name)]) }
-                    }
-                    .keyboardShortcut(c.shortcut)
-                    .disabled(!session.enabled(c.name))
                 }
+                .keyboardShortcut(c.shortcut)
+                .disabled(!session.enabled(c.name))
+                // (a menu keeps what may not be done, disabled: pointed at, it says why)
+                .help(session.withheld(c.name) ?? "")
             }
         }
     }

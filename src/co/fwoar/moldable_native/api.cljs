@@ -53,6 +53,9 @@
     disabled(table, tested, state)                 the commands that may not be run
                                                    now, by name: drawn disabled, or
                                                    not at all
+    withheld(table)                                why a command may not be run, by
+                                                   name, where the session was not
+                                                   given the operations it needs
     enabledCommand(table, tested, command, given, state)
                                                    whether a command as written may
                                                    be run (true or false): one whose
@@ -463,6 +466,12 @@
   ([table tested state]
    (out (loop/disabled (in-table table) (in (or tested "{}")) (in (or state "{}"))))))
 
+(defn ^:export withheld
+  "The command table (JSON) -> why each command this session was not given the
+  operations for may not be run, by name, as JSON (loop/withheld)."
+  [table]
+  (out (loop/withheld (in-table table))))
+
 (defn ^:export enabled-command
   "JSON strings in -> whether a command as it is written (`command`: [name arg
   ...]; `given`: what its arguments' names stand for; `state`: what the slots
@@ -765,6 +774,7 @@
              :completions  completions
              :presented    presented-history
              :disabled     disabled
+             :withheld     withheld
              :enabledCommand enabled-command
              :accepted     accepted
              :acceptedClears accepted-clears

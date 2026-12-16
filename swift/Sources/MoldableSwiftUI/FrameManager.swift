@@ -185,7 +185,9 @@ public final class FrameManager {
             AnyView($0.modifier(Region(presentation: $1, ctx: ctx)))
         }
         guard ctx.saysPlaces, let path = pane["path"], path.array != nil else { return made }
-        return AnyView(made.transformAnchorPreference(key: DrawnPlaces.self, value: .bounds) { $0[path] = $1 })
+        return AnyView(
+            InItsPlace(pane: pane, made: made)
+                .transformAnchorPreference(key: DrawnPlaces.self, value: .bounds) { $0[path] = $1 })
     }
 
     private func drawn(_ pane: JSON, in ctx: PaneContext) -> AnyView {

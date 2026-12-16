@@ -8,6 +8,7 @@ import Observation
 public final class Can {
     public fileprivate(set) var table: JSON?
     public fileprivate(set) var disabled: Set<String> = []
+    public fileprivate(set) var withheld: [String: String] = [:]
     public fileprivate(set) var toolbar: [[JSON]]?
     public fileprivate(set) var current: [[JSON]] = []
     fileprivate(set) var answers: [JSON: Interaction.Answer] = [:]
@@ -20,6 +21,7 @@ public final class Can {
         made = next
         if table != next.table { table = next.table }
         if disabled != next.disabled { disabled = next.disabled }
+        if withheld != next.withheld { withheld = next.withheld }
         if toolbar != next.toolbar { toolbar = next.toolbar }
         if current != next.current { current = next.current }
         if answers != next.answers { answers = next.answers }
@@ -205,6 +207,11 @@ extension Session {
         if basis.table != displayed.tree?.table || basis.frameTable != frameTree?.table || basis.mode != mode?.json { await settled() }
         return commandTable
     }
+
+    /// Why the command called `name` may not be run, where that is for want of an operation
+    /// this connection was not given: the core's words, for a control that stays though it is
+    /// disabled (a menu's entry). Nil for one that may be, or that only does not apply now.
+    public func withheld(_ name: String) -> String? { can.withheld[name] }
 
     /// Whether the command called `name` may be run now (`disabledCommands`).
     public func enabled(_ name: String) -> Bool { !can.disabled.contains(name) }

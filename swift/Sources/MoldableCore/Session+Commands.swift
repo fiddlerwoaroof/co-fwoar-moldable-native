@@ -140,7 +140,9 @@ extension Session {
         }
         if let off = out["disabled"] {
             // not run, whatever named it: said, since a gadget for it should not have been there
-            notice = "\(off["doc"]?.string ?? off["command"]?.string ?? "This"): not available here"
+            notice =
+                off["command"]?.string.flatMap(withheld)
+                ?? "\(off["doc"]?.string ?? off["command"]?.string ?? "This"): not available here"
             return true
         }
         if let unknown = out["unknown"]?.string {

@@ -50,7 +50,7 @@
 ;; ------------------------------------------------------- the Swift package's fixture
 
 (def ^:private designed
-  "{:ui/title \"People and places\" :ui/state {:who nil} :ui/sources {:all {:query [:find ?e :where [?e :object/id]]}} :ui/layout [:stack [:heading {:level 2} \"Everyone\"] [:row {:ratio [2 1]} [:section {:title \"Notes\"} [:text \"One line of text.\" \"And another.\"]] [:list {:source :all}]] [:edit {:value \"a note\" :command [:set-slot :who] :label \"Note\"}]]}")
+  "{:ui/title \"People and places\" :ui/state {:who nil} :ui/sources {:all {:query [:find ?e :where [?e :object/id]]}} :ui/layout [:stack [:heading {:level 2} \"Everyone\"] [:row {:ratio [2 1]} [:section {:title \"Notes\"} [:text \"One line of text.\" \"And another.\"]] [:list {:source :all}]] [:edit {:value \"a note\" :command [:set-slot :who] :label \"Note\"}] [:object-view {:object [:state :who]}] [:stack]]}")
 
 (defn recorded
   "What a designer asked of a server and was answered, for the Swift package's tests
@@ -59,7 +59,7 @@
   []
   (let [{:keys [ask]} (server)
         said  (atom {"reads" {} "posts" []})
-        used  #{":stack" ":heading" ":row" ":section" ":text" ":list" ":edit"}
+        used  #{":stack" ":heading" ":row" ":section" ":text" ":list" ":edit" ":object-view"}
         ask'  (fn [method uri body]
                 (let [out  (ask method uri body)
                       note (cond-> (get out "answer")
@@ -157,6 +157,23 @@
         (let [folded (run server on ["designer-hide-properties"])]
           (is (false? (get (designer/shown folded) "right")))
           (is (get-in (designer/shown folded) ["mode" "holds" "designer-show-properties"])))))))
+
+(deftest what-draws-nothing-can-be-seen-on-the-canvas
+  (let [{:keys [ask] :as server} (server)
+        source "{:ui/title \"P\" :ui/state {:who nil :kind \"x\"} :ui/sources {:its {:query [:find ?o :in $ ?w :where [?w :object/links ?o]] :inputs [[:state :who]]} :any {:query [:find ?e :in $ ?w :where [?e :object/id]] :inputs [[:optional [:state :who]]]}} :ui/layout [:stack [:object-view {:object [:state :who]}] [:object-view {:object \"nobody\"}] [:stack] [:object-view {:object [:state :who] :empty \"Choose one\"}] [:text \"one\"] [:divider] [:table {:source :its}] [:table {:source :any}]]}"
+        _      (ask :post "/api/ui-save" {"name" "page" "source" source})
+        root   (get (designer/canvas (open server "/ui/page?design=1")) "root")
+        at     (mapv #(get % "placeholder") (get root "children"))]
+    (is (= {"label" "stack: nothing to show" "vacant" false} (assoc (get root "placeholder") "label" "stack: nothing to show"))
+        "a container with something in it is drawn")
+    (is (= {"label" "object-view: waits for who" "vacant" true} (at 0)) "it says the slot it waits for")
+    (is (= [true true] [(get (at 1) "vacant") (boolean (re-find #"^object-view: .*nobody" (get (at 1) "label")))])
+        "an object there is none of: what is wrong")
+    (is (= {"label" "stack: empty" "vacant" true} (at 2)))
+    (is (= [false false false false false] (map #(get % "vacant") (subvec at 3)))
+        "what says something is drawn as it is: a text for none, a line, a table that says what it waits for")
+    (is (= "table: waits for who" (get (at 6) "label")) "a slot read through a source")
+    (is (= "table: nothing to show" (get (at 7) "label")) "an optional input is not waited for")))
 
 (deftest a-new-view-and-a-store-that-does-not-answer
   (let [server (server)
