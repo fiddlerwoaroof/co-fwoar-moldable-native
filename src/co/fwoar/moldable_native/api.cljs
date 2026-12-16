@@ -20,6 +20,17 @@
                             POST /api/ui-view with) -> the view as an inspector's
                             pane lists it, as a JSON string, or null
 
+  a view an inspector left pending (its pane has only the view shown: an entry with
+  \"pending\" and no \"pane\"), asked for when its tab is chosen, every argument and
+  answer a JSON string — `drawn` the UI it is in: {name state [basis] [offline]}:
+
+    viewAsked(drawn, entry)            {view objects} where its pane is kept; {request:
+                                       {path body}}, to be posted to the store; or {draw:
+                                       true}, where the UI was drawn from the copy
+    viewAnswered(drawn, entry, answer) the store's answer -> {view objects}, kept
+    viewDrawn(drawn, entry)            {view objects}, made here over the graph loaded
+                                       (`drawn` with the UI's \"source\")
+
   and the command loop (co.fwoar.moldable-native.loop), every argument and
   answer a JSON string:
 
@@ -72,6 +83,7 @@
             [co.fwoar.moldable.db :as d]
             [co.fwoar.moldable.files]
             [co.fwoar.moldable.graph :as g]
+            [co.fwoar.moldable.kept :as kept]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.ui :as ui]))
 
@@ -143,6 +155,35 @@
   [source state]
   (clj->js (tree source state)))
 
+(defn- slots [state] (into {} (for [[k v] state] [(keyword k) v])))
+
+(defn- presented-as
+  "The presentation type an object is asked for as: a plain value's."
+  [ref type]
+  (when (and (ui/value? ref) (seq type)) (keyword type)))
+
+(defn- view-from
+  "A view made from its data (an object, the store's answer) with the library and
+  schema given -> as an inspector's pane lists it, or nil."
+  [^js out {:keys [library schema]} state ref view type]
+  (let [^js snap (.-snapshot out)
+        {:keys [db given]} (cut/replay {:db      (d/from-serializable (.-db snap))
+                                        :answers (.-answers out)
+                                        :calls   (.-calls out)
+                                        :given   (js->clj (.-given out))})
+        {:keys [around]} @application]
+    (:pane (around
+            #(ui/view-drawing {:db db :schema schema :built (.-built snap)}
+                              (ui/parse (.-source out))
+                              (merge given {:library library :form :pane :state (slots state)})
+                              ref view (presented-as ref type))))))
+
+(defn- frame-of
+  "The library and the schema that came with a view's data, or nil where it names them only."
+  [^js out]
+  (when-let [^js f (.-frame out)]
+    {:library (ui/load-library (.-library f)) :schema (js->clj (.-schema f))}))
+
 (defn ^:export view-pane
   "One view of an object apart from its UI, **made from the view's data** — what the
   server answers POST <api>/ui-view with (co.fwoar.moldable.store/view: the part of
@@ -154,30 +195,87 @@
   data's \"frame\" where it carries one, else those loaded here.
 
   It is the server's pane of that view: the same code over the same answers, and
-  nothing is asked of the graph loaded here — a port whose inspector came with
-  only the view shown asks the server for another's data and has its pane made."
+  nothing is asked of the graph loaded here."
   [data state ref view type]
-  (let [^js out   (as-js data)
-        ^js f     (.-frame out)
-        ^js snap  (.-snapshot out)
-        library   (if f (ui/load-library (.-library f)) (:library @loaded))
-        schema    (if f (js->clj (.-schema f)) (:schema (:snapshot @loaded)))
-        {:keys [db given]} (cut/replay {:db      (d/from-serializable (.-db snap))
-                                        :answers (.-answers out)
-                                        :calls   (.-calls out)
-                                        :given   (js->clj (.-given out))})
-        {:keys [around]} @application
-        made      (around
-                   #(ui/view-drawing {:db db :schema schema :built (.-built snap)}
-                                     (ui/parse (.-source out))
-                                     (merge given
-                                            {:library library
-                                             :form    :pane
-                                             :state   (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})
-                                     ref view
-                                     (when (and (ui/value? ref) (seq type)) (keyword type))))]
-    (when-let [pane (:pane made)]
+  (let [^js out (as-js data)]
+    (when-let [pane (view-from out
+                               (or (frame-of out) {:library (:library @loaded) :schema (:schema (:snapshot @loaded))})
+                               (js->clj (as-js (or state #js {}))) ref view type)]
       (js/JSON.stringify (clj->js pane)))))
+
+;; a view left pending, asked for when its tab is chosen (loop/view-wanted)
+
+(defonce ^{:private true
+           :doc "The views' panes made from the store's answers, kept under what they were made of (co.fwoar.moldable.kept)."}
+  made-views
+  (atom kept/none))
+
+(defonce ^{:private true
+           :doc "What the latest views' data was drawn with, the newest last: [[stamp {:library :schema}] ...]."}
+  frames
+  (atom []))
+
+(defn- read-json [x] (js->clj (as-js x)))
+
+(defn- view-said
+  "A view made -> what the port is told: {\"view\" (as its inspector's pane lists it,
+  inside the views its entry stands in) \"objects\" (what its gestures and gadgets may
+  be asked about: `applicable`)}, a JSON string; null where there is none."
+  [made entry]
+  (when made
+    (js/JSON.stringify (clj->js {"view" (ui/scoped-view made entry) "objects" (ui/drawn-objects (get made "pane"))}))))
+
+(defn ^:export view-asked
+  "A view its inspector left pending (`entry`, as the inspector's pane lists it) in the
+  UI it is in (`drawn`: {name state [basis] [offline]}; loop/view-wanted) -> what is to
+  be done for it: {view objects}, where it is kept; {request: {path body}}, to be
+  posted to the store and its answer given to `view-answered`; or {draw: true}, to be
+  made here (`view-drawn`). null where the entry leaves nothing pending."
+  [drawn entry]
+  (let [entry (read-json entry)
+        {:keys [key request draw]} (loop/view-wanted (read-json drawn) entry (first (peek @frames)))]
+    (if-let [made (when key (kept/recall @made-views key))]
+      (view-said made entry)
+      (cond request (js/JSON.stringify (clj->js {"request" request}))
+            draw    (js/JSON.stringify #js {"draw" true})))))
+
+(defn ^:export view-answered
+  "What the store answered the request `view-asked` gave -> {view objects}, its pane
+  made here of the data (or as the store made it, where what it read was not data),
+  and kept while the store says the UI is drawn over the same thing."
+  [drawn entry answer]
+  (let [drawn (read-json drawn)
+        entry (read-json entry)
+        ^js out (as-js answer)
+        {:strs [object view type]} (get entry "pending")
+        stamp (.-stamp out)]
+    (when-let [frame (frame-of out)]
+      (swap! frames (fn [held] (vec (take-last 3 (conj (filterv #(not= stamp (first %)) held) [stamp frame]))))))
+    (let [made (if-some [whole (.-view out)]
+                 (js->clj whole)
+                 (view-from out
+                            (or (some (fn [[s f]] (when (= s stamp) f)) @frames)
+                                (throw (js/Error. "the view's data names a library not held here")))
+                            (get drawn "state") object view type))
+          {:keys [key]} (loop/view-wanted drawn entry nil)]
+      (when (and key made) (swap! made-views kept/remember key made))
+      (view-said made entry))))
+
+(defn ^:export view-drawn
+  "A pending view made here, over the graph loaded — the copy — and what the
+  application's capabilities answer from it -> {view objects}. `drawn` says the UI's
+  \"source\" (its EDN text). Not kept: the copy says nothing of when it changes."
+  [drawn entry]
+  (let [{:strs [source state]} (read-json drawn)
+        entry (read-json entry)
+        {:strs [object view type]} (get entry "pending")
+        {:keys [snapshot library]} @loaded
+        {:keys [given around]} @application]
+    (view-said (:pane (around
+                       #(ui/view-drawing snapshot (ui/parse source)
+                                         (merge (given snapshot) {:library library :form :pane :state (slots state)})
+                                         object view (presented-as object type))))
+               entry)))
 
 (def ^:private as-objects
   "The objects made of large parts of the pane trees given out lately, by the part
@@ -549,6 +647,9 @@
              :panes      panes
              :panesJSON  panes-json
              :viewPane   view-pane
+             :viewAsked    view-asked
+             :viewAnswered view-answered
+             :viewDrawn    view-drawn
              :gesture    gesture
              :dropHit    drop-hit
              :dropTarget drop-target

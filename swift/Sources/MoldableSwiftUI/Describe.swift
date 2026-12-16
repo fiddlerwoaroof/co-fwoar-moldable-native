@@ -15,7 +15,8 @@ struct Describing: ViewModifier {
             NavigationStack {
                 ScrollView {
                     if let root = described.tree.root {
-                        PaneContext(session: session, manager: manager).draw(root).padding()
+                        PaneContext(session: session, manager: manager, drawn: DrawnUI(name: "describe", tree: described.tree))
+                            .draw(root).padding()
                     }
                 }
                 .navigationTitle(described.title)
