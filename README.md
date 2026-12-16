@@ -46,6 +46,15 @@ moldableCore.address(table, frame, path)                    // what an address r
 moldableCore.executed(table, frame, command, given)         // where a command that ran is shown ({path history})
 ```
 
+**A tool's mode, and the designer.** While a tool is shown its own commands are in force
+over the table, they set its own state, and it says which of them apply (`inMode`,
+`modeTested`, `runInMode`; `co.fwoar.moldable-native.loop`). The designer is one
+(`co.fwoar.moldable-native.designer`, over the framework's `working-copy` and `designing`):
+`designerOpening(address)` says what to read, `designerOpened(opening, answers)` and
+`designerStep(command, frame)` answer `{shown effects canvas}` — what to draw, what to ask
+the server and which command takes the answer, and the working copy's pane tree where it
+was drawn again. The core keeps the designer's state: one designer to a core.
+
 **One view at a time.** An inspector's pane has the pane of the view it shows; each other
 view is an entry with `"pending"` and no `"pane"`. A port that shows one hands the entry to
 the core with the UI it is in (`{name state basis offline}`; `Session.view`): the core has
@@ -149,6 +158,18 @@ request), the device's key in the Keychain (`DeviceKey`), a server named by its 
 ```sh
 swift-iroh/swift.sh test                                   # offline: nothing bound
 MOLDABLE_IROH_TICKET=endpoint… swift-iroh/swift.sh test    # a server that serves this device
+```
+
+**The designer on the Mac** is a window of its own (`DesignerWindow`, over `Designer` in
+MoldableCore): the outline a source list, the working copy drawn, the properties an
+inspector, Undo, Redo and Save the menus'. `.inputContext` opens it when a command says
+`design` or `design-ui`; an app adopts `MoldableAppDelegate` so that quitting asks about what
+is not saved. The server must answer `POST /api/ui-draft` with `"form": "panes"`; over one
+that does not, and on iOS, the server's own designer is shown in a sheet. To see it without
+running the app:
+
+```sh
+MOLDABLE_SNAPSHOTS=/some/directory swift/swift.sh test --filter DesignerWindowTests   # designer.png, designer-edited.png
 ```
 
 To come: the AppKit port.
