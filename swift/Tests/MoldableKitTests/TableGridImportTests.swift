@@ -276,13 +276,48 @@ final class TableGridImportTests: XCTestCase {
         XCTAssertTrue(try Fixtures.core().disabled(table: .object(table)).contains("design-view"))
         table["ops"] = ["read", "design"]
         XCTAssertFalse(try Fixtures.core().disabled(table: .object(table)).contains("design-view"))
-        // an object whose name needs encoding, as the web's link encodes it
-        XCTAssertEqual(
-            MoldedView(view: "wine-card", object: "source:A b/c.txt").address,
-            "/ui/view:wine-card?design=1&object=source%3AA%20b%2Fc.txt")
         // it draws: the inspector with its button, and the sheet's modifier
         let ctx = PaneContext(session: s, manager: .standard())
         XCTAssertNotNil(ImageRenderer(content: ctx.draw(inspector).frame(width: 400)).nsImage)
         XCTAssertNotNil(ImageRenderer(content: Text("x").modifier(Molding(session: s))).nsImage)
+    }
+
+    /// A new view of the kind of thing an inspector shows, from the port (ticket
+    /// 27b7c3fc): the web's "+ view", its address the core's to say.
+    func testANewViewIsDesignedOnTheObjectShown() async throws {
+        let (s, server) = try await session()
+        await s.show("own")
+        let inspector = try XCTUnwrap(s.tree?.root?.children.first { $0.tag == "region" }?.children.first { $0.tag == "inspector" })
+        let new = Gadget(try XCTUnwrap(inspector["inspecting"]?["new-view"]))
+        XCTAssertEqual(new.activation, ["new-view", "=person-view", "=ada", "=person"])
+        server.drawn = []
+        let before = s.tree
+        await s.run(try XCTUnwrap(new.activation))
+        XCTAssertEqual(
+            s.molding,
+            MoldedView(
+                view: "person-view", object: "ada",
+                address: "/ui/view:person-view?design=1&object=ada&presents=person&first=prompt"))
+        XCTAssertEqual(s.tree, before, "what is shown is not left")
+        // closed: the same UI drawn again, with whatever view was saved
+        await s.molded()
+        XCTAssertNil(s.molding)
+        XCTAssertEqual(server.drawn, ["own"])
+        // only for a session that may design
+        var table = try XCTUnwrap(s.commandTable?.object)
+        table["ops"] = ["read"]
+        XCTAssertTrue(try Fixtures.core().disabled(table: .object(table)).contains("new-view"))
+        table["ops"] = ["read", "design"]
+        XCTAssertFalse(try Fixtures.core().disabled(table: .object(table)).contains("new-view"))
+        // an object with no view of its own still has the way to make one
+        let bare: JSON = [
+            "tag": "inspector", "slot": "who",
+            "inspecting": [
+                "ref": "ada", "type": "person", "object": ["object": "ada", "type": "person"], "views": [],
+                "new-view": try XCTUnwrap(inspector["inspecting"]?["new-view"]),
+            ],
+        ]
+        let ctx = PaneContext(session: s, manager: .standard())
+        XCTAssertNotNil(ImageRenderer(content: ctx.draw(bare).frame(width: 400)).nsImage)
     }
 }

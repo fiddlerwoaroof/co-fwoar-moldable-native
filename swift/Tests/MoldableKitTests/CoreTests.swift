@@ -1,7 +1,7 @@
+import MoldableSwiftUI
 import XCTest
 
 @testable import MoldableCore
-import MoldableSwiftUI
 
 /// The fixtures (Fixtures/, written by co.fwoar.moldable-native.fixtures): what the
 /// core is given, and each document's pane tree as the server made it.

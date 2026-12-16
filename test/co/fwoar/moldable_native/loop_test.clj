@@ -89,7 +89,17 @@
       (is (= "browse" (loop/document ["show-ui" {"value" "browse"}])))
       (is (nil? (loop/document ["show-page" "x"])))
       (is (= [["inspect" {"type" "entity" "object" "grace"}]]
-             (get (loop/run t ["inspect" "grace"] {} {}) "effects"))))
+             (get (loop/run t ["inspect" "grace"] {} {}) "effects")))
+      ;; ticket:27b7c3fc: the designer's address is the core's to say, on a view there
+      ;; is and on a new one of a type (which begins with its prompt)
+      (is (= [["design" {"value" "wine-card"} {"value" "source:A b/c.txt"}
+               {"value" "/ui/view:wine-card?design=1&object=source%3AA%20b%2Fc.txt"}]]
+             (get (loop/run t ["design-view" "=wine-card" "=source:A b/c.txt"] {} {}) "effects")))
+      (is (= {"value" "/ui/view:person-view?design=1&object=%3DGrace&presents=person&first=prompt"}
+             (last (first (get (loop/run t ["new-view" "=person-view" "==Grace" "=person"] {} {}) "effects"))))
+          "a plain value in hand keeps its mark")
+      (is (= "new-view" (get-in (loop/run (assoc t "ops" ["read"]) ["new-view" "=v" "=ada" "=person"] {} {}) ["disabled" "command"]))
+          "not for a session that may not design"))
     (testing "a missing argument is asked for, not guessed: a value in a sheet of all of
               them, holding what the command has; an object pointed at"
       (is (= {"asking" {"command" "set-slot" "doc" "Put a value in a slot"
@@ -650,3 +660,17 @@
         "each said in its place, in order, with the state the command left; one not said, as it was")
     (is (= out (loop/said-as out nil)) "with nothing to say, as it was")
     (is (= {"asking" {}} (loop/said-as {"asking" {}} says)) "what did not run has no effects to say")))
+
+(deftest a-pending-view-says-what-it-needs
+  (let [entry {"tag" "v" "title" "V" "pending" {"object" "=1815" "view" "v" "type" "year"}}
+        drawn {"name" "u" "state" {"a" "x" "b" nil} "basis" "1"}
+        want  (fn [more] (loop/view-wanted (merge drawn more) entry "s"))]
+    (is (= {"path" "/api/ui-view"
+            "body" {"name" "u" "state" {"a" "x" "b" nil} "object" "=1815" "view" "v" "type" "year" "form" "pane" "have" "s"}}
+           (:request (want {}))))
+    (is (= (:key (want {})) (:key (want {"state" {"a" "x"}}))) "a slot left empty is the slot not set")
+    (is (not= (:key (want {})) (:key (want {"basis" "2"}))) "drawn over something else, it is another")
+    (is (not= (:key (want {})) (:key (want {"state" {"a" "y"}}))))
+    (is (nil? (:key (want {"basis" nil}))))
+    (is (= {:draw true} (want {"offline" true})))
+    (is (nil? (loop/view-wanted drawn (dissoc entry "pending") nil)) "a view with its pane leaves nothing to ask")))

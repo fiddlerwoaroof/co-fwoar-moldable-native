@@ -105,6 +105,25 @@ public final class Core {
         PaneTree(try json("panesJSON", [source, state.serialized]))
     }
 
+    // A view an inspector left pending (`"pending"` in its entry, and no `"pane"`): what
+    // is to be done for it, and its pane made — `drawn` the UI it is in (`DrawnUI.json`).
+
+    /// {"view" "objects"} where its pane is kept, {"request": {"path" "body"}} to be
+    /// posted to the store, or {"draw": true} (`viewDrawn`); `.null` where nothing is pending.
+    public func viewAsked(in drawn: JSON, _ entry: JSON) throws -> JSON {
+        try json("viewAsked", [drawn.serialized, entry.serialized])
+    }
+
+    /// The store's answer to that request -> {"view" "objects"}, or `.null`.
+    public func viewAnswered(in drawn: JSON, _ entry: JSON, _ answer: JSON) throws -> JSON {
+        try json("viewAnswered", [drawn.serialized, entry.serialized, answer.serialized])
+    }
+
+    /// The view made over the graph loaded (`drawn` says the UI's "source") -> the same.
+    public func viewDrawn(in drawn: JSON, _ entry: JSON) throws -> JSON {
+        try json("viewDrawn", [drawn.serialized, entry.serialized])
+    }
+
     /// What a gesture ("select", "describe", "menu") on a presentation runs:
     /// {"command" "translator" "doc" ["result"]}, or nil when nothing applies. In an
     /// input context (`accepting`: the type of an argument wanted), what answers it:

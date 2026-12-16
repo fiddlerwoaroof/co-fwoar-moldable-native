@@ -56,6 +56,35 @@ final class ServerTests: XCTestCase {
         XCTAssertNotNil(said?.object, "an answer, by translator")
     }
 
+    /// A view an inspector left pending, asked of a real server: its data comes, and the
+    /// core makes its pane of it (a session with no copy has nothing else to make it from).
+    func testAServerAnswersForAViewLeftPending() async throws {
+        guard let address = ProcessInfo.processInfo.environment["MOLDABLE_SERVER"], let base = URL(string: address) else {
+            throw XCTSkip("set MOLDABLE_SERVER to a moldable server's address")
+        }
+        let session = Session(
+            transport: HTTPTransport(base: base, token: ProcessInfo.processInfo.environment["MOLDABLE_TOKEN"]),
+            core: try Core())
+        await session.refreshListing()
+        var made = 0
+        func pending(_ x: JSON) -> [JSON] {
+            if x["pending"] != nil { return [x] }
+            return (x.object?.values.flatMap(pending) ?? []) + (x.array?.flatMap(pending) ?? [])
+        }
+        for ui in session.uis {
+            await session.show(ui.name, state: ui.name == "inspect" ? ["path": "component:table"] : [:])
+            guard let tree = session.tree, let root = tree.root else { continue }
+            XCTAssertNotNil(tree.extras["basis"], "what \(ui.name) was drawn over")
+            for entry in pending(root) {
+                let pane = try await session.view(entry)
+                XCTAssertNotNil(pane, "\(ui.name): \(entry["tag"]?.string ?? "")")
+                made += 1
+            }
+        }
+        print("\(made) views left pending, asked for and made")
+        XCTAssertGreaterThan(made, 0)
+    }
+
     func testEveryUIAServerOffersIsDrawn() async throws {
         guard let address = ProcessInfo.processInfo.environment["MOLDABLE_SERVER"], let base = URL(string: address) else {
             throw XCTSkip("set MOLDABLE_SERVER to a moldable server's address")
