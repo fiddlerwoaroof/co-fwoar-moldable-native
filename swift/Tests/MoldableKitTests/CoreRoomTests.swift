@@ -85,5 +85,9 @@ final class CoreRoomTests: XCTestCase {
             for doc in try Fixtures.documents() { _ = try await room.ask { try $0.panes(source: doc.source, state: doc.state) } }
         }
         XCTAssertEqual(held.filter { $0.what.hasPrefix("core ") }, [])
+        // (and a call made on the main thread would be seen)
+        let core = Core()
+        let (_, seen) = try await MainThreadWatch.watching { try core.parseAddress("/a") }
+        XCTAssertEqual(seen.map(\.what), ["core evaluate", "core parseAddress"])
     }
 }

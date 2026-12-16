@@ -33,20 +33,24 @@ extension Session {
         do {
             let answer = try await transport.view(request)
             // what came with it for the copy (the wiki's texts), as with a tree
-            received?(ui.name, PaneTree(.object((answer.object ?? [:]).filter { ["texts", "like"].contains($0.key) })))
+            keep(ui.name, PaneTree(.object((answer.object ?? [:]).filter { ["texts", "like"].contains($0.key) })))
             return await took(try await room.ask { try $0.viewAnswered(in: told, entry, answer) }, of: ui, drawing: shown)
         } catch let refused as HTTPTransport.Refused {
             throw refused
         } catch {
             try Task.checkCancellation()
-            guard await readied(), ui.source ?? cache?.source(ui.name) != nil else { throw error }
+            var source = ui.source
+            if source == nil { source = await kept(source: ui.name) }
+            guard await readied(), source != nil else { throw error }
             return await took(try await fromCopy(entry, in: ui), of: ui, drawing: shown)
         }
     }
 
     /// The view made by the core, over the copy of the graph.
     private func fromCopy(_ entry: JSON, in ui: DrawnUI) async throws -> JSON {
-        guard let source = ui.source ?? cache?.source(ui.name) else {
+        var source = ui.source
+        if source == nil { source = await kept(source: ui.name) }
+        guard let source else {
             throw Core.Failure(description: "this view is not in the offline copy")
         }
         return try await room.ask { try $0.viewDrawn(in: ui.json(withSource: source), entry) }

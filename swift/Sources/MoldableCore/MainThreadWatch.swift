@@ -1,8 +1,8 @@
 import Foundation
 import os
 
-/// What ran on the main thread that should not have: calls into the core, and large JSON
-/// read or written. Each is an interval in Instruments whichever thread it ran on
+/// What ran on the main thread that should not have: calls into the core, large JSON read or
+/// written, and the copy's files (noted only). Each is an interval in Instruments whichever thread it ran on
 /// (subsystem co.fwoar.moldable, categories core and json); one on the main thread is
 /// also noted here while somebody is watching (`watching`), so a test fails for it.
 public enum MainThreadWatch {

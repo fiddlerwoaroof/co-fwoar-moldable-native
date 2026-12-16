@@ -61,8 +61,7 @@ extension Session {
     ) async {
         let (tree, name, state) = (came.tree, came.name, came.state)
         let fetched = RequestLog.since(came.start)
-        if let source = tree.source { try? cache?.saveSource(name, source) }
-        received?(name, tree)
+        keep(name, tree)
         var asked = asked
         if let atHand {
             if !atHand.sameDrawing(as: tree), case .document(let now) = displayed {
@@ -170,7 +169,9 @@ extension Session {
         let mine = generation
         let readied = await readied()
         guard mine == generation else { return }
-        guard readied, let source = cache?.source(name) else {
+        let source = readied ? await kept(source: name) : nil
+        guard mine == generation else { return }
+        guard let source else {
             notice = "Couldn't show this. \(plainly(error))"
             return
         }

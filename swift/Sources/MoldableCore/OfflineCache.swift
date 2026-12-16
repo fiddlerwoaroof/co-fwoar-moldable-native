@@ -12,13 +12,29 @@ import Foundation
 /// Read and written from any thread, one at a time (the core asks it for a text as it
 /// draws, on its own thread): what is kept in more than one file is written whole under
 /// the lock, so two windows copying at once never pair one's graph with the other's version.
+/// The main thread reads and writes none of it itself: it asks (`ask`), or leaves what is to
+/// be kept to be written (`later`), and both are done on the cache's own queue, in order.
 public final class OfflineCache: Sendable {
     public let directory: URL
     private let lock = NSLock()
+    private let queue = DispatchQueue(label: "co.fwoar.moldable.copy", qos: .userInitiated)
 
     public init(directory: URL) {
         self.directory = directory
     }
+
+    /// Read or write off the caller's thread, after whatever was left to be written before.
+    public func ask<T: Sendable>(_ body: @escaping @Sendable (OfflineCache) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { c in queue.async { c.resume(with: Result { try body(self) }) } }
+    }
+
+    /// The same for what cannot fail.
+    public func ask<T: Sendable>(_ body: @escaping @Sendable (OfflineCache) -> T) async -> T {
+        await withCheckedContinuation { c in queue.async { c.resume(returning: body(self)) } }
+    }
+
+    /// Have something kept, with nobody waiting for it: written after what was left before it.
+    public func later(_ body: @escaping @Sendable (OfflineCache) -> Void) { queue.async { body(self) } }
 
     /// The directory for a server: Application Support/MoldableKit/<host_port>.
     public static func forServer(_ base: URL) -> OfflineCache {
@@ -46,13 +62,17 @@ public final class OfflineCache: Sendable {
     #endif
 
     private func read(_ name: String) -> Data? {
-        lock.withLock { try? Data(contentsOf: url(name)) }
+        let start = ContinuousClock.now
+        defer { MainThreadWatch.note("read of the copy", since: start) }
+        return lock.withLock { try? Data(contentsOf: url(name)) }
     }
 
     private func write(_ name: String, _ data: Data) throws { try lock.withLock { try put(name, data) } }
 
     /// One file written (the lock held).
     private func put(_ name: String, _ data: Data) throws {
+        let start = ContinuousClock.now
+        defer { MainThreadWatch.note("write of the copy", since: start) }
         try FileManager.default.createDirectory(at: url(name).deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url(name), options: OfflineCache.writing)
     }
@@ -74,6 +94,9 @@ public final class OfflineCache: Sendable {
 
     public var snapshot: String? { read("graph.json").map { String(decoding: $0, as: UTF8.self) } }
     public func saveSnapshot(_ text: String) throws { try write("graph.json", Data(text.utf8)) }
+
+    /// Whether there is a snapshot (without reading it).
+    var hasSnapshot: Bool { FileManager.default.fileExists(atPath: url("graph.json").path) }
 
     /// The version of the snapshot kept (its ETag), to ask the server for it by: nil when
     /// none was given with it.

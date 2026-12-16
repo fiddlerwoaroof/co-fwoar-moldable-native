@@ -159,29 +159,30 @@ public final class Ahead {
     private func fetch(_ chunk: [AheadCandidate], epoch mine: Int, in session: Session) async -> Bool {
         let transport = session.transport
         chunk.forEach { onTheirWay.insert($0.key) }
-        let got = await withTaskGroup(of: (AheadCandidate, PaneTree?).self) { group in
+        let got = await withTaskGroup(of: (AheadCandidate, PaneTree?, Int).self) { group in
             for candidate in chunk {
-                group.addTask { (candidate, try? await transport.panes(name: candidate.name, state: candidate.state)) }
+                group.addTask {
+                    let tree = try? await transport.panes(name: candidate.name, state: candidate.state)
+                    return (candidate, tree, tree?.json.serialized.utf8.count ?? 0)
+                }
             }
-            var out: [(AheadCandidate, PaneTree?)] = []
+            var out: [(AheadCandidate, PaneTree?, Int)] = []
             for await answer in group { out.append(answer) }
             return out
         }
         guard epoch == mine, !Task.isCancelled else { return false }
         var answered = true
-        for (candidate, tree) in got {
+        for (candidate, tree, bytes) in got {
             onTheirWay.remove(candidate.key)
             guard let tree else {
                 answered = false
                 continue
             }
-            let bytes = tree.json.serialized.utf8.count
             kept[candidate.key] = tree
             spent += bytes
             stats.fetched += 1
             stats.bytes += bytes
-            if let source = tree.source { try? session.cache?.saveSource(candidate.name, source) }
-            session.received?(candidate.name, tree)
+            session.keep(candidate.name, tree)
             let what = "fetched \(candidate.name) \(candidate.state.serialized.prefix(80)) · \(candidate.why)"
             Self.logger.info("\(what, privacy: .public) · \(bytes)B · \(self.spent)/\(self.allowance)B")
         }

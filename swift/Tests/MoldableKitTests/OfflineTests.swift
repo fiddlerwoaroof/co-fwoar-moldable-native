@@ -177,6 +177,7 @@ final class OfflineTests: XCTestCase {
         let loaded = await first.loadFrame("own")
         XCTAssertTrue(loaded)
         let drawn = try XCTUnwrap(first.frameTree)
+        await cache.ask { _ in }  // (what was left to be written)
         XCTAssertEqual(cache.frame("own")?.tree, drawn, "kept as it was drawn")
 
         // the next: the frame is there before the server is asked for it

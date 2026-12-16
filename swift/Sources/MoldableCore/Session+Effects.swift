@@ -179,7 +179,7 @@ extension Session {
         molding = nil
         if hasGraph, let library = try? await transport.library() {
             try? await room.ask { try $0.setLibrary(library) }
-            try? cache?.saveLibrary(library)
+            cache?.later { try? $0.saveLibrary(library) }
         }
         // (a UI may have been made: the list of them is asked for again)
         await refreshListing()

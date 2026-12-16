@@ -37,7 +37,7 @@ public final class Session {
     @ObservationIgnored private var untaken: OfflineCache?
     /// Told each tree the server sends (a UI's name, its tree): where an application
     /// keeps what came with it (`PaneTree.extras`), to draw it again offline.
-    @ObservationIgnored public var received: ((String, PaneTree) -> Void)?
+    @ObservationIgnored public var received: (@Sendable (String, PaneTree) -> Void)?
     /// Fetching ahead what the shown tree reaches (`Ahead`): the application gives it
     /// the candidates; with none, nothing is fetched ahead.
     @ObservationIgnored public let ahead = Ahead()
@@ -228,31 +228,30 @@ extension Session {
         guard let cache else { return 0 }
         do {
             // asked for by the version kept: unchanged, it is not sent again
-            let snapshot = try await transport.snapshot(holding: cache.snapshot == nil ? nil : cache.snapshotVersion)
+            let snapshot = try await transport.snapshot(holding: await cache.ask { $0.hasSnapshot ? $0.snapshotVersion : nil })
             let library = try await transport.library()
             let listing = try await transport.listing()
-            if let text = snapshot.text {
-                try cache.saveSnapshot(text, version: snapshot.version)
-            } else {
-                cache.snapshotIsCurrent()
+            try await cache.ask {
+                if let text = snapshot.text {
+                    try $0.saveSnapshot(text, version: snapshot.version)
+                } else {
+                    $0.snapshotIsCurrent()
+                }
+                try $0.saveLibrary(library)
+                try $0.saveListing(listing)
             }
-            try cache.saveLibrary(library)
-            try cache.saveListing(listing)
             uis = listing
             markOnline()
             var kept = 0
             if let sources = try? await transport.sources() {
                 // every source in one answer
-                for ui in listing {
-                    if let source = sources[ui.name] {
-                        try cache.saveSource(ui.name, source)
-                        kept += 1
-                    }
-                }
+                let found = listing.compactMap { ui in sources[ui.name].map { (ui.name, $0) } }
+                try await cache.ask { cache in for (name, source) in found { try cache.saveSource(name, source) } }
+                kept = found.count
             } else {
                 for ui in listing {
                     if let source = try? await transport.panes(name: ui.name, state: [:]).source {
-                        try cache.saveSource(ui.name, source)
+                        try await cache.ask { try $0.saveSource(ui.name, source) }
                         kept += 1
                     }
                 }
@@ -390,7 +389,7 @@ extension Session {
     public func loadFrame(_ name: String) async -> Bool {
         frameName = name
         defer { takeUp() }
-        if frameTree == nil, let kept = cache?.frame(name), kept.tree.source != nil {
+        if frameTree == nil, let kept = await cache?.ask({ $0.frame(name) }) ?? nil, kept.tree.source != nil {
             await showFrame(kept.tree)
             Task { await self.drawFrame(name, kept: kept) }
             return true
@@ -413,17 +412,17 @@ extension Session {
         func show(_ made: PaneTree) async {
             // (the same tree again changes nothing: nothing is drawn again for it)
             if frameTree != made { await showFrame(made) }
-            if made != kept?.tree { try? cache?.saveFrame(name, made) }
+            if made != kept?.tree { cache?.later { try? $0.saveFrame(name, made) } }
         }
         do {
             let made = try await transport.panes(name: name, state: [:])
-            if let source = made.source { try? cache?.saveSource(name, source) }
-            received?(name, made)
+            keep(name, made)
             await show(made)
             return true
         } catch {
-            if let kept, kept.version != nil, kept.version == cache?.snapshotVersion { return true }
-            if await readied(), let source = cache?.source(name), let made = try? await room.ask({ try $0.panes(source: source) }) {
+            if let kept, kept.version != nil, kept.version == (await cache?.ask { $0.snapshotVersion } ?? nil) { return true }
+            if await readied(), let source = await self.kept(source: name), let made = try? await room.ask({ try $0.panes(source: source) })
+            {
                 var made = made
                 made.source = source
                 await show(made)
