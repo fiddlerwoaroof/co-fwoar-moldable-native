@@ -32,9 +32,11 @@ public final class Core {
         var failure: String?
         context.exceptionHandler = { _, exception in failure = exception?.toString() }
         let script = try script ?? Core.bundledScript()
+        let start = ContinuousClock.now
         let interval = Core.signposter.beginInterval("evaluate", id: Core.signposter.makeSignpostID())
         context.evaluateScript(script)
         Core.signposter.endInterval("evaluate", interval)
+        MainThreadWatch.note("core evaluate", since: start)
         if let failure { throw Failure(description: "the core's script failed: \(failure)") }
         guard let api = context.objectForKeyedSubscript("moldableCore"), api.isObject, !api.isUndefined else {
             throw Failure(description: "the core's script left no moldableCore")
@@ -50,9 +52,11 @@ public final class Core {
 
     private func call(_ name: String, _ args: [Any]) throws -> JSValue {
         thrown = nil
+        let start = ContinuousClock.now
         let interval = Core.signposter.beginInterval("call", id: Core.signposter.makeSignpostID(), "\(name, privacy: .public)")
         let result = api.invokeMethod(name, withArguments: args)
         Core.signposter.endInterval("call", interval)
+        MainThreadWatch.note("core \(name)", since: start)
         if let thrown { throw Failure(description: "\(name): \(thrown)") }
         guard let result else { throw Failure(description: "\(name): no answer") }
         return result

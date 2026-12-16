@@ -45,18 +45,18 @@ public enum JSON: Hashable, Sendable {
 
     /// The value as JSON text, its keys sorted (so equal values serialize alike).
     public var serialized: String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(self), let s = String(data: data, encoding: .utf8) else { return "null" }
-        return s
+        MainThreadWatch.encoding {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            guard let data = try? encoder.encode(self), let s = String(data: data, encoding: .utf8) else { return "null" }
+            return s
+        }
     }
 
-    public static func parse(_ text: String) throws -> JSON {
-        try JSONDecoder().decode(JSON.self, from: Data(text.utf8))
-    }
+    public static func parse(_ text: String) throws -> JSON { try parse(Data(text.utf8)) }
 
     public static func parse(_ data: Data) throws -> JSON {
-        try JSONDecoder().decode(JSON.self, from: data)
+        try MainThreadWatch.decoding(data.count) { try JSONDecoder().decode(JSON.self, from: data) }
     }
 }
 
