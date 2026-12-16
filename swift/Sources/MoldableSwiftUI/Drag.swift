@@ -32,7 +32,7 @@ public struct PresentationItem: Transferable, Sendable {
 }
 
 /// A presentation that something may be dropped on (a :drop translator names one of
-/// its types): it takes a presentation dropped on it, lit while one is held over it,
+/// its types): it takes a presentation dropped on it, lit while one it takes is held over it,
 /// and runs what the core says the drop does.
 struct DropTarget: ViewModifier {
     let presentation: JSON
@@ -53,7 +53,8 @@ struct DropTarget: ViewModifier {
                     Task { await session.drop(dragged, onto: presentation, given: given) }
                     return true
                 } isTargeted: {
-                    targeted = $0
+                    // (lit only where what is dragged would be taken)
+                    targeted = $0 && ctx.session.takesDragged(onto: presentation)
                 }
         } else {
             content

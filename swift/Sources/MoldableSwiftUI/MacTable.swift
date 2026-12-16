@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // A table pane on the Mac, drawn by AppKit's table: its columns made from the pane,
-// sortable, resizable and remembered (per set of columns) — sorted by the document
+// sortable, each as wide as what it holds or as a reader last made it — sorted by the document
 // where it holds the order (`TableOrder`: a heading clicked is its command, and the rows
 // come sorted), else by the table itself; each cell the same
 // presentation as anywhere else (a hosting view, reused), so a click or a menu on an
@@ -23,10 +23,105 @@ struct MacTable: NSViewRepresentable {
     /// How the table stands where the document holds it: nil, and it sorts itself.
     var order: TableOrder?
     let ctx: PaneContext
+    /// Each column's width (`Sizes`).
+    var widths: [CGFloat] = []
 
-    /// How tall the table is drawn in a page: its rows, up to a screenful, then it
-    /// scrolls on its own.
-    static func height(rows: Int) -> CGFloat { min(CGFloat(rows) * 24 + 30, 520) }
+    /// What a table's columns need, measured from what their cells say.
+    struct Sizes {
+        /// What AppKit's inset table keeps: at its sides, and between two columns.
+        static let sides: CGFloat = 20
+        static let between: CGFloat = 17
+        static let cell: CGFloat = 5
+        /// The rows measured: enough to know a column by.
+        static let sampled = 200
+
+        let names: [String]
+        let given: [JSON]
+        let natural: [CGFloat]
+        let least: [CGFloat]
+
+        init(columns: [String], rows given: [JSON]) {
+            names = columns
+            self.given = given
+            let font = NSFont.preferredFont(forTextStyle: .body)
+            func wide(_ text: String, _ font: NSFont) -> CGFloat {
+                // (a long text wraps whatever its column: its whole length says nothing more)
+                let line = text.prefix(400).split(whereSeparator: \.isNewline).max { $0.count < $1.count } ?? ""
+                return ceil((String(line) as NSString).size(withAttributes: [.font: font]).width)
+            }
+            let cells = given.prefix(Self.sampled).map { row in
+                let cells = row.array ?? []
+                // (a cell shown by a view of its own: a card's width)
+                return columns.indices.map { i in cells[safe: i].map { $0["pane"] != nil ? 320 : wide(TableOrder.text($0), font) } ?? 0 }
+            }
+            let heads = columns.map { wide($0, .preferredFont(forTextStyle: .subheadline)) + 14 }
+            let held = columns.indices.map { i in cells.map { $0[i] }.max() ?? 0 }
+            natural = zip(heads, held).map { max($0, $1) + Self.cell }
+            // a word or two of a short column, a few of one that holds sentences
+            least = zip(heads, held).map { max($0, $1 > 240 ? 140 : 90) + Self.cell }
+        }
+
+        /// The columns' widths in `room`, those a reader set as they were left -> nil
+        /// where the columns do not fit side by side.
+        func widths(in room: CGFloat) -> [CGFloat]? {
+            let set = Remembered.widths(names)
+            let room = room - Self.sides - Self.between * CGFloat(names.count)
+            if set.isEmpty { return Widths.columns(natural: natural, least: least, room: room) }
+            let wish = names.indices.map { set[names[$0]] ?? natural[$0] }
+            let least = names.indices.map { set[names[$0]] ?? least[$0] }
+            return Widths.columns(natural: wish, least: least, room: room)
+                ?? Widths.columns(natural: natural, least: self.least, room: room)
+        }
+
+        /// How tall the table is drawn in a page: its heading and its rows, up to a
+        /// screenful, then it scrolls on its own.
+        @MainActor
+        func height(_ widths: [CGFloat], ctx: PaneContext) -> CGFloat {
+            var tall: CGFloat = 42
+            for row in given where tall < 520 { tall += MacTable.height(of: row, widths, ctx: ctx) + MacTable.gap }
+            return min(tall, 520)
+        }
+    }
+
+    /// The room between two rows.
+    static let gap: CGFloat = 2
+
+    /// How tall a row is in columns of some widths: as its fullest cell wraps, three
+    /// lines at most; a cell shown by a view of its own, as tall as the view.
+    @MainActor
+    static func height(of row: JSON, _ widths: [CGFloat], ctx: PaneContext) -> CGFloat {
+        let font = NSFont.preferredFont(forTextStyle: .body)
+        let line = ceil(font.ascender - font.descender + font.leading)
+        var tall = line
+        for (cell, width) in zip(row.array ?? [], widths) {
+            let room = max(1, width - Sizes.cell)
+            if cell["pane"] != nil {
+                let view = NSHostingController(rootView: Cell(cell: cell, ctx: ctx))
+                tall = max(tall, view.sizeThatFits(in: CGSize(width: room, height: .greatestFiniteMagnitude)).height)
+            } else {
+                // (no more of it than three lines could show)
+                let text = String(TableOrder.text(cell).prefix(1200)) as NSString
+                let box = text.boundingRect(
+                    with: CGSize(width: room, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin],
+                    attributes: [.font: font])
+                tall = max(tall, min(3, (box.height / line).rounded()) * line)
+            }
+        }
+        return ceil(tall) + 6
+    }
+
+    /// The widths a reader gave a table's columns, by the set of columns it has.
+    enum Remembered {
+        private static func key(_ names: [String]) -> String { "moldable-columns:" + names.joined(separator: "\u{1F}") }
+        static func widths(_ names: [String]) -> [String: CGFloat] {
+            (UserDefaults.standard.dictionary(forKey: key(names)) as? [String: Double] ?? [:]).mapValues { CGFloat($0) }
+        }
+        static func set(_ width: CGFloat, of name: String, in names: [String]) {
+            var all = widths(names).mapValues(Double.init)
+            all[name] = Double(width)
+            UserDefaults.standard.set(all, forKey: key(names))
+        }
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -34,8 +129,9 @@ struct MacTable: NSViewRepresentable {
         let table = OpenTable()
         table.style = .inset
         table.usesAlternatingRowBackgroundColors = true
-        table.usesAutomaticRowHeights = true
-        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.usesAutomaticRowHeights = false  // (a hosted view is measured as one line: `height(of:)`)
+        table.intercellSpacing = NSSize(width: Sizes.between, height: Self.gap)
+        table.columnAutoresizingStyle = .noColumnAutoresizing
         table.allowsColumnReordering = true
         table.allowsColumnResizing = true
         table.allowsMultipleSelection = false
@@ -56,6 +152,7 @@ struct MacTable: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.update(columns: columns.map(\.text), rows: rows, order: order, ctx: ctx)
+        context.coordinator.size(widths)
     }
 
     @MainActor
@@ -66,6 +163,7 @@ struct MacTable: NSViewRepresentable {
         var shown: [JSON] = []
         var ctx: PaneContext?
         var order: TableOrder?
+        private var sizing = false
 
         func update(columns: [String], rows: [JSON], order: TableOrder?, ctx: PaneContext) {
             self.ctx = ctx
@@ -77,14 +175,11 @@ struct MacTable: NSViewRepresentable {
                 for (i, name) in columns.enumerated() {
                     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c\(i)"))
                     column.title = name
-                    column.minWidth = 60
+                    column.minWidth = 40
                     // the document's order: a heading clicked is its command (`didClick`)
                     if order == nil { column.sortDescriptorPrototype = NSSortDescriptor(key: "\(i)", ascending: true) }
                     table.addTableColumn(column)
                 }
-                // each set of columns remembers its widths and order
-                table.autosaveName = "moldable-table:" + columns.joined(separator: "\u{1F}")
-                table.autosaveTableColumns = true
             }
             self.order = order
             given = rows
@@ -101,6 +196,41 @@ struct MacTable: NSViewRepresentable {
             } else {
                 sort()
             }
+        }
+
+        /// The columns as wide as they are worked out to be (not while a reader drags one).
+        func size(_ widths: [CGFloat]) {
+            guard let table, table.headerView?.resizedColumn ?? -1 < 0 else { return }
+            sizing = true
+            var changed = false
+            defer {
+                sizing = false
+                // (a row is as tall as its cells wrap: asked again where a column changed)
+                if changed { table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows)) }
+            }
+            for column in table.tableColumns {
+                if let at = Int(column.identifier.rawValue.dropFirst()), let width = widths[safe: at], abs(column.width - width) > 0.5 {
+                    column.width = width
+                    changed = true
+                }
+            }
+        }
+
+        /// A column a reader made wider or narrower: so it stays, for tables of these columns.
+        func tableViewColumnDidResize(_ notification: Notification) {
+            guard !sizing, let table, table.headerView?.resizedColumn ?? -1 >= 0,
+                let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn
+            else { return }
+            Remembered.set(column.width, of: column.title, in: names)
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows))
+        }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            guard let ctx, let row = shown[safe: row] else { return 22 }
+            let widths = names.indices.map { i in
+                tableView.tableColumns.first { $0.identifier.rawValue == "c\(i)" }?.width ?? 100
+            }
+            return MacTable.height(of: row, widths, ctx: ctx)
         }
 
         /// A heading clicked in a table the document sorts: that column's gadget.

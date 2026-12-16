@@ -214,7 +214,7 @@ struct ImportPane: View {
     @ViewBuilder
     private func mapping(_ file: String) -> some View {
         let count = pane["count"]?.number.map { Int($0) } ?? 0
-        Text("\(file) · \(count) row\(count == 1 ? "" : "s")").font(.callout.monospaced()).textSelection(.enabled)
+        Text("\(file) · \(count) row\(count == 1 ? "" : "s")").font(.callout.monospaced()).selectableText()
         ForEach(Array((pane["head"]?.array ?? []).enumerated()), id: \.offset) { _, field in
             LabeledContent(Gadget(field).label ?? "") { GadgetView(field, ctx: ctx) }
         }

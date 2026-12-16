@@ -188,7 +188,8 @@ struct ViewFigure<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            head
+            // (a view with no title has no heading, as on the web: its source's name is not one)
+            if pane["title"]?.string != nil || pane["slots"]?.array?.isEmpty == false { head }
             Group {
                 if let waiting = pane["waiting"]?.array {
                     Text("waiting for \(waiting.map(\.text).joined(separator: ", "))").foregroundStyle(.secondary)
@@ -202,18 +203,17 @@ struct ViewFigure<Content: View>: View {
             // the query, where there is one (a source still waiting has none yet)
             if let query = pane["source"]?["query"]?.string, !query.isEmpty, query != "nil" {
                 Text(query).font(.caption2.monospaced()).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.tail)
-                    .textSelection(.enabled)
+                    .selectableText()
             }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
     }
 
-    /// Its heading: its title (else its source), and the slots its source reads.
+    /// Its heading: its title, where it has one, and the slots its source reads.
     private var head: some View {
         HStack(spacing: 6) {
-            Text(pane["title"]?.string ?? pane["source"]?["name"]?.string ?? pane.tag)
-                .font(.headline)
+            if let title = pane["title"]?.string { Text(title).font(.headline) }
             ForEach(Array((pane["slots"]?.array ?? []).enumerated()), id: \.offset) { _, slot in
                 Text("\(slot["slot"]?.string ?? ""): \(slot["title"]?.string ?? slot["value"]?.text ?? "—")")
                     .font(.caption).foregroundStyle(.secondary)
@@ -307,9 +307,22 @@ struct ListPane: View {
 struct StatPane: View {
     let pane: JSON
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(pane["value"].map { $0.isNull ? "—" : $0.text } ?? "—").font(.largeTitle.weight(.semibold).monospacedDigit())
-            if let label = pane["label"]?.string { Text(label).foregroundStyle(.secondary) }
+        // never a letter to a line: smaller, and over its label, where there is little room
+        let value = Text(pane["value"].map { $0.isNull ? "—" : $0.text } ?? "—").monospacedDigit().lineLimit(1)
+        let label = pane["label"]?.string.map { Text($0).foregroundStyle(.secondary).lineLimit(1) }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                value.font(.largeTitle.weight(.semibold))
+                label
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                value.font(.title2.weight(.semibold))
+                label
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                value.font(.title3.weight(.semibold)).minimumScaleFactor(0.75).truncationMode(.tail)
+                label?.font(.caption)
+            }
         }
     }
 }
@@ -340,7 +353,9 @@ struct ValuePane: View {
 /// right, as tall as the window, each scrolling on its own under its name and tabs; the
 /// object opened in the next column shown chosen in this one; what is opened brought
 /// into view. Each column is closed with the command it carries (which closes what it
-/// led to as well). On a phone a column is the screen's width, and the columns snap.
+/// led to as well). The columns share the room there is, within reason, and the line at
+/// a column's right edge makes it wider or narrower (`PaneEdge`), remembered for the
+/// kind of thing it shows. On a phone a column is the screen's width, and the columns snap.
 struct ColumnsPane: View {
     let pane: JSON
     let ctx: PaneContext
@@ -353,7 +368,12 @@ struct ColumnsPane: View {
     let compact = false
     #endif
     /// A column's width, grown with the text size.
-    @ScaledMetric(relativeTo: .body) private var columnWidth: CGFloat = 340
+    @ScaledMetric(relativeTo: .body) private var least: CGFloat = 340
+    @ScaledMetric(relativeTo: .body) private var most: CGFloat = 608
+    /// The widths a reader gave columns, by what they show.
+    @AppStorage("moldable-pane-widths") private var sized = PaneWidths()
+    /// How wide the browser is.
+    @State private var room: CGFloat = 0
     /// The column scrolled to (by its place on the path).
     @State private var shown: Int?
 
@@ -381,6 +401,14 @@ struct ColumnsPane: View {
         return c
     }
 
+    /// What a column shows, as its width is remembered by: its object's type.
+    private func kind(_ p: JSON) -> String { p["type"]?.string ?? "entity" }
+
+    private func widths(_ panes: [JSON], in room: CGFloat) -> [CGFloat] {
+        // (each column's edge takes nine points of it)
+        Widths.panes(set: panes.map { sized.byKind[kind($0)] }, room: room - 9 * CGFloat(panes.count), least: least, most: most)
+    }
+
     private func browser(_ panes: [JSON]) -> some View {
         let path = panes.map { object($0) ?? "" }
         return ScrollView(.horizontal) {
@@ -390,8 +418,12 @@ struct ColumnsPane: View {
                         InspectedObject(inspecting: p, ctx: column(i, of: panes), scrolls: true, close: p["close"])
                             .id(object(p))
                             // never wider than the browser: one column at a time where there is room for no more
-                            .containerRelativeFrame(.horizontal) { width, _ in compact ? width : min(columnWidth, width) }
-                        if i < panes.count - 1 { Divider() }
+                            .containerRelativeFrame(.horizontal) { width, _ in compact ? width : widths(panes, in: width)[i] }
+                        if compact {
+                            if i < panes.count - 1 { Divider() }
+                        } else {
+                            PaneEdge(width: widths(panes, in: room)[i], least: 220) { sized.byKind[kind(p)] = $0 }
+                        }
                     }
                     .id(i)
                 }
@@ -400,6 +432,7 @@ struct ColumnsPane: View {
         }
         // the newest column in view: on arrival, and whenever the path changes
         .scrollPosition(id: $shown, anchor: .trailing)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0 }
         .scrollTargetBehavior(.viewAligned)
         .modifier(OpensAtTrailingEdge())
         .scrollIndicators(.visible)

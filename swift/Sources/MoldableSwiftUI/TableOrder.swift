@@ -86,6 +86,8 @@ struct TablePane: View {
     let ctx: PaneContext
     /// How a table with no order of the document's is sorted here: by a heading.
     @State private var local: TableOrder.Local?
+    /// How wide it is drawn.
+    @State private var room: CGFloat?
 
     var body: some View {
         let columns = pane["columns"]?.array ?? []
@@ -98,9 +100,19 @@ struct TablePane: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 #if os(macOS)
-                // AppKit's table: sorted, resized, typed into, dragged from
-                MacTable(columns: columns, rows: given, order: order, ctx: ctx)
-                    .frame(height: MacTable.height(rows: given.count))
+                // AppKit's table (sorted, resized, typed into, dragged from), its columns as
+                // wide as what they hold; stacked rows where they do not fit side by side
+                let sizes = MacTable.Sizes(columns: columns.map(\.text), rows: given)
+                Group {
+                    if let widths = sizes.widths(in: room ?? .infinity) {
+                        MacTable(columns: columns, rows: given, order: order, ctx: ctx, widths: widths)
+                            .frame(height: sizes.height(widths, ctx: ctx))
+                    } else {
+                        cards(columns, order == nil ? TableOrder.sorted(given, by: local) : given, order)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { room = $0 }
                 #else
                 let rows = order == nil ? TableOrder.sorted(given, by: local) : given
                 // a grid where the box is wide enough for it; else a card per row (a phone)

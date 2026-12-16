@@ -177,6 +177,13 @@ public final class FrameManager {
     public func draws(_ tag: String) -> Bool { makers[tag] != nil }
 
     public func view(for pane: JSON, in ctx: PaneContext) -> AnyView {
+        // what a view drew of an object presents it, all of it ("presents", the innermost first)
+        (pane["presents"]?.array ?? []).filter(\.isPresentation).reduce(drawn(pane, in: ctx)) {
+            AnyView($0.modifier(Region(presentation: $1, ctx: ctx)))
+        }
+    }
+
+    private func drawn(_ pane: JSON, in ctx: PaneContext) -> AnyView {
         // a behaviour asks the browser's script for what it adds: a port has no script,
         // and draws what the behaviour stands for, if anything, itself
         if pane.kind == "behaviour" || pane["hidden"]?.bool == true { return AnyView(EmptyView()) }
