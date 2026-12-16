@@ -76,6 +76,28 @@ final class CoreRoomTests: XCTestCase {
         XCTAssertTrue(thread.isFinished)
     }
 
+    /// What frees a large heap is the core's thread, not whoever let go of it last.
+    func testACoreIsLetGoOfOnItsOwnThread() async throws {
+        final class Kept: Sendable {
+            let freed: @Sendable (String) -> Void
+            init(_ freed: @escaping @Sendable (String) -> Void) { self.freed = freed }
+            deinit { freed(Thread.current.name ?? "") }
+        }
+        let freedOn = OSAllocatedUnfairLock<String?>(initialState: nil)
+        do {
+            let room: CoreRoom = {
+                let kept = Kept { name in freedOn.withLock { $0 = name } }
+                // (held by what its host answers)
+                let core = Core()
+                core.provide("kept") { _ in withExtendedLifetime(kept) { nil } }
+                return CoreRoom(core)
+            }()
+            _ = try await room.ask { try $0.parseAddress("/a") }
+        }
+        for _ in 0..<200 where freedOn.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(freedOn.withLock { $0 }, "co.fwoar.moldable.core")
+    }
+
     private struct UncheckedThread: @unchecked Sendable { let thread: Thread }
 
     /// The main actor is free while the core works.

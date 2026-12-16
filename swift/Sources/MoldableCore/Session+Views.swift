@@ -6,7 +6,9 @@ extension Session {
     /// The UI shown, as a view in it is asked for; nil where no document is shown.
     public var drawnUI: DrawnUI? {
         guard case .document(let d) = displayed, let tree = d.tree else { return nil }
-        return DrawnUI(name: d.name, tree: tree, offline: d.offline)
+        var drawn = DrawnUI(name: d.name, tree: tree, offline: d.offline)
+        drawn.graph = d.graph
+        return drawn
     }
 
     /// Which drawing is shown: another whenever a tree is shown in place of the last (a
@@ -26,7 +28,10 @@ extension Session {
     public func view(_ entry: JSON, in drawn: DrawnUI? = nil) async throws -> JSON? {
         guard let ui = drawn ?? drawnUI else { return nil }
         let told = ui.json()
-        let asked = try await room.ask { try $0.viewAsked(in: told, entry) }
+        // (made where drawings are, so no tap waits for it; asked and answered of the same
+        // core, which holds the components the answer names)
+        let drawer = ui.graph ?? graph
+        let asked = try await drawer.ask { try $0.viewAsked(in: told, entry) }
         let shown = drawn == nil ? drawing : nil
         if asked["view"] != nil { return await took(asked, of: ui, drawing: shown) }
         guard let request = asked["request"] else { return await took(try await fromCopy(entry, in: ui), of: ui, drawing: shown) }
@@ -34,26 +39,33 @@ extension Session {
             let answer = try await transport.view(request)
             // what came with it for the copy (the wiki's texts), as with a tree
             keep(ui.name, PaneTree(.object((answer.object ?? [:]).filter { ["texts", "like"].contains($0.key) })))
-            return await took(try await room.ask { try $0.viewAnswered(in: told, entry, answer) }, of: ui, drawing: shown)
+            return await took(try await drawer.ask { try $0.viewAnswered(in: told, entry, answer) }, of: ui, drawing: shown)
         } catch let refused as HTTPTransport.Refused {
             throw refused
         } catch {
             try Task.checkCancellation()
-            var source = ui.source
-            if source == nil { source = await kept(source: ui.name) }
-            guard await readied(), source != nil else { throw error }
+            guard await source(of: ui) != nil, await core(drawing: ui) != nil else { throw error }
             return await took(try await fromCopy(entry, in: ui), of: ui, drawing: shown)
         }
     }
 
     /// The view made by the core, over the copy of the graph.
     private func fromCopy(_ entry: JSON, in ui: DrawnUI) async throws -> JSON {
-        var source = ui.source
-        if source == nil { source = await kept(source: ui.name) }
-        guard let source else {
+        guard let graph = await core(drawing: ui), let source = await source(of: ui) else {
             throw Core.Failure(description: "this view is not in the offline copy")
         }
-        return try await room.ask { try $0.viewDrawn(in: ui.json(withSource: source), entry) }
+        return try await graph.ask { try $0.viewDrawn(in: ui.json(withSource: source), entry) }
+    }
+
+    private func source(of ui: DrawnUI) async -> String? {
+        if let source = ui.source { return source }
+        return await kept(source: ui.name)
+    }
+
+    /// The core with the graph a UI is drawn over: the one that drew it, else the copy's now.
+    func core(drawing ui: DrawnUI) async -> CoreRoom? {
+        if let graph = ui.graph { return graph }
+        return await readied()
     }
 
     /// A view made: its pane, and — in the UI shown — what its gestures and gadgets run
@@ -77,8 +89,8 @@ extension Session {
     private func answerView(_ objects: [String], of ui: DrawnUI, drawing mine: Int) async {
         var said = ui.offline ? nil : try? await transport.applicable(name: ui.name, objects: objects, state: ui.state)
         guard mine == drawing else { return }
-        if said?.object == nil, await readied(), let source = ui.source {
-            said = try? await room.ask { try $0.applicable(source: source, objects: objects, state: ui.state) }
+        if said?.object == nil, let graph = await core(drawing: ui), let source = ui.source {
+            said = try? await graph.ask { try $0.applicable(source: source, objects: objects, state: ui.state) }
             guard mine == drawing else { return }
         }
         guard let said, said.object != nil, case .document(let now) = displayed, now.viewsTested.answers(with: said) != now.viewsTested

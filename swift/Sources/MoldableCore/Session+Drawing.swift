@@ -65,15 +65,14 @@ extension Session {
         var asked = asked
         if let atHand {
             if !atHand.sameDrawing(as: tree), case .document(let now) = displayed {
-                asked = await shown(name: name, tree, offline: false, scroll: now.scroll, drawing: mine)
+                asked = await shown(name: name, tree, scroll: now.scroll, drawing: mine)
             }
         } else {
             asked = await shown(
-                name: name, tree, offline: false, scroll: came.scroll, arriving: came.arriving, fresh: came.fresh, drawing: mine)
+                name: name, tree, scroll: came.scroll, arriving: came.arriving, fresh: came.fresh, drawing: mine)
         }
         guard mine == generation else { return }
         if atHand == nil { logDrawn(name, state, fetch: fetched, since: came.start) }
-        takeUp()
         if came.arriving { ahead.begin(from: tree, shown: Ahead.key(name, state), in: self) }
         // the tree is shown: what its gestures run is asked for without anything waiting on it
         answering = Task { [weak self] in await self?.answer(name: name, asked, drawing: mine) }
@@ -120,11 +119,13 @@ extension Session {
         }
     }
 
-    /// The tested translators answered by the core, over the copy of the graph.
+    /// The tested translators answered by the core, over the copy of the graph: the one that
+    /// drew the tree shown, where one did.
     private func tested(fromCopy objects: [String], drawing mine: Int) async {
-        guard mine == generation, !objects.isEmpty, hasGraph, let source = tree?.source else { return }
+        guard mine == generation, !objects.isEmpty, let source = tree?.source, let ui = drawnUI, let graph = await core(drawing: ui)
+        else { return }
         let state = state
-        guard let said = try? await room.ask({ try $0.applicable(source: source, objects: objects, state: state) }),
+        guard mine == generation, let said = try? await graph.ask({ try $0.applicable(source: source, objects: objects, state: state) }),
             mine == generation
         else { return }
         await tested(said, drawing: mine)
@@ -153,7 +154,7 @@ extension Session {
         guard let atHand = ahead.take(name: name, state: state) else { return nil }
         let mine = generation
         // (its tested translators are answered once the server has been asked for the tree)
-        await shown(name: name, atHand, offline: false, scroll: scroll, arriving: true, fresh: fresh, drawing: mine)
+        await shown(name: name, atHand, scroll: scroll, arriving: true, fresh: fresh, drawing: mine)
         guard mine == generation else { return nil }
         loading = false
         arriving = false
@@ -167,19 +168,19 @@ extension Session {
         name: String, state: JSON, scroll: ScreenScrollState, since start: ContinuousClock.Instant, after error: Error
     ) async {
         let mine = generation
-        let readied = await readied()
+        let graph = await readied()
         guard mine == generation else { return }
-        let source = readied ? await kept(source: name) : nil
+        let source = graph == nil ? nil : await kept(source: name)
         guard mine == generation else { return }
-        guard let source else {
+        guard let graph, let source else {
             notice = "Couldn't show this. \(plainly(error))"
             return
         }
         do {
-            var tree = try await room.ask { try $0.panes(source: source, state: state) }
+            var tree = try await graph.ask { try $0.panes(source: source, state: state) }
             guard mine == generation else { return }
             tree.source = source
-            let asked = await shown(name: name, tree, offline: true, scroll: scroll, arriving: arriving, drawing: mine)
+            let asked = await shown(name: name, tree, from: graph, scroll: scroll, arriving: arriving, drawing: mine)
             guard mine == generation else { return }
             logDrawn(name, state, fetch: nil, since: start)
             notice = offlineNotice(error)
@@ -199,10 +200,11 @@ extension Session {
     /// A tree to show: its state taken -> the objects its tested translators are still
     /// to be answered for (`answer`, `tested(fromCopy:)`). Until they are, the same UI
     /// drawn again keeps the answers it had (most of its objects are the same ones);
-    /// another UI's has none, and its tested translators do not apply yet.
+    /// another UI's has none, and its tested translators do not apply yet. `graph`: the core
+    /// that drew it from the copy, nil where the server did.
     @discardableResult
     private func shown(
-        name: String, _ tree: PaneTree, offline: Bool, scroll: ScreenScrollState, arriving: Bool = false, fresh: Bool = false,
+        name: String, _ tree: PaneTree, from graph: CoreRoom? = nil, scroll: ScreenScrollState, arriving: Bool = false, fresh: Bool = false,
         drawing mine: Int
     ) async -> [String] {
         let asked = unanswered(tree)
@@ -210,9 +212,10 @@ extension Session {
         // (what was said of its commands is not kept: that was of another state, and
         // this tree came with the answer for its own)
         if !asked.isEmpty, case .document(let before) = displayed, before.name == name { nextTested = before.tested }
-        let next = DisplayedScreen.document(
-            DisplayedScreen.Document(
-                name: name, state: tree.state, tree: tree, offline: offline, tested: nextTested, scroll: scroll))
+        var document = DisplayedScreen.Document(
+            name: name, state: tree.state, tree: tree, offline: graph != nil, tested: nextTested, scroll: scroll)
+        document.graph = graph
+        let next = DisplayedScreen.document(document)
         let clearing = fresh ? await startingClears(tree) : nil
         await once(while: mine == generation) {
             ($0.displayed, $0.arriving) = (next, arriving)

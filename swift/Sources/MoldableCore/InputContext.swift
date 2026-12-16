@@ -384,10 +384,10 @@ extension Session {
         } catch {
             // (the core is given the document itself — the one shown, as it was drawn or
             // as the copy keeps it — and reads its types from it, as the server does)
-            if await readied() {
+            if let graph = await readied() {
                 var source = tree?.source
                 if source == nil, let shown = self.name { source = await kept(source: shown) }
-                view = try? await room.ask { [asked, source] in
+                view = try? await graph.ask { [asked, source] in
                     try $0.acceptPanes(command: name, supplied: supplied, asking: asked, source: source)
                 }
             }

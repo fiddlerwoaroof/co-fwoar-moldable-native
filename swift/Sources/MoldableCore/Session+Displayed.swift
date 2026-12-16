@@ -37,6 +37,9 @@ public struct DrawnUI: Sendable, Equatable {
     public let source: String?
     /// Drawn by the core, from the copy.
     public let offline: Bool
+    /// The core that drew it then, where that is known: what is asked of it is asked over
+    /// the graph it was drawn over, though a newer one has been taken up since.
+    var graph: CoreRoom?
 
     public init(name: String, tree: PaneTree, offline: Bool = false) {
         self.name = name
@@ -122,6 +125,9 @@ public enum DisplayedScreen {
         public var state: JSON
         public var tree: PaneTree?
         public var offline: Bool
+        /// The core that drew it from the copy, and nothing another graph says is mixed with
+        /// it while it is shown; nil where the server drew it.
+        var graph: CoreRoom?
         public var tested: JSON
         /// Which commands that say `:when` apply in the state shown ({name true}), as the
         /// server said when it was asked with that state; nil until it has (the tree's

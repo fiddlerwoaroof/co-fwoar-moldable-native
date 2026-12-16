@@ -241,10 +241,17 @@ extension Session {
 extension Session {
     /// What the application's core offers beyond the framework's own (`Core.offered`: the
     /// wiki's, where a query is explored) -> its answer, or nil; what went wrong is thrown
-    /// (missing host data, such as `namespaces.json`). Asked once the copy kept has been
-    /// taken up: an answer may come from it. For a drawing: `said`.
+    /// (missing host data, such as `namespaces.json`). Asked of the core that has no graph,
+    /// so it waits for no drawing. For a drawing: `said`.
     public func offered(_ name: String, _ args: [String]) async throws -> String? {
-        _ = await readied()
-        return try await room.ask { try $0.offered(name, args) }
+        try await room.ask { try $0.offered(name, args) }
+    }
+
+    /// The same for what is answered from the graph (what is near a page): asked of the core
+    /// that has the copy's, which takes it up if it has not; where none is kept, of the one
+    /// that has none, which says what it can.
+    public func offeredByGraph(_ name: String, _ args: [String]) async throws -> String? {
+        let core = await readied() ?? room
+        return try await core.ask { try $0.offered(name, args) }
     }
 }

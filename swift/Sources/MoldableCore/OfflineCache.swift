@@ -95,6 +95,32 @@ public final class OfflineCache: Sendable {
     public var snapshot: String? { read("graph.json").map { String(decoding: $0, as: UTF8.self) } }
     public func saveSnapshot(_ text: String) throws { try write("graph.json", Data(text.utf8)) }
 
+    /// What a core draws from, as the copy keeps it: the graph, the version it was sent as
+    /// (nil where none was given with it) and the components.
+    struct Copy: Sendable {
+        let snapshot: String
+        let version: String?
+        let library: [String: String]
+    }
+
+    /// What is kept, for a core that may hold it already.
+    enum Kept: Sendable {
+        case none
+        case same
+        case changed(Copy)
+    }
+
+    /// What is kept, unless it is what a core has `loaded`: a graph kept with no version is
+    /// never known to be the same. (Asked for on the cache's queue, `ask`, where a copy being
+    /// written is written whole first.)
+    func copy(unless loaded: Session.Loaded?) -> Kept {
+        guard hasSnapshot else { return .none }
+        let (version, library) = (snapshotVersion, library ?? [:])
+        if let loaded, let version, loaded.version == version, loaded.library == library { return .same }
+        guard let snapshot else { return .none }
+        return .changed(Copy(snapshot: snapshot, version: version, library: library))
+    }
+
     /// Whether there is a snapshot (without reading it).
     var hasSnapshot: Bool { FileManager.default.fileExists(atPath: url("graph.json").path) }
 
