@@ -34,11 +34,11 @@ public extension Session {
         setLive(live, left.map(\.name).joined(separator: "\n"))
     }
 
-    /// A UI arrived at afresh (not the one shown, drawn again): each view in it that
-    /// accepts its command where it stands starts empty — what of it is cleared is the
-    /// core's decision (`acceptedClears`, "shown"), over the acceptors and fields its
-    /// buttons name (`clears`) — and what files views no longer drawn held is let go of.
-    func clearShown(_ tree: PaneTree) {
+    /// What is cleared as a UI is arrived at afresh (not the one shown, drawn again): each
+    /// view in it that accepts its command where it stands starts empty — what of it is
+    /// cleared is the core's decision (`acceptedClears`, "shown"), over the acceptors and
+    /// fields its buttons name (`clears`).
+    internal func startingClears(_ tree: PaneTree) async -> Clearing {
         var clears: [String] = []
         func walk(_ node: JSON) {
             switch node {
@@ -50,9 +50,14 @@ public extension Session {
             }
         }
         tree.root.map(walk)
-        let held = heldFiles.mapValues { $0.map(\.name) }
-        cleared(try? core.acceptedClears(outcome: "shown", clears: clears, held: held), given: heldFiles)
-        forgetHeldFiles()
+        return await clearing("shown", clears, given: heldFiles)
+    }
+
+    private func clearing(_ outcome: String, _ clears: [String], given: [String: [HeldFile]]) async -> Clearing {
+        let held = given.mapValues { $0.map(\.name) }
+        let typed = live
+        let said = try? await room.ask { try $0.acceptedClears(outcome: outcome, clears: clears, held: held) }
+        return Clearing(said: said, given: given, typed: typed)
     }
 
     /// Let go of what every files view holds.
@@ -69,30 +74,34 @@ public extension Session {
     /// live names of its acceptors and fields) held as it began and what was typed;
     /// otherwise nothing.
     func run(_ command: JSON, acceptedAt reads: [String: String], clears: [String] = []) async {
-        guard let table = await tableInForce() else { return }
         acceptances += 1
         let mine = Accepted(id: acceptances, reads: reads)
         var given: [String: [HeldFile]] = [:]
         for live in Set(clears) { if let files = heldFiles[live], !files.isEmpty { given[live] = files } }
-        accepted = mine
-        let ran = await run(command, given: ["moldable/accepted": true], table: table, fromAddress: false)
+        let typed = live
+        // (known from when its turn comes: one accepted before it has its own effects first)
+        let ran = await run { _ in
+            accepted = mine
+            return Issued(command: command, given: ["moldable/accepted": true])
+        }
         if accepted == mine { accepted = nil }
         let refused = refusals.remove(mine.id) != nil
         let outcome = ran && !refused && asking == nil ? "done" : "not done"
-        cleared(
-            try? core.acceptedClears(outcome: outcome, clears: clears, held: given.mapValues { $0.map(\.name) }),
-            given: given)
+        var clearing = await clearing(outcome, clears, given: given)
+        clearing.typed = typed
+        clear(clearing)
     }
 
-    /// Do what the core said to clear: let go of the files it names (of those `given`: what
+    /// Do what the core said to clear: let go of the files it names (of those given: what
     /// was chosen since stays), and empty the values of the rest (one a files view holds
-    /// files under again is left to say them).
-    private func cleared(_ said: JSON?, given: [String: [HeldFile]]) {
-        for (live, names) in said?["release"]?.object ?? [:] {
+    /// files under again is left to say them, and what was typed since it was sent stays).
+    internal func clear(_ clearing: Clearing) {
+        for (live, names) in clearing.said?["release"]?.object ?? [:] {
             let named = Set((names.array ?? []).compactMap(\.string))
-            releaseFiles(live, sent: (given[live] ?? []).filter { named.contains($0.name) })
+            releaseFiles(live, sent: (clearing.given[live] ?? []).filter { named.contains($0.name) })
         }
-        for live in (said?["clear"]?.array ?? []).compactMap(\.string) where heldFiles[live] == nil {
+        for live in (clearing.said?["clear"]?.array ?? []).compactMap(\.string)
+        where heldFiles[live] == nil && held(live) == clearing.typed[live] {
             setLive(live, "")
         }
     }
@@ -110,4 +119,11 @@ public extension Session {
 public struct Accepted: Equatable, Sendable {
     public let id: Int
     public let reads: [String: String]
+}
+
+/// What is to be cleared, as the core said: of the files given and what was typed then.
+struct Clearing {
+    let said: JSON?
+    let given: [String: [HeldFile]]
+    var typed: [String: String]
 }

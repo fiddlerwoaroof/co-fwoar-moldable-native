@@ -73,6 +73,36 @@ public extension Session {
         if said.rows != rows { said.rows = rows }
     }
 
+    /// What a grid holds as its boxes have it, kept under the name it provides it by as it
+    /// is written, which is the core's to say (`Core.gridValue`): done before anything
+    /// issued after it reads it (`inTurn`).
+    func setLive(_ name: String, columns: JSON, rows: [[String]]) {
+        writing += 1
+        Task {
+            await inTurn {
+                defer { writing -= 1 }
+                if let written = try? await room.ask({ try $0.gridValue(columns: columns, rows: rows) }) { setLive(name, written) }
+            }
+        }
+    }
+
+    /// What is read of what gadgets hold is read once the grids changed before are written:
+    /// now, where none is on its way.
+    func whenWritten(_ read: @escaping @MainActor () -> Void) {
+        guard writing > 0 else { return read() }
+        Task {
+            await written()
+            read()
+        }
+    }
+
+    internal func written() async {
+        while writing > 0 {
+            await inTurn {}
+            await Task.yield()  // (one whose turn has not been asked for yet)
+        }
+    }
+
     /// The one value said of a live source — what a gadget holds under the name — as
     /// text, or nil where nothing is said of it.
     func held(_ name: String) -> String? { published(name)?.first?.first?.string }

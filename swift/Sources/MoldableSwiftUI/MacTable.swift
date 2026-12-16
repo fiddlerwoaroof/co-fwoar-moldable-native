@@ -149,6 +149,7 @@ struct MacTable: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
             guard let object = object(row) else { return nil }
+            ctx?.session.dragBegan(object)
             let item = NSPasteboardItem()
             item.setString(object.serialized, forType: presentationPasteboardType)
             item.setString(object.presentationTitle, forType: .string)

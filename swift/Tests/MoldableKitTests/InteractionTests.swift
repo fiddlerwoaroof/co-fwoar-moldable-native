@@ -39,8 +39,14 @@ final class InteractionTests: XCTestCase {
         // and it is what the core says of each, asked one at a time
         let (table, tested) = (try XCTUnwrap(s.commandTable), s.applying)
         for p in found.presentations {
-            XCTAssertEqual(s.answer(for: p).select, try s.core.gesture(table: table, tested: tested, on: p, "select"))
-            XCTAssertEqual(s.answer(for: p).menu, try s.core.menu(table: table, tested: tested, on: p, words: s.gestureWords))
+            let alone = try await s.room.ask {
+                (
+                    try $0.gesture(table: table, tested: tested, on: p, "select"),
+                    try $0.menu(table: table, tested: tested, on: p, words: Session.platformWords)
+                )
+            }
+            XCTAssertEqual(s.answer(for: p).select, alone.0)
+            XCTAssertEqual(s.answer(for: p).menu, alone.1)
         }
     }
 

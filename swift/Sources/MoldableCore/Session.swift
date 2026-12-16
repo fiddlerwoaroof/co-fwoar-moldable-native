@@ -26,8 +26,7 @@ import UIKit
 @Observable
 public final class Session {
     public let transport: Transport
-    let core: Core
-    /// The core on its own thread: where the graph is loaded and trees are drawn.
+    /// The core, on its own thread: whatever is asked of it is asked here.
     let room: CoreRoom
     public let cache: OfflineCache?
     /// Whether the core holds a copy of the graph (synced, or kept from before) — or is
@@ -58,6 +57,11 @@ public final class Session {
     @ObservationIgnored var wishing = false
     @ObservationIgnored var told = 0
     @ObservationIgnored let turns = Turns()
+    /// The grids changed and not yet written (`setLive(_:columns:rows:)`).
+    @ObservationIgnored var writing = 0
+    /// What is being dragged, and what takes it (`dragBegan`).
+    @ObservationIgnored var drag: Drag?
+    @ObservationIgnored var dragging: Task<Void, Never>?
     @ObservationIgnored var settling: Task<Void, Never>?
     /// What the session could not do, said to the person (an effect this port does
     /// not do yet, an argument it cannot ask for yet, a server's refusal).
@@ -174,9 +178,8 @@ public final class Session {
     /// Say something under the UI (what the application could not do here).
     public func say(_ text: String) { notice = text }
 
-    public init(transport: Transport, core: Core, cache: OfflineCache? = nil) {
+    public init(transport: Transport, core: sending Core, cache: OfflineCache? = nil) {
         self.transport = transport
-        self.core = core
         self.room = CoreRoom(core)
         self.cache = cache
         if let cache, cache.syncedAt != nil {
@@ -290,62 +293,8 @@ extension Session {
         }
     }
 
-    /// Run a command `[name arg ...]`; an argument naming a key of `given` is what
-    /// it holds (a translator's "object": the presentation it fired on). A command the
-    /// route table has a row for is shown at its address, as the browser's address
-    /// follows it (unless it was run for an address).
-    public func run(_ command: JSON, given: [String: JSON] = [:]) async {
-        guard let table = await tableInForce() else { return }
-        await run(command, given: given, table: table, fromAddress: false)
-    }
-
-    /// -> whether the command was done: run, its effects performed (not asked for in a
-    /// sheet, not wanting an argument, not to be confirmed, not unavailable or unknown,
-    /// and the core not failing).
-    @discardableResult
-    func run(_ command: JSON, given: [String: JSON] = [:], table: JSON, fromAddress: Bool) async -> Bool {
-        // Only a command the frame's route table has a row for is routing — whatever the
-        // rows are; no command is named here: it alone begins a navigation (on a phone,
-        // what shows the page), and writes the address and the history when it ends — as
-        // a visit of its own, so an effect may say where what it shows really is
-        // (`shown(at:)`). A command with no row leaves the address, the history and the
-        // navigation as they are.
-        let route = fromAddress ? nil : routed(command, given: given, table: table)
-        if route != nil {
-            navigation += 1
-            visit = Visit(id: navigation, query: [:])
-        }
-        let mine = navigation
-        defer { if route != nil, visit?.id == mine { visit = nil } }
-        do {
-            let out = try core.run(
-                table: table, command: command, given: .object(given), state: state, tested: applying)
-            if await pending(out, command: command, given: given, fromAddress: fromAddress) { return false }
-            if let next = out["state"], case .document(var d) = displayed {
-                d.state = next
-                displayed = .document(d)
-            }
-            notice = nil
-            var shown = false
-            for effect in out["effects"]?.array ?? [] {
-                shown = await perform(effect) || shown
-            }
-            if out["changed"]?.bool == true && !shown {
-                await redraw()
-                syncStateQueryIfShown(route: route, table: table)
-            }
-            if let route, mine == navigation {
-                addressed(visit?.id == mine ? visit?.replaced ?? route.path : route.path, history: route.history)
-            }
-            return true
-        } catch {
-            notice = plainly(error)
-            return false
-        }
-    }
-
     /// An effect the core left for the host -> whether it drew a tree.
-    private func perform(_ effect: JSON) async -> Bool {
+    func perform(_ effect: JSON) async -> Bool {
         let parts = effect.array ?? []
         let what = parts.first?.string ?? ""
         let args = parts.dropFirst().map { BoundArg(json: $0) ?? .value("") }
@@ -413,24 +362,6 @@ extension Session {
         }
         notice = "not done here yet: \(what)\(arg.map { " " + ($0.title ?? $0.text) } ?? "")"
         return false
-    }
-
-    private func syncStateQueryIfShown(route: (path: String, history: String?)?, table: JSON) {
-        guard route == nil, case .document(let d) = displayed, let address else { return }
-        let currentPath = String(address.prefix { $0 != "?" && $0 != "#" })
-        let showsThisUI: Bool = {
-            if currentPath == "/ui/\(d.name)" { return true }
-            guard let frame,
-                let resolved = try? core.address(table: table, frame: frame, path: currentPath),
-                // (the address of no UI in particular shows the document that lists them)
-                (try? core.document(shownBy: resolved)) == d.name
-            else { return false }
-            return true
-        }()
-        guard showsThisUI else { return }
-        let q = stateQuery(d.state)
-        let nextPath = currentPath + (q.isEmpty ? "" : "?\(q)")
-        if nextPath != address { addressed(nextPath, history: nil) }
     }
 }
 
@@ -505,61 +436,4 @@ extension Session {
         }
     }
 
-}
-
-extension Session {
-    /// A command the route table has a row for: its address is the one shown, as the
-    /// browser's address follows it (once in the history, unless it says to replace).
-    /// What the core said a command still needs before it can run — a value asked for, an
-    /// argument wanted, a confirmation — or that there is no such command: taken up
-    /// -> whether it was (and the command is not run now).
-    fileprivate func pending(_ out: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) async -> Bool {
-        if let asking = out["asking"] {
-            await ask(asking, command: command, given: given, fromAddress: fromAddress)
-            return true
-        }
-        if let wanting = out["wanting"] {
-            await want(wanting, command: command, given: given, fromAddress: fromAddress)
-            return true
-        }
-        if let question = out["confirming"] {
-            confirming = Confirming(
-                question: question["question"]?.string ?? "", doc: question["doc"]?.string ?? "",
-                values: (question["values"]?.array ?? []).map(\.text).filter { !$0.isEmpty },
-                command: command, given: given, fromAddress: fromAddress)
-            notice = nil
-            return true
-        }
-        if let off = out["disabled"] {
-            // not run, whatever named it: said, since a gadget for it should not have been there
-            notice = "\(off["doc"]?.string ?? off["command"]?.string ?? "This"): not available here"
-            return true
-        }
-        if let unknown = out["unknown"]?.string {
-            notice = "no command \(unknown)"
-            return true
-        }
-        return false
-    }
-
-    /// The address a command is shown at by the route table, and how it goes into the
-    /// history -> nil where the table has no row for it.
-    fileprivate func routed(_ command: JSON, given: [String: JSON], table: JSON) -> (path: String, history: String?)? {
-        guard let frame,
-            let at = try? core.executed(table: table, frame: frame, command: command, given: .object(given)),
-            let path = at["path"]?.string
-        else { return nil }
-        return (path, at["history"]?.string)
-    }
-
-    /// A routed command's address written, as the browser's location is: a step in the
-    /// history unless its row says to replace.
-    func addressed(_ path: String, history: String?) {
-        if applyHistory(
-            from: historyState,
-            op: ["op": "visit", "to": .string(path), "history": history.map(JSON.string) ?? .null]) == nil
-        {
-            address = path
-        }
-    }
 }

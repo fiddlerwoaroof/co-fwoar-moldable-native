@@ -7,10 +7,10 @@ import os
 /// runs are decided by the same code as on the server and in the browser — never by
 /// Swift written beside it.
 ///
-/// Everything crosses the bridge as JSON text. The engine starts with the first call, on
-/// whichever thread makes it. One call at a time, from any thread: the long ones are made
-/// on the core's own thread (`CoreRoom`), and one made elsewhere meanwhile waits for them.
-public final class Core: @unchecked Sendable {
+/// Everything crosses the bridge as JSON text. The engine starts with the first call, on the
+/// thread that makes it. It is nobody's to share: a session's is given to its `CoreRoom`,
+/// which alone calls it, on the thread it has for it.
+public final class Core {
     public struct Failure: Error, CustomStringConvertible {
         public var description: String
     }
@@ -28,13 +28,9 @@ public final class Core: @unchecked Sendable {
     private final class Thrown { var text: String? }
 
     private let script: @Sendable () throws -> String
-    /// What is to be done before the next call (`first`).
-    private let waiting = OSAllocatedUnfairLock<[@Sendable (Core) -> Void]>(initialState: [])
     private var host: [String: Host]
     private var engine: Result<Engine, any Error>?
     private var lastTable: (table: JSON, text: String)?
-    // (recursive: what the core asks of its host is asked while it draws)
-    private let lock = NSRecursiveLock()
 
     /// The script `../build.sh` compiles, as this package carries it.
     public static func bundledScript() throws -> String {
@@ -52,33 +48,18 @@ public final class Core: @unchecked Sendable {
         self.host = host
     }
 
-    /// Have `work` done before the next call, on the thread that makes it: what is asked
-    /// after this finds it done, and nobody waits for it now (the copy of the graph, loaded
-    /// as a window opens).
-    func first(_ work: @escaping @Sendable (Core) -> Void) { waiting.withLock { $0.append(work) } }
-
-    /// Whether the copy kept was loaded (`load(kept:)`): nil where it was never asked to be.
-    private(set) var copied: Result<Bool, Failure>?
-
-    /// Load the graph and the components a copy keeps -> whether it keeps any (`copied`).
-    @discardableResult
+    /// Load the graph and the components a copy keeps -> whether it keeps any.
     func load(kept cache: OfflineCache) -> Result<Bool, Failure> {
-        let loaded = Result {
+        Result {
             guard let snapshot = cache.snapshot else { return false }
             try load(snapshot: snapshot)
             try setLibrary(cache.library ?? [:])
             return true
         }
         .mapError { Failure(description: plainly($0)) }
-        copied = loaded
-        return loaded
     }
 
     private func started() throws -> Engine {
-        for work in waiting.withLock({ waiting in
-            defer { waiting = [] }
-            return waiting
-        }) { work(self) }
         if let engine { return try engine.get() }
         let made = Result { try start() }
         engine = made
@@ -127,14 +108,12 @@ public final class Core: @unchecked Sendable {
     }
 
     private func string(_ name: String, _ args: [Any]) throws -> String? {
-        try lock.withLock {
-            let value = try call(name, args)
-            return value.isNull || value.isUndefined ? nil : value.toString()
-        }
+        let value = try call(name, args)
+        return value.isNull || value.isUndefined ? nil : value.toString()
     }
 
     private func bool(_ name: String, _ args: [Any]) throws -> Bool {
-        try lock.withLock { try call(name, args).toBool() }
+        try call(name, args).toBool()
     }
 
     /// Answer the core's host object (`moldableHost`): its function `name`, given a
@@ -142,10 +121,8 @@ public final class Core: @unchecked Sendable {
     /// of its port (the wiki's: a page's text, from the offline copy) is answered here;
     /// the core calls it while it draws, on the thread it draws on.
     public func provide(_ name: String, _ answer: @escaping Host) {
-        first { core in
-            core.host[name] = answer
-            if case .success(let engine)? = core.engine { Core.provide(name, answer, in: engine.context) }
-        }
+        host[name] = answer
+        if case .success(let engine)? = engine { Core.provide(name, answer, in: engine.context) }
     }
 
     private static func provide(_ name: String, _ answer: @escaping Host, in context: JSContext) {
@@ -523,10 +500,6 @@ extension Core {
 }
 
 extension Session {
-    /// Register a host callback (`moldableHost.<name>`) on the session's core.
-    public func provide(_ name: String, _ answer: @escaping Core.Host) { core.provide(name, answer) }
-
-    /// A grid gadget's rows as written, by the core (`Core.gridValue`); nil where the
-    /// core could not make them.
-    public func gridValue(columns: JSON, rows: [[String]]) -> String? { try? core.gridValue(columns: columns, rows: rows) }
+    /// Answer what the core asks of its port (`Core.provide`).
+    public func provide(_ name: String, _ answer: @escaping Core.Host) { room.provide(name, answer) }
 }

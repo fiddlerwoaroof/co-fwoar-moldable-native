@@ -126,7 +126,9 @@ public struct Gadget {
 extension PaneContext {
     /// A gadget's activation, through the command loop: a form's button sends what its
     /// fields hold.
-    public func activate(_ gadget: Gadget) {
+    public func activate(_ gadget: Gadget) { session.whenWritten { issue(gadget) } }
+
+    private func issue(_ gadget: Gadget) {
         if let form = gadget.sending({ session.held($0) }) {
             // (a view's own button for the command it accepts: the view asked, so no sheet
             // does, and its effects are told where the view holds what it gives)

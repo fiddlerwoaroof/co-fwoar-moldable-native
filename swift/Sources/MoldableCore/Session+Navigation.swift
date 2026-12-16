@@ -12,8 +12,8 @@ extension Session {
     }
 
     @discardableResult
-    func applyHistory(from base: JSON, op: JSON) -> JSON? {
-        guard let next = try? core.historyStep(state: base, op: op) else { return nil }
+    func applyHistory(from base: JSON, op: JSON) async -> JSON? {
+        guard let next = try? await room.ask({ try $0.historyStep(state: base, op: op) }) else { return nil }
         address = next["address"]?.string
         backList = (next["back"]?.array ?? []).compactMap(\.string)
         forwardList = (next["forward"]?.array ?? []).compactMap(\.string)
@@ -27,17 +27,14 @@ extension Session {
     /// -> false for an address outside the application (the host opens it).
     @discardableResult
     public func follow(_ href: String) async -> Bool {
-        guard let parsed = try? core.parseAddress(href) else { return false }
-        if parsed["external"]?.bool == true { return false }
-        if let anchor = parsed["anchor"]?.string {
-            point(at: anchor)
-            return true
-        }
-        guard let shownAt = parsed["shown"]?.string else { return false }
         let before = historyState
-        guard let shown = await go(to: shownAt) else { return true }
-        applyHistory(from: before, op: ["op": "visit", "to": .string(shown)])
-        await settled()
+        switch await go(to: href, following: true) {
+        case .outside: return false
+        case .shown(let shown):
+            await inTurn { _ = await applyHistory(from: before, op: ["op": "visit", "to": .string(shown)]) }
+            await settled()
+        case .nowhere: break
+        }
         return true
     }
 
@@ -59,84 +56,113 @@ extension Session {
     /// The state the address being followed carries in its query, for a UI shown by it.
     public var queryState: JSON { .object(query.mapValues { .string($0) }) }
 
-    /// Encode a state map as a canonical query string via the portable core.
-    public func stateQuery(_ state: JSON? = nil) -> String {
-        (try? core.stateQuery(state ?? self.state)) ?? ""
-    }
-
     /// An address's query as {name: value}, decoded by `co.fwoar.moldable-native.loop/parse-address`.
-    public func queryItems(of address: String) -> [String: String] {
-        guard let query = (try? core.parseAddress(address))?["query"]?.object else { return [:] }
+    public func queryItems(of address: String) async -> [String: String] {
+        guard let query = (try? await room.ask { try $0.parseAddress(address) })?["query"]?.object else { return [:] }
         return query.compactMapValues(\.string)
     }
 
     /// Back to the address shown before this one -> whether there was one.
     @discardableResult
-    public func goBack() async -> Bool {
-        guard let step = try? core.historyStep(state: historyState, op: ["op": "back"]),
-            let previous = step["target"]?.string
-        else { return false }
-        backList = (step["back"]?.array ?? []).compactMap(\.string)
-        forwardList = (step["forward"]?.array ?? []).compactMap(\.string)
-        if let shown = await go(to: previous) { address = shown }
-        await settled()
-        return true
-    }
+    public func goBack() async -> Bool { await step("back") }
 
     /// Forward to the address gone back from -> whether there was one.
     @discardableResult
-    public func goForward() async -> Bool {
-        guard let step = try? core.historyStep(state: historyState, op: ["op": "forward"]),
-            let next = step["target"]?.string
-        else { return false }
-        backList = (step["back"]?.array ?? []).compactMap(\.string)
-        forwardList = (step["forward"]?.array ?? []).compactMap(\.string)
-        if let shown = await go(to: next) { address = shown }
+    public func goForward() async -> Bool { await step("forward") }
+
+    private func step(_ op: String) async -> Bool {
+        let to: String? = await inTurn {
+            let from = historyState
+            guard let step = try? await room.ask({ try $0.historyStep(state: from, op: ["op": .string(op)]) }),
+                let to = step["target"]?.string
+            else { return nil }
+            backList = (step["back"]?.array ?? []).compactMap(\.string)
+            forwardList = (step["forward"]?.array ?? []).compactMap(\.string)
+            return to
+        }
+        guard let to else { return false }
+        if case .shown(let shown) = await go(to: to) { address = shown }
         await settled()
         return true
     }
 
+    /// What came of an address gone to: what it shows is shown, at this address; it is
+    /// outside the application; or nothing was run, or a later navigation overtook it.
+    private enum Gone {
+        case shown(String)
+        case outside
+        case nowhere
+    }
+
+    /// Where an address leads, as the core reads it.
+    private enum Leads: Sendable {
+        case outside
+        case nowhere
+        case anchor(String)
+        case to(address: String, parsed: JSON)
+    }
+
+    private func leads(_ href: String, following: Bool) async -> Leads {
+        let read = try? await room.ask { core -> Leads in
+            guard let parsed = try core.parseAddress(href) else { return .outside }
+            if parsed["external"]?.bool == true { return .outside }
+            if !following { return .to(address: href, parsed: parsed) }
+            if let anchor = parsed["anchor"]?.string { return .anchor(anchor) }
+            guard let shown = parsed["shown"]?.string else { return .outside }
+            return try core.parseAddress(shown).map { .to(address: shown, parsed: $0) } ?? .nowhere
+        }
+        return read ?? .outside
+    }
+
     /// Show what an address shows (a path, and a fragment to point at), by the route
-    /// table: it becomes the address shown. -> the final address shown, or nil when
-    /// nothing was run or a later navigation overtook this one.
-    @discardableResult
-    private func go(to shownAt: String) async -> String? {
-        if frame == nil, let frameName { await loadFrame(frameName) }
-        guard let parsed = try? core.parseAddress(shownAt),
-            parsed["external"]?.bool != true,
-            let path = parsed["path"]?.string
-        else { return nil }
-        // before any UI is shown, the frame's own command table (its router's commands)
-        guard let frame, let table = await tableInForce() else {
-            notice = "no route table to follow \(shownAt) by"
+    /// table, through the one loop. `following`: a link as it is written, which may be a
+    /// place in what is shown, or lead outside.
+    private func go(to href: String, following: Bool = false) async -> Gone {
+        var (gone, mine): (Gone, Int?) = (.nowhere, nil)
+        var parsed: JSON = [:]
+        if frame == nil, let frameName {
+            // (a link out, or to a place in what is shown, needs no frame)
+            if following, case .outside = await leads(href, following: true) { return .outside }
+            await loadFrame(frameName)
+        }
+        func issue(_ table: JSON?) async throws -> Issued? {
+            switch await leads(href, following: following) {
+            case .outside: gone = following ? .outside : .nowhere
+            case .nowhere: break
+            case .anchor(let anchor): point(at: anchor)
+            case .to(let address, let read):
+                guard read["external"]?.bool != true, let path = read["path"]?.string else { break }
+                guard let frame, let table else {
+                    notice = "no route table to follow \(address) by"
+                    break
+                }
+                guard let command = try await room.ask({ try $0.address(table: table, frame: frame, path: path) }) else {
+                    notice = "nothing is at \(path)"
+                    break
+                }
+                navigation += 1
+                visit = Visit(id: navigation, query: (read["query"]?.object ?? [:]).compactMapValues(\.string))
+                (mine, gone, parsed) = (navigation, .shown(address), read)
+                return Issued(command: command, fromAddress: true)
+            }
             return nil
         }
-        do {
-            guard let command = try core.address(table: table, frame: frame, path: path) else {
-                notice = "nothing is at \(path)"
-                return nil
-            }
-            navigation += 1
-            let mine = navigation
-            visit = Visit(
-                id: mine,
-                query: (parsed["query"]?.object ?? [:]).compactMapValues(\.string))
-            await run(command, table: table, fromAddress: true)
-            let replaced = visit?.id == mine ? visit?.replaced : nil
-            if visit?.id == mine { visit = nil }
-            guard mine == navigation else { return nil }
-            let shown = replaced ?? shownAt
-            address = shown
-            // a fragment is kept as written (encoded) in the address, and pointed at decoded
-            let finalParsed = replaced == nil ? parsed : (try? core.parseAddress(shown))
-            if let fragment = finalParsed?["fragment"]?.string {
-                point(at: fragment)
-            }
-            return shown
-        } catch {
-            notice = plainly(error)
-            return nil
+        if await tableInForce() == nil {
+            // before any UI is shown, and without a frame: where it leads is all there is to say
+            _ = try? await issue(nil)
+            return gone
         }
+        await run(issue)
+        guard let mine, case .shown(let address) = gone else { return gone }
+        let replaced = visit?.id == mine ? visit?.replaced : nil
+        if visit?.id == mine { visit = nil }
+        guard mine == navigation else { return .nowhere }
+        let shown = replaced ?? address
+        self.address = shown
+        // a fragment is kept as written (encoded) in the address, and pointed at decoded
+        if let replaced { parsed = (try? await room.ask { try $0.parseAddress(replaced) }) ?? [:] }
+        if let fragment = parsed["fragment"]?.string, mine == navigation { point(at: fragment) }
+        return .shown(shown)
     }
 }
 

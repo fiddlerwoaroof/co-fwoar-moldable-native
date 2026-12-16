@@ -200,7 +200,8 @@ final class PortTests: XCTestCase {
         await s.run(["pick"])
         XCTAssertEqual(s.accepting, "person")
         XCTAssertTrue(s.wanted?.prompt.contains("point at a person") ?? false, s.wanted?.prompt ?? "")
-        XCTAssertNil(s.hit("select", on: london), "another type is not sensitive")
+        let hit1 = await s.hit("select", on: london)
+        XCTAssertNil(hit1, "another type is not sensitive")
         let said2 = await s.answered(for: grace)
         XCTAssertNotNil(said2.line)
         let said3 = await s.answered(for: grace)
@@ -254,15 +255,18 @@ final class PortTests: XCTestCase {
         let link: JSON = ["type": "link", "object": "https://example.org", "value": true, "title": "a site"]
         // a heading: nothing on a click (it is read and selected, never moved), a link to
         // its place in the menu
-        XCTAssertNil(s.hit("select", on: heading))
+        let hit2 = await s.hit("select", on: heading)
+        XCTAssertNil(hit2)
         let said4 = await s.answered(for: heading)
         XCTAssertEqual(said4.menu.map { $0["command"]?[0]?.string }, ["copy-link"])
         // code: nothing on a click (its text stays selectable), copying in the menu
-        XCTAssertNil(s.hit("select", on: code))
+        let hit3 = await s.hit("select", on: code)
+        XCTAssertNil(hit3)
         let said5 = await s.answered(for: code)
         XCTAssertEqual(said5.menu.map { $0["command"]?[0]?.string }, ["copy-text"])
         // a link out: opened by select, its address copied from the menu
-        XCTAssertEqual(s.hit("select", on: link)?["command"], ["open-link", "object"])
+        let hit4 = await s.hit("select", on: link)
+        XCTAssertEqual(hit4?["command"], ["open-link", "object"])
         let said6 = await s.answered(for: link)
         XCTAssertTrue(said6.menu.contains { $0["command"]?[0]?.string == "copy-text" })
         // as an address inside a run of text, it comes back whole

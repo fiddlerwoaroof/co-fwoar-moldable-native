@@ -46,7 +46,8 @@ final class PaletteTests: XCTestCase {
         let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
         await s.gesture("select", on: grace)
         XCTAssertEqual(s.state["who"], "grace")
-        XCTAssertEqual(try s.core.presented().first?["object"], "grace", "what answered it was pointed at")
+        let pointedAt = try await s.room.ask { try $0.presented() }
+        XCTAssertEqual(pointedAt.first?["object"], "grace", "what answered it was pointed at")
         // the next command that wants a person is offered her; she is not taken unasked
         await s.run(["clear-slot", "who"])
         await s.runFromPalette("pick")

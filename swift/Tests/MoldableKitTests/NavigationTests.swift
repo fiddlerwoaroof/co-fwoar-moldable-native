@@ -148,7 +148,8 @@ final class NavigationTests: XCTestCase {
         s.frame = """
             {:ui/title "Frame" :ui/layout [:router {:routes [["/ui/{name}" "show-ui"] ["/{page*}" "show-page"]]}]}
             """
-        XCTAssertEqual(s.queryItems(of: "/graph?q=%5B%3Afind+%3Fe%5D&in=a%20b&in=c"), ["q": "[:find ?e]", "in": "c"])
+        let said1 = await s.queryItems(of: "/graph?q=%5B%3Afind+%3Fe%5D&in=a%20b&in=c")
+        XCTAssertEqual(said1, ["q": "[:find ?e]", "in": "c"])
         await s.follow("/ui/browse?entity=x#here")
         XCTAssertEqual(s.address, "/ui/browse?entity=x#here", "a followed address keeps its query")
         XCTAssertEqual(queried, ["entity": "x"])
@@ -163,7 +164,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(
             s.address, "/ui/own?path=ada%7Clondon&who=%3Dgrace",
             "standalone UI state changes sync the address bar via stateQuery")
-        s.addressed("/fallback", history: nil)
+        await s.addressed("/fallback", history: nil)
         XCTAssertEqual(s.address, "/fallback")
     }
 

@@ -212,10 +212,14 @@ extension Session {
         let next = DisplayedScreen.document(
             DisplayedScreen.Document(
                 name: name, state: tree.state, tree: tree, offline: offline, tested: nextTested, scroll: scroll))
+        let clearing = fresh ? await startingClears(tree) : nil
         await once(while: mine == generation) {
             ($0.displayed, $0.arriving) = (next, arriving)
         } _: {
-            if fresh { clearShown(tree) }
+            if let clearing {
+                clear(clearing)
+                forgetHeldFiles()
+            }
             if asking == nil { release { $0.hasPrefix("form:") } }
             displayed = next
         }

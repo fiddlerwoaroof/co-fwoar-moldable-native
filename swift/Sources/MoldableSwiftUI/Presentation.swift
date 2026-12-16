@@ -74,7 +74,7 @@ public struct PresentationView: View {
         .disabled(!sensitive)
         // it can be dragged (to anything else, as its title); and dropped on, where a
         // drop translator says something may be
-        .draggable(PresentationItem(presentation))
+        .draggable(dragged())
         .modifier(DropTarget(presentation: presentation, ctx: ctx))
         .help(answer.line ?? presentation["type"]?.string ?? "")
         .contextMenu { MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given) }
@@ -92,6 +92,12 @@ public struct PresentationView: View {
         .accessibilityActions {
             MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given)
         }
+    }
+
+    /// What is dragged: asked for as the drag begins, and what takes it asked then.
+    private func dragged() -> PresentationItem {
+        ctx.session.dragBegan(presentation)
+        return PresentationItem(presentation)
     }
 }
 

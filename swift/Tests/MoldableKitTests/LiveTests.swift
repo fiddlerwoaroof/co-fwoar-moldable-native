@@ -43,7 +43,7 @@ final class LiveTests: XCTestCase {
                                             ["/{page*}" "show-page"]]}]]}
             """
         s.frame = frame
-        s.frameTree = try s.core.panes(source: frame)
+        s.frameTree = try await s.room.ask { try $0.panes(source: frame) }
         await s.settled()
         XCTAssertEqual(s.frameTree?.behaviour("router")?["live"]?.string, "route/current", "the router's pane says its live name")
 
@@ -124,7 +124,8 @@ final class LiveTests: XCTestCase {
         // a follower drawn from the rows (the toolbar) reads the rows themselves: the
         // commands of the table in force that name a toolbar group, as the core has them
         let table = try XCTUnwrap(s.commandTable)
-        XCTAssertEqual(s.rows(of: "commands/toolbar"), try s.core.toolbar(table: table))
+        let made = try await s.room.ask { try $0.toolbar(table: table) }
+        XCTAssertEqual(s.rows(of: "commands/toolbar"), made)
         XCTAssertEqual(s.toolbarRows, s.rows(of: "commands/toolbar"), "the platform's toolbar is made of these rows")
         XCTAssertFalse(s.toolbarRows.isEmpty)
         XCTAssertEqual(
@@ -155,7 +156,7 @@ final class LiveTests: XCTestCase {
         let s = try await routedSession()
         await s.show("live")
         let table = try XCTUnwrap(s.commandTable)
-        let asked = try s.core.toolbar(table: table)
+        let asked = try await s.room.ask { try $0.toolbar(table: table) }
         XCTAssertEqual(s.toolbarRows, asked)
         // the document shown has the `:commands`; a session with only a frame's table
         let bare = Session(transport: LocalTransport(core: Core(), documents: [:]), core: Core())

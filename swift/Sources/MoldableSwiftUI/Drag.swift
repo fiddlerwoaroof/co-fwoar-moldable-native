@@ -46,8 +46,7 @@ struct DropTarget: ViewModifier {
                     if targeted { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2).padding(-3) }
                 }
                 .dropDestination(for: PresentationItem.self) { items, _ in
-                    guard let dragged = items.first?.json, dragged != presentation,
-                        ctx.session.dropHit(dragged, onto: presentation) != nil
+                    guard let dragged = items.first?.json, dragged != presentation, ctx.session.takes(dragged, onto: presentation)
                     else { return false }
                     let given = ctx.given
                     let session = ctx.session

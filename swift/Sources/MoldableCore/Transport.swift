@@ -397,7 +397,7 @@ public final class LocalTransport: Transport {
     /// `documents`: name -> (title, EDN text). `snapshot` and `library` are what it
     /// gives a session that syncs from it (the core is given them by its maker).
     public init(
-        core: Core, documents: [String: (title: String, source: String)],
+        core: sending Core, documents: [String: (title: String, source: String)],
         snapshot: String = "{}", library: [String: String] = [:]
     ) {
         self.core = CoreRoom(core)

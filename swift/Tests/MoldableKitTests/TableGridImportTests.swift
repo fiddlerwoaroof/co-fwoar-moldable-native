@@ -134,19 +134,23 @@ final class TableGridImportTests: XCTestCase {
         XCTAssertEqual(grid.rows, [["lace", "1815"], ["moth", ""]], "every row as wide as the columns")
 
         // unchanged, the core makes of them what the document wrote
-        XCTAssertEqual(s.gridValue(columns: grid.columns, rows: grid.rows), gadget.spec["value"]?.string)
+        let said1 = await s.written(grid)
+        XCTAssertEqual(said1, gadget.spec["value"]?.string)
 
         // a cell of a column of data is read; a row added and left empty is no row
         grid.set(1, 1, "{:about 1906}")
         grid.add()
         XCTAssertEqual(grid.rows.count, 3)
-        XCTAssertEqual(s.gridValue(columns: grid.columns, rows: grid.rows), #"[["lace" 1815] ["moth" {:about 1906}]]"#)
+        let said2 = await s.written(grid)
+        XCTAssertEqual(said2, #"[["lace" 1815] ["moth" {:about 1906}]]"#)
         grid.remove(0)
         grid.set(1, 0, "wing")
-        XCTAssertEqual(s.gridValue(columns: grid.columns, rows: grid.rows), #"[["moth" {:about 1906}] ["wing"]]"#)
+        let said3 = await s.written(grid)
+        XCTAssertEqual(said3, #"[["moth" {:about 1906}] ["wing"]]"#)
         // what does not read as data is its text
         grid.set(0, 1, "{:about")
-        XCTAssertEqual(s.gridValue(columns: grid.columns, rows: grid.rows), #"[["moth" "{:about"] ["wing"]]"#)
+        let said4 = await s.written(grid)
+        XCTAssertEqual(said4, #"[["moth" "{:about"] ["wing"]]"#)
 
         // the frame manager draws it by its gadget's class
         let ctx = PaneContext(session: s, manager: .standard())
@@ -281,7 +285,9 @@ final class TableGridImportTests: XCTestCase {
         XCTAssertNotNil(ImageRenderer(content: ctx.draw(inspector).frame(width: 400)).nsImage)
         XCTAssertNotNil(ImageRenderer(content: Text("x").modifier(Molding(session: s))).nsImage)
     }
+}
 
+extension TableGridImportTests {
     /// A new view of the kind of thing an inspector shows, from the port (ticket
     /// 27b7c3fc): the web's "+ view", its address the core's to say.
     func testANewViewIsDesignedOnTheObjectShown() async throws {
@@ -319,5 +325,13 @@ final class TableGridImportTests: XCTestCase {
         ]
         let ctx = PaneContext(session: s, manager: .standard())
         XCTAssertNotNil(ImageRenderer(content: ctx.draw(bare).frame(width: 400)).nsImage)
+    }
+}
+
+extension Session {
+    /// A grid as it is written.
+    fileprivate func written(_ grid: GridRows) async -> String? {
+        let (columns, rows) = (grid.columns, grid.rows)
+        return try? await room.ask { try $0.gridValue(columns: columns, rows: rows) }
     }
 }
