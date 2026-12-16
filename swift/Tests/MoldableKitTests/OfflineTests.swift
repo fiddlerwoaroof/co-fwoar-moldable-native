@@ -464,4 +464,20 @@ extension OfflineTests {
         XCTAssertNil(cache.listing)
         XCTAssertEqual(OfflineCache.forServer(URL(string: "http://127.0.0.1:8799")!).directory.lastPathComponent, "127.0.0.1_8799_")
     }
+
+    /// Two windows copying at once: the version kept is the kept graph's, whichever was last.
+    func testTheVersionKeptIsTheKeptGraphsHoweverManyCopyAtOnce() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("moldable-pairs-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = OfflineCache(directory: dir)
+        for _ in 0..<20 {
+            await withTaskGroup(of: Void.self) { group in
+                for n in 0..<6 {
+                    group.addTask { try? cache.saveSnapshot("graph \(n) " + String(repeating: "x", count: n * 4000), version: "\(n)") }
+                }
+            }
+            let version = try XCTUnwrap(cache.snapshotVersion)
+            XCTAssertTrue(try XCTUnwrap(cache.snapshot).hasPrefix("graph \(version) "))
+        }
+    }
 }

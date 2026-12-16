@@ -1,4 +1,5 @@
 import XCTest
+import os
 
 @testable import MoldableCore
 
@@ -118,9 +119,9 @@ final class RevalidatingTests: XCTestCase {
                 ("\"v-alpha\"", Data(repeating: UInt8(ascii: "A"), count: 4096)),
                 ("\"v-beta\"", Data(repeating: UInt8(ascii: "B"), count: 8192)),
             ]
-            let counter = Locked(0)
-            let revalidate = Locked(false)
-            let seenIfNoneMatch = Locked<String?>(nil)
+            let counter = OSAllocatedUnfairLock(initialState: 0)
+            let revalidate = OSAllocatedUnfairLock(initialState: false)
+            let seenIfNoneMatch = OSAllocatedUnfairLock<String?>(initialState: nil)
 
             func send(_ request: URLRequest) async throws -> (status: Int, body: Data) {
                 let a = try await respond(request)

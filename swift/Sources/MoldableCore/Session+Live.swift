@@ -28,7 +28,7 @@ import Observation
 
 /// How a port answers for a component that provides live data: the session and the
 /// component's pane -> the rows now, or nil where it has none to say.
-public typealias LiveProvider = @MainActor (Session, JSON) -> [[JSON]]?
+public typealias LiveProvider = @MainActor @Sendable (Session, JSON) -> [[JSON]]?
 
 /// What is said of one live source: its rows, or none said (nil), and whether a gadget
 /// holds them — what was typed or chosen in it, let go of when its sheet is (`release`)

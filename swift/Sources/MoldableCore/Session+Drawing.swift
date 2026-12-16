@@ -8,7 +8,7 @@ extension Session {
         state: JSON,
         scroll: ScreenScrollState,
         arriving: Bool = false,
-        onRetry: @escaping @MainActor () async -> Void
+        onRetry: @escaping @MainActor @Sendable () async -> Void
     ) async {
         generation += 1
         let mine = generation

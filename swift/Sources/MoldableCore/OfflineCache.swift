@@ -8,7 +8,11 @@ import Foundation
 /// One directory per server. What is kept is what the server served to the token
 /// that asked; keep the directory as private as that token (it is under the
 /// user's Application Support, out of backups' way only if the app says so).
-public final class OfflineCache: @unchecked Sendable {
+///
+/// Read and written from any thread, one at a time (the core asks it for a text as it
+/// draws, on its own thread): what is kept in more than one file is written whole under
+/// the lock, so two windows copying at once never pair one's graph with the other's version.
+public final class OfflineCache: Sendable {
     public let directory: URL
     private let lock = NSLock()
 
@@ -45,11 +49,12 @@ public final class OfflineCache: @unchecked Sendable {
         lock.withLock { try? Data(contentsOf: url(name)) }
     }
 
-    private func write(_ name: String, _ data: Data) throws {
-        try lock.withLock {
-            try FileManager.default.createDirectory(at: url(name).deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url(name), options: OfflineCache.writing)
-        }
+    private func write(_ name: String, _ data: Data) throws { try lock.withLock { try put(name, data) } }
+
+    /// One file written (the lock held).
+    private func put(_ name: String, _ data: Data) throws {
+        try FileManager.default.createDirectory(at: url(name).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url(name), options: OfflineCache.writing)
     }
 
     /// A UI's name as a file name (never a path).
@@ -78,9 +83,11 @@ public final class OfflineCache: @unchecked Sendable {
     /// The snapshot and its version kept: the version cleared first, so one on disk is
     /// always the kept snapshot's.
     public func saveSnapshot(_ text: String, version: String?) throws {
-        try write("graph.version", Data())
-        try saveSnapshot(text)
-        if let version { try write("graph.version", Data(version.utf8)) }
+        try lock.withLock {
+            try put("graph.version", Data())
+            try put("graph.json", Data(text.utf8))
+            if let version { try put("graph.version", Data(version.utf8)) }
+        }
     }
     /// The snapshot kept is still the server's: copied now, as far as its age goes.
     public func snapshotIsCurrent() {

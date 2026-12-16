@@ -66,11 +66,10 @@ public struct RequestTiming: Sendable, Equatable {
 public enum RequestLog {
     public static let capacity = 200
     static let logger = Logger(subsystem: "co.fwoar.moldable", category: "requests")
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var kept: [RequestTiming] = []
+    private static let kept = OSAllocatedUnfairLock<[RequestTiming]>(initialState: [])
 
     public static func record(_ timing: RequestTiming) {
-        lock.withLock {
+        kept.withLock { kept in
             kept.append(timing)
             if kept.count > capacity { kept.removeFirst(kept.count - capacity) }
         }
@@ -94,7 +93,7 @@ public enum RequestLog {
     }
 
     /// The requests kept, the oldest first.
-    public static var recent: [RequestTiming] { lock.withLock { kept } }
+    public static var recent: [RequestTiming] { kept.withLock { $0 } }
 
     /// A Server-Timing header's entries -> name -> milliseconds (an entry with no
     /// duration is left out).

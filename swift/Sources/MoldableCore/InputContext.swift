@@ -42,9 +42,10 @@ public struct Asking: Sendable {
 
 /// What gadgets that remember were last left holding, kept on the device between
 /// launches: a menu's last choice, by the name its gadget gives.
+@MainActor
 public enum Remembered {
     /// Where it is kept; a test gives its own.
-    nonisolated(unsafe) public static var store: UserDefaults = .standard
+    public static var store: UserDefaults = .standard
     private static let key = "moldable.remembered"
 
     public static var all: [String: String] {

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 /// A carrier that keeps what it was sent and asks for it again by its version: a GET
 /// answered with an ETag is kept on disk, and asked for next time with If-None-Match, so
@@ -93,7 +94,7 @@ public struct RevalidatingExchange: HTTPExchange {
         }
     }
 
-    private static let storing = Locked(0)
+    private static let storing = OSAllocatedUnfairLock(initialState: 0)
 
     /// Down to `capacity` answers, the least lately written let go (and any legacy split files removed).
     func prune() {
@@ -114,12 +115,4 @@ public struct RevalidatingExchange: HTTPExchange {
             try? fm.removeItem(at: url)
         }
     }
-}
-
-/// A value behind a lock.
-final class Locked<Value>: @unchecked Sendable {
-    private var value: Value
-    private let lock = NSLock()
-    init(_ value: Value) { self.value = value }
-    func withLock<T>(_ body: (inout Value) -> T) -> T { lock.withLock { body(&value) } }
 }

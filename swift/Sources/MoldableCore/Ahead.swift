@@ -42,7 +42,7 @@ public struct AheadCandidate: Hashable, Sendable {
 @MainActor
 public final class Ahead {
     /// What a tree reaches, the likeliest first: the application's.
-    public var candidates: (@MainActor (Session, PaneTree) -> [AheadCandidate])?
+    public var candidates: (@MainActor @Sendable (Session, PaneTree) -> [AheadCandidate])?
     /// Bytes of trees fetched ahead for one tree shown, on an open network.
     public var budget = 400_000
     /// How many are asked for at a time.
@@ -50,7 +50,7 @@ public final class Ahead {
     /// How many at most for one tree shown.
     public var limit = 6
     /// What the network allows now: read as each fetch begins.
-    public var conditions: @MainActor () -> Conditions = { Ahead.observed() }
+    public var conditions: @MainActor @Sendable () -> Conditions = { Ahead.observed() }
 
     public enum Conditions: Sendable, Equatable {
         /// The whole budget.

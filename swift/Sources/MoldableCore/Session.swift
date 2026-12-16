@@ -65,7 +65,7 @@ public final class Session {
     public internal(set) var notice: String? { didSet { retry = nil } }
     /// What trying again would do, where what the notice says is a drawing that failed
     /// (offered beside it as Retry); nil for any other notice.
-    public internal(set) var retry: (@MainActor () async -> Void)?
+    public internal(set) var retry: (@MainActor @Sendable () async -> Void)?
     /// Whether a tree is being fetched.
     public internal(set) var loading = false
     /// Whether the tree being fetched is another screen's (`show`), not the one shown
@@ -89,7 +89,7 @@ public final class Session {
     /// Opens an address in a new window (the application's: SwiftUI's `openWindow`):
     /// what `open-window` does. Nil where there is only one window (a phone), and the
     /// address is then followed here.
-    @ObservationIgnored public var openWindow: (@MainActor (String) -> Void)?
+    @ObservationIgnored public var openWindow: (@MainActor @Sendable (String) -> Void)?
     /// The addresses shown before this one, the most recent last; and those gone back
     /// from, to go forward to again.
     public internal(set) var backList: [String] = []
@@ -154,7 +154,7 @@ public final class Session {
     public internal(set) var molding: MoldedView?
     /// Where an object is explored (the browser's host says the same: `:explore-href`),
     /// followed through the route table by `moldable/explore`.
-    public var exploreAddress: @MainActor (String) -> String = { ref in
+    public var exploreAddress: @MainActor @Sendable (String) -> String = { ref in
         "/graph?ent=" + (ref.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ref)
     }
     /// The port's words for its gestures, for the menu and the pointer's line ({gesture
@@ -167,8 +167,8 @@ public final class Session {
     @ObservationIgnored var answers: [String: JSON] = [:]
     /// Effects of the application's own, done by the app: name -> (argument) ->
     /// whether it drew a tree. Consulted before the session's own.
-    public typealias Effect = @MainActor (Session, BoundArg?) async -> Bool
-    public typealias Effects = @MainActor (Session, [BoundArg]) async -> Bool
+    public typealias Effect = @MainActor @Sendable (Session, BoundArg?) async -> Bool
+    public typealias Effects = @MainActor @Sendable (Session, [BoundArg]) async -> Bool
     var effects: [String: Effects] = [:]
 
     /// Do an effect of the application's own (`show-page`, say) when a command leaves it.
