@@ -35,11 +35,13 @@ extension Session {
             let tree = try await transport.panes(name: name, state: state)
             if let source = tree.source { try? cache?.saveSource(name, source) }
             received?(name, tree)
+            await ready(tree.root)
             return tree
         } catch {
             guard await readied(), let source = cache?.source(name) else { throw error }
             var tree = try await room.ask { try $0.panes(source: source, state: state) }
             tree.source = source
+            await ready(tree.root)
             return tree
         }
     }

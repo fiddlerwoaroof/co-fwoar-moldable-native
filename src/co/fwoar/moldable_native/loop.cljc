@@ -96,6 +96,22 @@
   [table tested p context labels]
   (interact/pointer-doc (env table tested context labels) (presentation p) (and context (not= "command" context))))
 
+(defn answers
+  "What a port draws a presentation by, all at once: what a click and a describe would
+  run (`gesture`), the menu it raises (`menu`), the line said while it is pointed at
+  (`pointer-doc`) and whether something might be dropped on it (`drop-target?`) ->
+  {\"select\" \"describe\" \"menu\" \"line\" \"drops\"}, what it has nothing for left
+  out. A port asks this of every presentation in a tree before it shows the tree, so
+  that none of it is asked while drawing."
+  [table tested p context labels]
+  (into {}
+        (remove (fn [[_ answer]] (or (nil? answer) (false? answer) (= [] answer))))
+        {"select"   (gesture table tested p "select" context)
+         "describe" (gesture table tested p "describe" context)
+         "menu"     (menu table tested p context labels)
+         "line"     (pointer-doc table tested p context labels)
+         "drops"    (drop-target? table p)}))
+
 (defn enabled?
   "May the command called `name` be run now (co.fwoar.moldable.interact/enabled?):
   the session holds the operations it names (the table's \"ops\"), and its :when,

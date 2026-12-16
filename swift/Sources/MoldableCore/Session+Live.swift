@@ -161,17 +161,7 @@ public extension Session {
     /// What is being shown, as the frame's router provides it: the core's to say, of the
     /// address shown and the frame's route table (`co.fwoar.moldable-native.loop/current`).
     /// None before anything is shown, or where there is no frame to route by.
-    var currentRows: [[JSON]] {
-        guard let address, let frame, let table = commandTable,
-            let path = (try? core.parseAddress(address))?["path"]?.string
-        else { return [] }
-        // kept until the tree shown changes: a follower asks at every drawing
-        let asked = "live/current " + path
-        if let kept = answers[asked]?.array { return kept.compactMap(\.array) }
-        guard let rows = try? core.current(table: table, frame: frame, path: path) else { return [] }
-        answers[asked] = .array(rows.map(JSON.array))
-        return rows
-    }
+    var currentRows: [[JSON]] { can.current }
 
     /// The framework's own components that provide live data, as this port answers for
     /// each: the router (what is being shown), the scroll observer (the heading being
@@ -187,20 +177,10 @@ public extension Session {
         "commands": { session, _ in session.tableToolbar },
     ]
 
-    /// Where the toolbar's rows are kept (`answers`) until the table in force changes.
-    internal static let toolbarAnswer = "live/toolbar"
-
     /// The commands of the table in force that take a place in a toolbar, as the core
     /// has them (`co.fwoar.moldable-native.loop/toolbar`: by group, the frame's own last,
     /// and in each by their order) -> [[command, group, label, title, symbol, gated, key, other-key] ...].
-    /// Kept until the table changes: a bar asks at every drawing.
-    internal var tableToolbar: [[JSON]]? {
-        guard let table = commandTable else { return nil }
-        if let kept = answers[Session.toolbarAnswer]?.array { return kept.compactMap(\.array) }
-        guard let rows = try? core.toolbar(table: table) else { return nil }
-        answers[Session.toolbarAnswer] = .array(rows.map(JSON.array))
-        return rows
-    }
+    internal var tableToolbar: [[JSON]]? { can.toolbar }
 
     /// The commands that take a place in a toolbar now: the rows of the frame's
     /// `:commands` component's live `:toolbar` — what a `:toolbar` follows in a browser —

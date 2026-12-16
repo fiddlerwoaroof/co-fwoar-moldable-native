@@ -21,7 +21,7 @@ extension Session {
             if let arg = args.first, await describe(arg) { return false }
         case "palette":
             // every command by name: the port shows the list (`paletteOpen`)
-            openPalette()
+            await openPalette()
             return false
         case "accept-name":
             // while an object is pointed at: it is named in a sheet instead

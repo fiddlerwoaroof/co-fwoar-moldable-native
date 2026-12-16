@@ -37,6 +37,7 @@ extension Session {
         let before = historyState
         guard let shown = await go(to: shownAt) else { return true }
         applyHistory(from: before, op: ["op": "visit", "to": .string(shown)])
+        await settled()
         return true
     }
 
@@ -78,6 +79,7 @@ extension Session {
         backList = (step["back"]?.array ?? []).compactMap(\.string)
         forwardList = (step["forward"]?.array ?? []).compactMap(\.string)
         if let shown = await go(to: previous) { address = shown }
+        await settled()
         return true
     }
 
@@ -90,6 +92,7 @@ extension Session {
         backList = (step["back"]?.array ?? []).compactMap(\.string)
         forwardList = (step["forward"]?.array ?? []).compactMap(\.string)
         if let shown = await go(to: next) { address = shown }
+        await settled()
         return true
     }
 
@@ -104,7 +107,7 @@ extension Session {
             let path = parsed["path"]?.string
         else { return nil }
         // before any UI is shown, the frame's own command table (its router's commands)
-        guard let frame, let table = commandTable else {
+        guard let frame, let table = await tableInForce() else {
             notice = "no route table to follow \(shownAt) by"
             return nil
         }

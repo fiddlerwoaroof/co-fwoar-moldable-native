@@ -34,6 +34,8 @@ public final class Session {
     /// taking one up, which whoever asks it to draw over the copy waits for (`readied`).
     public private(set) var hasGraph = false
     @ObservationIgnored private var takingUp: Task<Void, Never>?
+    /// The copy not taken up yet.
+    @ObservationIgnored private var untaken: OfflineCache?
     /// Told each tree the server sends (a UI's name, its tree): where an application
     /// keeps what came with it (`PaneTree.extras`), to draw it again offline.
     @ObservationIgnored public var received: ((String, PaneTree) -> Void)?
@@ -42,28 +44,21 @@ public final class Session {
     @ObservationIgnored public let ahead = Ahead()
 
     public internal(set) var uis: [UIEntry] = []
-    public internal(set) var displayed: DisplayedScreen = .empty(DisplayedScreen.Empty()) {
-        didSet {
-            if oldValue.tree != displayed.tree {
-                inheritTable()
-            } else if oldValue.holds != displayed.holds {
-                // the server said again which commands apply: what is drawn disabled follows
-                enablement()
-            }
-        }
-    }
+    public internal(set) var displayed: DisplayedScreen = .empty(DisplayedScreen.Empty()) { didSet { settle() } }
 
-    /// What can be done where the session is: the shown view's command table over its
-    /// frame's (CLIM's inheritance, `co.fwoar.moldable-native.loop/inherit`) — a view
-    /// the application makes itself, with no table, still has the frame's (its router's
-    /// commands, by which every address is followed). Nil before anything is shown.
-    public private(set) var commandTable: JSON?
-    /// The commands of the table that may not be run now, by name: one that needs an
-    /// operation this session's capability lacks (the table's "ops"), or whose `:when`
-    /// does not hold in the state shown (`tested`'s "commands"). It is the core's to
-    /// say (`co.fwoar.moldable-native.loop/disabled`); a port draws what names one —
-    /// a gadget, a menu's entry, a toolbar's item — disabled, or not at all.
-    public private(set) var disabledCommands: Set<String> = []
+    /// What can be done where the session is, as a view reads it while it is drawn: worked
+    /// out by the core before what it is about is shown, and published with it (`once`).
+    public let can = Can()
+    /// What the application's core is to be asked of a tree before it is drawn (`said`).
+    @ObservationIgnored public var foresight: Foresight?
+    /// The panes drawn apart from the tree shown, the latest last (`ready`), and what was
+    /// asked about while drawing that nothing foresaw (`wish`).
+    @ObservationIgnored var beside: [JSON] = []
+    @ObservationIgnored var wished = Interaction.Asked()
+    @ObservationIgnored var wishing = false
+    @ObservationIgnored var told = 0
+    @ObservationIgnored let turns = Turns()
+    @ObservationIgnored var settling: Task<Void, Never>?
     /// What the session could not do, said to the person (an effect this port does
     /// not do yet, an argument it cannot ask for yet, a server's refusal).
     public internal(set) var notice: String? { didSet { retry = nil } }
@@ -78,10 +73,10 @@ public final class Session {
     /// The application's frame (its shell document's EDN text), whose route table
     /// says what an address shows; set by the app. With none, an address inside the
     /// application is not followed.
-    public var frame: String?
+    public var frame: String? { didSet { settle() } }
     /// The frame's own pane tree, where the application draws its pages inside it
     /// (`PaneTree.placing`): the wiki's shell, its sidebar and its places.
-    public var frameTree: PaneTree? { didSet { inheritTable() } }
+    public var frameTree: PaneTree? { didSet { settle() } }
     /// How many times something has been pointed at: a view scrolls when this changes,
     /// so pointing at the same place again scrolls again.
     public internal(set) var pointings = 0
@@ -89,7 +84,7 @@ public final class Session {
     /// address bar would say it: what a link followed went to, or where the route table
     /// shows a command that ran (`co.fwoar.moldable-native.loop/executed`). Nil before
     /// anything is shown, or when what is shown has no address.
-    public internal(set) var address: String?
+    public internal(set) var address: String? { didSet { settle() } }
     /// Opens an address in a new window (the application's: SwiftUI's `openWindow`):
     /// what `open-window` does. Nil where there is only one window (a phone), and the
     /// address is then followed here.
@@ -116,10 +111,10 @@ public final class Session {
     /// An object the command loop wants and was not given: it is pointed at
     /// (`accepting` names its type, and a gesture answers it). Nil at the top level,
     /// where gestures run commands.
-    public internal(set) var wanted: Wanted?
+    public internal(set) var wanted: Wanted? { didSet { settle() } }
     /// The sheet asking for a command's arguments, all at once: the view that :accepts
     /// the command, or a field for each. Nil when nothing is asked.
-    public internal(set) var asking: Asking?
+    public internal(set) var asking: Asking? { didSet { settle() } }
     /// The live sources whose rows are said, each by the name it goes by: what the
     /// application says itself (`publish`) and what a gadget holds (`setLive`: what was
     /// typed or chosen in it, one row of one value). What the port can work out — what is
@@ -146,12 +141,14 @@ public final class Session {
     /// Whether the palette — every command by name — is open (`openPalette`): the port
     /// shows what `paletteEntries` lists, and runs what is chosen (`runFromPalette`).
     public internal(set) var paletteOpen = false
+    /// What was last found for the palette (`find`): every command as it opens.
+    public internal(set) var paletteFound: [JSON] = []
     /// The server being asked which tested translators apply to what is shown: `tested`
     /// is its answer once this ends (nothing shown waits on it).
     @ObservationIgnored public internal(set) var answering: Task<Void, Never>?
     /// An object described (the framework's `describe`: every fact about it), for the
     /// port to show over what is shown; nil when none is.
-    public var described: DescribedObject?
+    public var described: DescribedObject? { didSet { settle() } }
     /// A view being molded where it is (the framework's `design`): the designer's
     /// address, for the port to show over what is shown; nil when none is. Set to nil
     /// through `molded()`, which draws what is shown again.
@@ -164,11 +161,7 @@ public final class Session {
     /// The port's words for its gestures, for the menu and the pointer's line ({gesture
     /// words}): a gesture it has no way of making is left out, its commands reached by
     /// the menu.
-    public var gestureWords: JSON = Session.platformWords
-    /// The core's answers for the presentations shown (what a gesture runs, the menu, the
-    /// pointer's line), kept until the tree, the input context or the words change:
-    /// drawing asks them of every presentation, every time.
-    @ObservationIgnored var answers: [String: JSON] = [:]
+    public var gestureWords: JSON = Session.platformWords { didSet { settle() } }
     /// Effects of the application's own, done by the app: name -> (argument) ->
     /// whether it drew a tree. Consulted before the session's own.
     public typealias Effect = @MainActor @Sendable (Session, BoundArg?) async -> Bool
@@ -187,22 +180,30 @@ public final class Session {
         self.room = CoreRoom(core)
         self.cache = cache
         if let cache, cache.syncedAt != nil {
-            // the copy kept is taken up on the core's thread, before anything else is asked of
-            // it: the window is drawn, and the server asked, meanwhile
             hasGraph = true
-            core.first { $0.load(kept: cache) }
-            takingUp = Task { [weak self, room] in
-                let copied = try? await room.ask { core in
-                    _ = try? core.presented()  // (any call: what was to be done first is)
-                    return core.copied
-                }
-                self?.took(up: copied)
-            }
+            untaken = cache
+        }
+    }
+}
+
+// MARK: - The copy kept, and commands run
+
+extension Session {
+    /// Have the core take up the copy kept, on its own thread, if it has not: begun when the
+    /// first thing has been shown (a window's frame and its toolbar come before it), or by
+    /// what needs it (`readied`).
+    func takeUp() {
+        guard let cache = untaken else { return }
+        untaken = nil
+        takingUp = Task { [weak self, room] in
+            let copied = try? await room.ask { $0.load(kept: cache) }
+            self?.took(up: copied)
         }
     }
 
     /// Whether there is a copy for the core to draw from, once it has been taken up.
     func readied() async -> Bool {
+        takeUp()
         await takingUp?.value
         return hasGraph
     }
@@ -253,6 +254,8 @@ public final class Session {
                     }
                 }
             }
+            untaken = nil
+            await takingUp?.value
             took(up: try? await room.ask { $0.load(kept: cache) })
             let said = "Copied \(kept) UIs to read offline."
             notice = said
@@ -292,7 +295,7 @@ public final class Session {
     /// route table has a row for is shown at its address, as the browser's address
     /// follows it (unless it was run for an address).
     public func run(_ command: JSON, given: [String: JSON] = [:]) async {
-        guard let table = commandTable else { return }
+        guard let table = await tableInForce() else { return }
         await run(command, given: given, table: table, fromAddress: false)
     }
 
@@ -455,39 +458,44 @@ extension Session {
     @discardableResult
     public func loadFrame(_ name: String) async -> Bool {
         frameName = name
+        defer { takeUp() }
         if frameTree == nil, let kept = cache?.frame(name), kept.tree.source != nil {
-            frame = kept.tree.source
-            frameTree = kept.tree
+            await showFrame(kept.tree)
             Task { await self.drawFrame(name, kept: kept) }
             return true
         }
         return await drawFrame(name, kept: nil)
     }
 
+    private func showFrame(_ made: PaneTree) async {
+        await once {
+            ($0.frame, $0.frameTree) = (made.source, made)
+        } _: {
+            (frame, frameTree) = (made.source, made)
+        }
+    }
+
     /// The frame from the server, else — the server out of reach — from the copy: the
     /// tree `kept` where it was drawn over the graph the copy still holds, else the
     /// core's own drawing of it. What is drawn is kept for the next launch.
     private func drawFrame(_ name: String, kept: OfflineCache.KeptFrame?) async -> Bool {
-        func show(_ made: PaneTree) {
+        func show(_ made: PaneTree) async {
             // (the same tree again changes nothing: nothing is drawn again for it)
-            if frameTree != made {
-                frame = made.source
-                frameTree = made
-            }
+            if frameTree != made { await showFrame(made) }
             if made != kept?.tree { try? cache?.saveFrame(name, made) }
         }
         do {
             let made = try await transport.panes(name: name, state: [:])
             if let source = made.source { try? cache?.saveSource(name, source) }
             received?(name, made)
-            show(made)
+            await show(made)
             return true
         } catch {
             if let kept, kept.version != nil, kept.version == cache?.snapshotVersion { return true }
             if await readied(), let source = cache?.source(name), let made = try? await room.ask({ try $0.panes(source: source) }) {
                 var made = made
                 made.source = source
-                show(made)
+                await show(made)
                 return true
             }
             // (a tree kept over an older copy is better than none)
@@ -497,47 +505,6 @@ extension Session {
         }
     }
 
-}
-
-extension Session {
-    /// The command table again, the view's over the frame's, when either changes.
-    fileprivate func inheritTable() {
-        defer { enablement() }
-        answers[Session.toolbarAnswer] = nil
-        guard tree != nil || frameTree != nil else {
-            commandTable = nil
-            return
-        }
-        do {
-            commandTable = try core.inherit(parent: frameTree?.table, child: tree?.table)
-        } catch {
-            // never the view's table alone: an empty one would hide the frame's router
-            notice = plainly(error)
-            commandTable = frameTree?.table ?? tree?.table
-        }
-    }
-
-    /// Which commands may not be run now, asked of the core again when the tree shown
-    /// (its table, and the answers it came with) or the frame's changes.
-    fileprivate func enablement() {
-        let off = commandTable.flatMap { try? core.disabled(table: $0, tested: applying, state: state) } ?? []
-        if off != disabledCommands { disabledCommands = off }
-    }
-}
-
-extension Session {
-    /// Whether the command called `name` may be run now (`disabledCommands`).
-    public func enabled(_ name: String) -> Bool { !disabledCommands.contains(name) }
-
-    /// Whether a command as it is written ([name, arg …]) may be run now: asked of the
-    /// core with its arguments, so a `:when` about the object it is given is answered for
-    /// that object; one the name alone holds back is not asked again.
-    public func enabled(command: JSON) -> Bool {
-        guard let name = command.array?.first?.string else { return true }
-        guard enabled(name) else { return false }
-        guard let table = commandTable else { return true }
-        return (try? core.enabled(table: table, tested: applying, command: command, state: state)) ?? true
-    }
 }
 
 extension Session {
@@ -552,7 +519,7 @@ extension Session {
             return true
         }
         if let wanting = out["wanting"] {
-            want(wanting, command: command, given: given, fromAddress: fromAddress)
+            await want(wanting, command: command, given: given, fromAddress: fromAddress)
             return true
         }
         if let question = out["confirming"] {

@@ -32,6 +32,7 @@ public final class Core: @unchecked Sendable {
     private let waiting = OSAllocatedUnfairLock<[@Sendable (Core) -> Void]>(initialState: [])
     private var host: [String: Host]
     private var engine: Result<Engine, any Error>?
+    private var lastTable: (table: JSON, text: String)?
     // (recursive: what the core asks of its host is asked while it draws)
     private let lock = NSRecursiveLock()
 
@@ -207,21 +208,21 @@ public final class Core: @unchecked Sendable {
     ) throws -> JSON? {
         let hit = try json(
             "gesture",
-            [table.serialized, tested.serialized, presentation.serialized, gesture, accepting.map { $0 as Any } ?? NSNull()])
+            [written(table), tested.serialized, presentation.serialized, gesture, accepting.map { $0 as Any } ?? NSNull()])
         return hit.isNull ? nil : hit
     }
 
     /// What dropping one presentation on another runs: {"command" "doc" …}, or nil
     /// where the target is no place to drop it.
     public func dropHit(table: JSON, tested: JSON = [:], dragged: JSON, onto target: JSON) throws -> JSON? {
-        let hit = try json("dropHit", [table.serialized, tested.serialized, dragged.serialized, target.serialized])
+        let hit = try json("dropHit", [written(table), tested.serialized, dragged.serialized, target.serialized])
         return hit.isNull ? nil : hit
     }
 
     /// Might something be dropped on this presentation (a drop translator names one of
     /// its types)?
     public func dropTarget(table: JSON, _ presentation: JSON) throws -> Bool {
-        try bool("dropTarget", [table.serialized, presentation.serialized])
+        try bool("dropTarget", [written(table), presentation.serialized])
     }
 
     /// The menu a presentation raises: [{"command" "label" ["gesture"] …}], best first,
@@ -232,7 +233,7 @@ public final class Core: @unchecked Sendable {
         try json(
             "menu",
             [
-                table.serialized, tested.serialized, presentation.serialized,
+                written(table), tested.serialized, presentation.serialized,
                 accepting.map { $0 as Any } ?? NSNull(), words.map { $0.serialized as Any } ?? NSNull(),
             ]
         ).array ?? []
@@ -246,11 +247,37 @@ public final class Core: @unchecked Sendable {
         try string(
             "pointerDoc",
             [
-                table.serialized, tested.serialized, presentation.serialized,
+                written(table), tested.serialized, presentation.serialized,
                 accepting.map { $0 as Any } ?? NSNull(), words.map { $0.serialized as Any } ?? NSNull(),
             ])
     }
 
+    /// All a port draws by, for the presentations of a tree and the commands its gadgets are
+    /// written with, in one call: {"presentations" [{"select" "describe" "menu" "line"
+    /// "drops"}] "commands" [whether each may be run now]}, each in its order
+    /// (`gesture`, `menu`, `pointerDoc`, `dropTarget`, `enabled`).
+    func answers(table: JSON, basis: Interaction.Basis, presentations: [JSON], commands: [JSON]) throws -> JSON {
+        try json(
+            "answers",
+            [
+                written(table), basis.tested.serialized, basis.state.serialized, basis.accepting.map { $0 as Any } ?? NSNull(),
+                basis.words.serialized,
+                JSON.array(presentations).serialized, JSON.array(commands).serialized,
+            ])
+    }
+
+    /// A command table's text: every call names one, the same one until another tree is shown.
+    private func written(_ table: JSON) -> String {
+        if let lastTable, lastTable.table == table { return lastTable.text }
+        let text = table.serialized
+        lastTable = (table, text)
+        return text
+    }
+}
+
+// MARK: - The command loop, addresses, sheets
+
+extension Core {
     /// What to say while an argument of `type` is wanted (pointed at).
     public func acceptPrompt(_ prompt: String, type: String) throws -> String {
         try string("acceptPrompt", [prompt, type]) ?? prompt
@@ -278,7 +305,7 @@ public final class Core: @unchecked Sendable {
     /// What an address (a decoded path, no fragment) runs, by the route table of the
     /// application's frame (a UI document's EDN text) -> [name arg ...], or nil.
     public func address(table: JSON, frame: String, path: String) throws -> JSON? {
-        let command = try json("address", [table.serialized, frame, path])
+        let command = try json("address", [written(table), frame, path])
         return command.isNull ? nil : command
     }
 
@@ -291,7 +318,7 @@ public final class Core: @unchecked Sendable {
     /// Where a command that has run is shown, by the frame's route table ->
     /// {"path" "history"}, or nil where no route is for it.
     public func executed(table: JSON, frame: String, command: JSON, given: JSON = [:]) throws -> JSON? {
-        let at = try json("executed", [table.serialized, frame, command.serialized, given.serialized])
+        let at = try json("executed", [written(table), frame, command.serialized, given.serialized])
         return at.isNull ? nil : at
     }
 
@@ -301,14 +328,14 @@ public final class Core: @unchecked Sendable {
     /// page's ref, one `ui:<name>` where a UI is shown, one `route:<part>`. What
     /// follows the router marks its own entry by these keys.
     public func current(table: JSON, frame: String, path: String) throws -> [[JSON]] {
-        (try json("current", [table.serialized, frame, path]).array ?? []).compactMap(\.array)
+        (try json("current", [written(table), frame, path]).array ?? []).compactMap(\.array)
     }
 
     /// The commands of a table that take a place in a toolbar
     /// (`co.fwoar.moldable-native.loop/toolbar`) -> the rows [[command, group, label,
     /// title, symbol, gated, key, other-key] ...] of a `:commands` component's live `:toolbar`.
     public func toolbar(table: JSON) throws -> [[JSON]] {
-        (try json("toolbar", [table.serialized]).array ?? []).compactMap(\.array)
+        (try json("toolbar", [written(table)]).array ?? []).compactMap(\.array)
     }
 
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
@@ -321,7 +348,7 @@ public final class Core: @unchecked Sendable {
     /// does not hold by `tested`'s answers), {"disabled" {"command" "doc"}}.
     public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON, tested: JSON = [:]) throws -> JSON {
         try json(
-            "run", [table.serialized, command.serialized, given.serialized, state.serialized, tested.serialized])
+            "run", [written(table), command.serialized, given.serialized, state.serialized, tested.serialized])
     }
 
     /// The commands of a table that may not be run now, by name
@@ -331,7 +358,7 @@ public final class Core: @unchecked Sendable {
     /// takes from the slot, its `:when` asking about that object) is answered for it.
     public func disabled(table: JSON, tested: JSON = [:], state: JSON = [:]) throws -> Set<String> {
         Set(
-            (try json("disabled", [table.serialized, tested.serialized, state.serialized]).array ?? [])
+            (try json("disabled", [written(table), tested.serialized, state.serialized]).array ?? [])
                 .compactMap(\.string))
     }
 
@@ -344,7 +371,7 @@ public final class Core: @unchecked Sendable {
     ) throws -> Bool {
         try bool(
             "enabledCommand",
-            [table.serialized, tested.serialized, command.serialized, given.serialized, state.serialized])
+            [written(table), tested.serialized, command.serialized, given.serialized, state.serialized])
     }
 
     /// Every command of `table` offered by name, narrowed to what was typed (`text`:
@@ -353,7 +380,7 @@ public final class Core: @unchecked Sendable {
     /// a palette lists, as the browser's does (its keys read in Apple's signs). None
     /// that may not be run now, by `tested`'s answers, is among them.
     public func palette(table: JSON, text: String = "", tested: JSON = [:]) throws -> [JSON] {
-        try json("palette", [table.serialized, text, true, tested.serialized]).array ?? []
+        try json("palette", [written(table), text, true, tested.serialized]).array ?? []
     }
 
     /// The row of a palette's list selected after a step through it (`by`: +1 down, -1
@@ -382,7 +409,7 @@ public final class Core: @unchecked Sendable {
     /// What a command's sheet gave ({argument text}) -> the command to run again, as the
     /// browser's command loop makes it.
     public func accepted(table: JSON, command: JSON, values: [String: String]) throws -> JSON {
-        try json("accepted", [table.serialized, command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
+        try json("accepted", [written(table), command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
     }
 
     /// What of a view that accepted its command where it stands is cleared, by what became
@@ -499,15 +526,7 @@ extension Session {
     /// Register a host callback (`moldableHost.<name>`) on the session's core.
     public func provide(_ name: String, _ answer: @escaping Core.Host) { core.provide(name, answer) }
 
-    /// What the application's core offers beyond the framework's own (`Core.offered`):
-    /// the wiki's, a formula as MathML -> its answer, or nil.
-    public func offered(_ name: String, _ args: [String]) -> String? { try? core.offered(name, args) }
-
     /// A grid gadget's rows as written, by the core (`Core.gridValue`); nil where the
     /// core could not make them.
     public func gridValue(columns: JSON, rows: [[String]]) -> String? { try? core.gridValue(columns: columns, rows: rows) }
-
-    /// Same as `offered(_:_:)`, propagating any exception thrown by the core (such as
-    /// missing host data like `namespaces.json`).
-    public func offeredThrowing(_ name: String, _ args: [String]) throws -> String? { try core.offered(name, args) }
 }

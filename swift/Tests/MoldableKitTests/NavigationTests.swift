@@ -128,7 +128,7 @@ final class NavigationTests: XCTestCase {
         await s.follow("/a")
         let at = s.navigation
         s.shown(at: "/elsewhere")
-        s.present(PaneTree(["title": "Made", "root": ["tag": "made", "kind": "control"], "table": s.tree?.table ?? [:]]))
+        await s.present(PaneTree(["title": "Made", "root": ["tag": "made", "kind": "control"], "table": s.tree?.table ?? [:]]))
         XCTAssertNil(s.name, "no UI by name is shown")
         XCTAssertEqual(s.state, [:])
         XCTAssertEqual(s.address, "/a", "what has no route is no address")

@@ -112,7 +112,7 @@ final class MarkdownTests: XCTestCase {
         s.handle("show-page") { _, arg in
             shown.append(arg?.text ?? "?"); return true
         }
-        s.present(PaneTree(["title": "Made", "root": ["tag": "made", "kind": "control"]]))
+        await s.present(PaneTree(["title": "Made", "root": ["tag": "made", "kind": "control"]]))
         XCTAssertEqual(s.tree?.table, [:])
         XCTAssertNotNil(s.commandTable?["commands"]?["show-page"], "the frame's, inherited")
         await s.follow("/babbage")

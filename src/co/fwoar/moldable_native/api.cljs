@@ -37,6 +37,11 @@
     gesture(table, tested, presentation, gesture, context)  what the gesture runs, or null
     menu(table, tested, presentation, context, labels)       the menu it raises
     pointerDoc(table, tested, presentation, context, labels) the line said while it is pointed at
+    answers(table, tested, state, context, labels, presentations, commands)
+                                                             all of these for every
+                                                             presentation of a tree, and
+                                                             whether each command written
+                                                             in its gadgets may be run
     acceptPrompt(prompt, type)                               what to say while an argument is wanted
     acceptPanes(command, supplied, specs, doc, source, ui)
                                                    the sheet a command's arguments are
@@ -326,33 +331,62 @@
 (defn- in [s] (js->clj (js/JSON.parse s)))
 (defn- out [x] (js/JSON.stringify (clj->js x)))
 
+(defonce ^{:private true
+           :doc "The command tables read lately, the newest last: [[text table] ...]."}
+  tables-read
+  (atom []))
+
+(defn- in-table
+  "A command table read from its JSON. Every call names one, the same one until
+  another tree is shown: the last few read are kept."
+  [s]
+  (if-some [[_ table] (some (fn [[text :as kept]] (when (= text s) kept)) @tables-read)]
+    table
+    (let [table (in s)]
+      (swap! tables-read #(conj (vec (take-last 3 %)) [s table]))
+      table)))
+
 (defn ^:export gesture
   "JSON strings in, JSON out: what a gesture on a presentation runs (or null), in an
   input context (null: the top level; a type while an argument is accepted)."
   [table tested p g context]
-  (out (loop/gesture (in table) (in (or tested "{}")) (in p) g context)))
+  (out (loop/gesture (in-table table) (in (or tested "{}")) (in p) g context)))
 
 (defn ^:export drop-hit
   "JSON strings in, JSON out: what dropping one presentation on another runs (or
   null)."
   [table tested dragged target]
-  (out (loop/drop-hit (in table) (in (or tested "{}")) (in dragged) (in target))))
+  (out (loop/drop-hit (in-table table) (in (or tested "{}")) (in dragged) (in target))))
 
 (defn ^:export drop-target
   "JSON strings in, a boolean out: might something be dropped on this presentation?"
   [table p]
-  (loop/drop-target? (in table) (in p)))
+  (loop/drop-target? (in-table table) (in p)))
 
 (defn ^:export menu
   "JSON strings in, JSON out: the menu a presentation raises, in an input context,
   its gestures in the port's words (JSON {gesture words}, or null)."
   [table tested p context labels]
-  (out (loop/menu (in table) (in (or tested "{}")) (in p) context (some-> labels in))))
+  (out (loop/menu (in-table table) (in (or tested "{}")) (in p) context (some-> labels in))))
 
 (defn ^:export pointer-doc
   "JSON strings in: the line said while a presentation is pointed at (or null)."
   [table tested p context labels]
-  (loop/pointer-doc (in table) (in (or tested "{}")) (in p) context (some-> labels in)))
+  (loop/pointer-doc (in-table table) (in (or tested "{}")) (in p) context (some-> labels in)))
+
+(defn ^:export answers
+  "JSON strings in, JSON out: all a port draws by, for a tree's presentations and the
+  commands its gadgets are written with, in an input context and the port's words as
+  `menu` takes them -> {\"presentations\" [...] (loop/answers of each, in order)
+  \"commands\" [...] (whether each may be run now, loop/enabled?)}. `state`: what the
+  slots hold."
+  [table tested state context labels presentations commands]
+  (let [table  (in-table table)
+        tested (in (or tested "{}"))
+        state  (in (or state "{}"))
+        labels (some-> labels in)]
+    (out {"presentations" (mapv #(loop/answers table tested % context labels) (in presentations))
+          "commands"      (mapv #(loop/enabled? table tested % {} state) (in commands))})))
 
 (defn ^:export accept-prompt
   "What to say while an argument of `type` is wanted."
@@ -392,7 +426,7 @@
   said as the application says it (`effects!`)."
   ([table command given state] (run table command given state nil))
   ([table command given state tested]
-   (let [table   (in table)
+   (let [table   (in-table table)
          command (in command)
          given   (in (or given "{}"))
          tested  (in (or tested "{}"))
@@ -411,7 +445,7 @@
   command about what a slot holds is answered for that object."
   ([table tested] (disabled table tested nil))
   ([table tested state]
-   (out (loop/disabled (in table) (in (or tested "{}")) (in (or state "{}"))))))
+   (out (loop/disabled (in-table table) (in (or tested "{}")) (in (or state "{}"))))))
 
 (defn ^:export enabled-command
   "JSON strings in -> whether a command as it is written (`command`: [name arg
@@ -419,7 +453,7 @@
   hold) may be run now (loop/enabled?): a gadget's own command, asked with the
   object it gives."
   [table tested command given state]
-  (loop/enabled? (in table) (in (or tested "{}")) (in command) (in (or given "{}")) (in (or state "{}"))))
+  (loop/enabled? (in-table table) (in (or tested "{}")) (in command) (in (or given "{}")) (in (or state "{}"))))
 
 (defn ^:export palette
   "The command table (JSON), what was typed and the answers the port holds
@@ -429,7 +463,7 @@
   in Apple's signs."
   ([table text apple] (palette table text apple nil))
   ([table text apple tested]
-   (out (loop/palette (in table) (or text "") (boolean apple) (in (or tested "{}"))))))
+   (out (loop/palette (in-table table) (or text "") (boolean apple) (in (or tested "{}"))))))
 
 (defn ^:export palette-step
   "How many rows a palette lists, the index selected (null: none) and a step (+1
@@ -456,7 +490,7 @@
   "JSON strings in, JSON out: what a command's sheet gave ({argument text}) -> the
   command to run again (`run` it with \"moldable/accepted\" in what it is given)."
   [table command values]
-  (out (loop/accepted (in table) (in command) (in values))))
+  (out (loop/accepted (in-table table) (in command) (in values))))
 
 (defn ^:export accepted-clears
   "JSON strings in, JSON out: what of a view that accepted its command where it
@@ -553,7 +587,7 @@
   one whose :router holds the route table) and a decoded path -> the command that
   address runs, as JSON, or null where no route fits."
   [table frame path]
-  (out (loop/address (in table) (routes/of-document (ui/parse frame)) path)))
+  (out (loop/address (in-table table) (routes/of-document (ui/parse frame)) path)))
 
 (defn ^:export document
   "A command (JSON: what an address runs, `address`) -> the name of the UI document
@@ -582,21 +616,21 @@
   JSON ([[key kind path] ...]: loop/current)."
   [table frame path]
   (let [around (:around @application)]
-    (out (around #(loop/current (in table) (routes/of-document (ui/parse frame)) path @showing)))))
+    (out (around #(loop/current (in-table table) (routes/of-document (ui/parse frame)) path @showing)))))
 
 (defn ^:export toolbar
   "The command table (JSON) -> the commands that take a place in a toolbar, as
   JSON ([[command group label title symbol gated key other-key] ...]: loop/toolbar) — the rows
   of a :commands component's live :toolbar, for the table in force."
   [table]
-  (out (loop/toolbar (in table))))
+  (out (loop/toolbar (in-table table))))
 
 (defn ^:export executed
   "The command table (JSON), the application's frame (its EDN text), a command that
   has run and what it was given (JSON, as `run` takes them) -> where it is shown,
   {\"path\" \"history\"} as JSON, or null where no route is for it."
   [table frame command given]
-  (out (loop/executed (in table) (routes/of-document (ui/parse frame)) (in command) (in given))))
+  (out (loop/executed (in-table table) (routes/of-document (ui/parse frame)) (in command) (in given))))
 
 (defn ^:export parse-address
   "Classify and parse an href for session navigation -> JSON, or null."
@@ -655,6 +689,7 @@
              :dropTarget drop-target
              :menu       menu
              :pointerDoc pointer-doc
+             :answers    answers
              :acceptPrompt accept-prompt
              :run          run
              :palette      palette

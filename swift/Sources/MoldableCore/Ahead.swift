@@ -42,7 +42,7 @@ public struct AheadCandidate: Hashable, Sendable {
 @MainActor
 public final class Ahead {
     /// What a tree reaches, the likeliest first: the application's.
-    public var candidates: (@MainActor @Sendable (Session, PaneTree) -> [AheadCandidate])?
+    public var candidates: (@MainActor @Sendable (Session, PaneTree) async -> [AheadCandidate])?
     /// Bytes of trees fetched ahead for one tree shown, on an open network.
     public var budget = 400_000
     /// How many are asked for at a time.
@@ -124,9 +124,10 @@ public final class Ahead {
         guard let candidates else { return }
         task?.cancel()
         let mine = epoch
-        let list = Array(candidates(session, tree).filter { $0.key != shown }.prefix(limit))
-        guard !list.isEmpty else { return }
         task = Task { [weak self, weak session] in
+            let ranked = if let session { await candidates(session, tree) } else { [AheadCandidate]() }
+            guard let limit = self?.limit else { return }
+            let list = Array(ranked.filter { $0.key != shown }.prefix(limit))
             var next = 0
             while next < list.count, !Task.isCancelled {
                 guard let self, let session, self.epoch == mine, self.spent < self.allowance else { return }

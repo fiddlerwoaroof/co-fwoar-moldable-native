@@ -116,30 +116,12 @@ extension Session {
     /// The type of the object being pointed at for a wanted argument, or nil.
     public var accepting: String? { wanted.flatMap { $0.isValue ? nil : $0.type } }
 
-    private func remembered(_ key: String, _ ask: () throws -> JSON?) -> JSON? {
-        let full = "\(key)|\(accepting ?? "")|\(gestureWords.serialized)"
-        if let kept = answers[full] { return kept.isNull ? nil : kept }
-        let answer = (try? ask()) ?? nil
-        answers[full] = answer ?? .null
-        return answer
-    }
-
     /// What a gesture on a presentation would run: {"command" "doc" ["result"]}, or nil
     /// when it is not sensitive to it — in the input context: what answers the
     /// argument wanted.
     public func hit(_ gesture: String, on presentation: JSON) -> JSON? {
         guard let table = commandTable else { return nil }
-        return remembered("\(gesture)|\(presentation.serialized)") {
-            try core.gesture(table: table, tested: applying, on: presentation, gesture, accepting: accepting)
-        }
-    }
-
-    /// Whether something might be dropped on a presentation: where a drop is offered.
-    public func dropTarget(_ presentation: JSON) -> Bool {
-        guard let table = commandTable else { return false }
-        return remembered("drop-target|\(presentation.serialized)") {
-            .bool((try? core.dropTarget(table: table, presentation)) ?? false)
-        }?.bool ?? false
+        return (try? core.gesture(table: table, tested: applying, on: presentation, gesture, accepting: accepting)) ?? nil
     }
 
     /// What dropping `dragged` on `target` would run: {"command" "doc"}, or nil.
@@ -156,30 +138,6 @@ extension Session {
         guard wanted == nil, let command = dropHit(dragged, onto: target)?["command"] else { return false }
         await run(command, given: extra.merging(["object": dragged, "target": target]) { _, new in new })
         return true
-    }
-
-    /// What a gesture on a presentation would run, in words.
-    public func pointerDoc(_ gesture: String, on presentation: JSON) -> String? {
-        hit(gesture, on: presentation)?["doc"]?.string
-    }
-
-    /// The line said while a presentation is pointed at (hovered, or held): its type and
-    /// what each gesture would do, in this platform's words.
-    public func pointerLine(on presentation: JSON) -> String? {
-        guard let table = commandTable else { return nil }
-        return remembered("line|\(presentation.serialized)") {
-            try core.pointerDoc(table: table, tested: applying, on: presentation, accepting: accepting, words: gestureWords)
-                .map(JSON.string)
-        }?.string
-    }
-
-    /// The menu a presentation raises (a right click, a long press, or a click where
-    /// select does nothing): one entry per command a translator offers.
-    public func menu(for presentation: JSON) -> [JSON] {
-        guard let table = commandTable else { return [] }
-        return remembered("menu|\(presentation.serialized)") {
-            .array(try core.menu(table: table, tested: applying, on: presentation, accepting: accepting, words: gestureWords))
-        }?.array ?? []
     }
 
     /// A gesture on a presentation: at the top level, run what the best translator for
@@ -204,16 +162,20 @@ extension Session {
     }
 
     /// The command loop wants an argument: point at it, or ask for it.
-    func want(_ wanting: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) {
+    func want(_ wanting: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) async {
         let arg = wanting["arg"]?.string ?? "argument"
         let type = wanting["type"]?.string ?? "any"
         let doc = wanting["doc"]?.string ?? command[0]?.string ?? ""
         let prompt = type == "any" ? "\(doc): \(arg)" : ((try? core.acceptPrompt("\(doc): \(arg)", type: type)) ?? doc)
-        wanted = Wanted(
+        let next = Wanted(
             command: command, given: given, arg: arg, type: type, index: Int(wanting["index"]?.number ?? 0),
             doc: doc, prompt: prompt, fromAddress: fromAddress, naming: type == "any" ? nil : wanting["naming"],
             offered: type == "any" ? nil : wanting["default"])
-        answers = [:]
+        await once {
+            $0.wanted = next
+        } _: {
+            wanted = next
+        }
         notice = nil
     }
 
@@ -232,9 +194,11 @@ extension Session {
     }
 
     /// The palette is opened: every command by name (the effect of `command-palette`).
-    /// Not while an object is pointed at or a sheet is asking.
-    func openPalette() {
+    /// Not while an object is pointed at or a sheet is asking. What it lists is found first:
+    /// it does not open empty.
+    func openPalette() async {
         guard wanted == nil, asking == nil, confirming == nil else { return }
+        paletteFound = await paletteEntries()
         paletteOpen = true
     }
 
@@ -244,9 +208,18 @@ extension Session {
     /// What the palette lists for what was typed: the commands of the table in force
     /// offered by name, as the command loop finds them (the first is what accepting the
     /// text runs).
-    public func paletteEntries(_ text: String = "") -> [JSON] {
-        guard let table = commandTable else { return [] }
-        return (try? core.palette(table: table, text: text, tested: applying)) ?? []
+    public func paletteEntries(_ text: String = "") async -> [JSON] {
+        await settled()
+        guard let table = await tableInForce() else { return [] }
+        let tested = applying
+        return (try? await room.ask { try $0.palette(table: table, text: text, tested: tested) }) ?? []
+    }
+
+    /// What was typed into the palette is found, and listed (`paletteFound`) — unless more
+    /// was typed meanwhile (the task is cancelled).
+    public func find(_ text: String) async {
+        let found = await paletteEntries(text)
+        if !Task.isCancelled { paletteFound = found }
     }
 
     /// A command chosen in the palette: the palette closes and the command is run with
@@ -261,7 +234,7 @@ extension Session {
     /// left it on (`selected`, an index into what the text finds), else the first of
     /// what was typed; with nothing typed and none selected, or nothing found, nothing is.
     public func acceptPalette(_ text: String, selected: Int? = nil) async {
-        let entries = paletteEntries(text)
+        let entries = await paletteEntries(text)
         let index = selected ?? (text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0)
         guard let index, entries.indices.contains(index), let name = entries[index]["command"]?.string
         else { return }
@@ -271,15 +244,16 @@ extension Session {
     /// The row of the palette's list selected after an arrow key (`by`: +1 down, -1 up)
     /// from the one selected now, among what `text` finds: the command loop's step
     /// (`Core.paletteStep`).
-    public func paletteStep(_ text: String, selected: Int?, by: Int) -> Int? {
-        (try? core.paletteStep(count: paletteEntries(text).count, selected: selected, by: by)) ?? nil
+    public func paletteStep(_ text: String, selected: Int?, by: Int) async -> Int? {
+        let count = await paletteEntries(text).count
+        return (try? await room.ask { try $0.paletteStep(count: count, selected: selected, by: by) }) ?? nil
     }
 
     /// Of what a field that completes offers (`options`: [{"value" "text"}]), those that
     /// fit what was typed — the first of them, and how many fit: what a searchable
     /// picker lists (the core's `completions`: found as the store finds them).
-    public func completions(of options: JSON, for text: String) -> (options: [JSON], total: Int) {
-        (try? core.completions(options: options, text: text)) ?? ([], 0)
+    public func completions(of options: JSON, for text: String) async -> (options: [JSON], total: Int) {
+        (try? await room.ask { try $0.completions(options: options, text: text) }) ?? ([], 0)
     }
 
     /// What a field that completes among more than a field is sent (`gadget`: it says
@@ -299,7 +273,7 @@ extension Session {
                 return (options, Int(out["total"]?.number ?? Double(options.count)))
             }
         }
-        return completions(of: gadget["options"] ?? [], for: text)
+        return await completions(of: gadget["options"] ?? [], for: text)
     }
 
     /// Whether the object wanted can be named in a sheet instead of pointed at.
@@ -363,11 +337,16 @@ extension Session {
             pane.children.forEach(deciding)
         }
         view?["root"].map(deciding)
-        self.asking = Asking(
+        let sheet = Asking(
             command: command, given: given, doc: doc, title: prepared["title"]?.string ?? doc, fields: fields,
             tree: view.map(PaneTree.init), reads: reads,
             remembers: (prepared["remember"]?.object ?? [:]).compactMapValues(\.string), fromAddress: fromAddress,
             naming: naming, asked: asking, decided: decided)
+        await once {
+            $0.asking = sheet.tree
+        } _: {
+            self.asking = sheet
+        }
         notice = nil
     }
 
@@ -428,7 +407,7 @@ extension Session {
     /// The sheet is accepted: what it holds is the command's arguments, and it runs
     /// (an object left empty is then pointed at).
     public func acceptSheet() async {
-        guard let asking, let table = commandTable else { return }
+        guard let asking, let table = await tableInForce() else { return }
         // a field that decides how another is asked for was changed: the sheet is made
         // again first, and stays (as the browser's does)
         if sheetIsStale {
@@ -477,7 +456,7 @@ extension Session {
 
     /// The command's question is answered yes: it runs.
     public func confirm() async {
-        guard let confirming, let table = commandTable else { return }
+        guard let confirming, let table = await tableInForce() else { return }
         self.confirming = nil
         await run(
             confirming.command, given: confirming.given.merging(["moldable/confirmed": true]) { _, new in new },
@@ -490,14 +469,12 @@ extension Session {
     /// The argument wanted is not given: the command is not run.
     public func cancelWanted() {
         wanted = nil
-        answers = [:]
     }
 
     private func give(_ value: JSON, given: [String: JSON]) async {
-        guard let wanted, let table = commandTable else { return }
+        guard let wanted, let table = await tableInForce() else { return }
         let next = (try? core.give(command: wanted.command, index: wanted.index, value: value)) ?? wanted.command
         self.wanted = nil
-        answers = [:]
         await run(next, given: given, table: table, fromAddress: wanted.fromAddress)
     }
 }

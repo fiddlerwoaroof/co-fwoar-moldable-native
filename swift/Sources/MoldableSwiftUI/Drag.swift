@@ -40,7 +40,7 @@ struct DropTarget: ViewModifier {
     @State private var targeted = false
 
     func body(content: Content) -> some View {
-        if ctx.session.dropTarget(presentation) {
+        if ctx.session.answer(for: presentation).drops {
             content
                 .background {
                     if targeted { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2).padding(-3) }

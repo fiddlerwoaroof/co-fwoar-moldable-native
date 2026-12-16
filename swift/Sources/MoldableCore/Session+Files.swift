@@ -69,7 +69,7 @@ public extension Session {
     /// live names of its acceptors and fields) held as it began and what was typed;
     /// otherwise nothing.
     func run(_ command: JSON, acceptedAt reads: [String: String], clears: [String] = []) async {
-        guard let table = commandTable else { return }
+        guard let table = await tableInForce() else { return }
         acceptances += 1
         let mine = Accepted(id: acceptances, reads: reads)
         var given: [String: [HeldFile]] = [:]

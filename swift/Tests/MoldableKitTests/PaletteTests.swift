@@ -26,13 +26,15 @@ final class PaletteTests: XCTestCase {
         // the command's effect opens the palette; it lists what the loop lists
         await s.run(["command-palette"])
         XCTAssertTrue(s.paletteOpen)
-        let all = s.paletteEntries().compactMap { $0["command"]?.string }
+        let all = await s.paletteEntries().compactMap { $0["command"]?.string }
         XCTAssertTrue(all.contains("pick"))
         XCTAssertTrue(all.contains("show-home"))
         XCTAssertFalse(all.contains("sheet-accept"), "a gadget's own command is not offered by name")
         XCTAssertFalse(all.contains("command-palette"))
-        XCTAssertEqual(s.paletteEntries("whom they know").compactMap { $0["command"]?.string }, ["pick"])
-        XCTAssertEqual(s.paletteEntries("show-home").first?["key"], "⇧⌘H")
+        let said1 = await s.paletteEntries("whom they know")
+        XCTAssertEqual(said1.compactMap { $0["command"]?.string }, ["pick"])
+        let said2 = await s.paletteEntries("show-home")
+        XCTAssertEqual(said2.first?["key"], "⇧⌘H")
         await s.acceptPalette("  ")
         XCTAssertTrue(s.paletteOpen, "nothing typed: nothing is run")
         // accepted, the first it finds is run as its key would run it: the object it
@@ -79,15 +81,21 @@ final class PaletteTests: XCTestCase {
         await s.show("own")
         await s.run(["clear-slot", "who"])
         await s.run(["command-palette"])
-        let all = s.paletteEntries().compactMap { $0["command"]?.string }
+        let all = await s.paletteEntries().compactMap { $0["command"]?.string }
         XCTAssertGreaterThan(all.count, 2)
         // from none: down is the first, up the last; past an end it goes round
-        XCTAssertEqual(s.paletteStep("", selected: nil, by: 1), 0)
-        XCTAssertEqual(s.paletteStep("", selected: nil, by: -1), all.count - 1)
-        XCTAssertEqual(s.paletteStep("", selected: 0, by: 1), 1)
-        XCTAssertEqual(s.paletteStep("", selected: all.count - 1, by: 1), 0)
-        XCTAssertEqual(s.paletteStep("", selected: 0, by: -1), all.count - 1)
-        XCTAssertNil(s.paletteStep("no such command at all", selected: nil, by: 1))
+        let said3 = await s.paletteStep("", selected: nil, by: 1)
+        XCTAssertEqual(said3, 0)
+        let said4 = await s.paletteStep("", selected: nil, by: -1)
+        XCTAssertEqual(said4, all.count - 1)
+        let said5 = await s.paletteStep("", selected: 0, by: 1)
+        XCTAssertEqual(said5, 1)
+        let said6 = await s.paletteStep("", selected: all.count - 1, by: 1)
+        XCTAssertEqual(said6, 0)
+        let said7 = await s.paletteStep("", selected: 0, by: -1)
+        XCTAssertEqual(said7, all.count - 1)
+        let said8 = await s.paletteStep("no such command at all", selected: nil, by: 1)
+        XCTAssertNil(said8)
         // nothing typed and none selected: nothing is run; a row past the list: nothing
         await s.acceptPalette("")
         XCTAssertTrue(s.paletteOpen)
@@ -96,7 +104,7 @@ final class PaletteTests: XCTestCase {
         // nothing typed, but the arrows went down to a row: Return runs it
         let at = try XCTUnwrap(all.firstIndex(of: "pick"))
         var selected: Int?
-        for _ in 0...at { selected = s.paletteStep("", selected: selected, by: 1) }
+        for _ in 0...at { selected = await s.paletteStep("", selected: selected, by: 1) }
         XCTAssertEqual(selected, at)
         await s.acceptPalette("", selected: selected)
         XCTAssertFalse(s.paletteOpen)

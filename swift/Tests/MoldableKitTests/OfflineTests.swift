@@ -287,8 +287,9 @@ extension OfflineTests {
         let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
 
         await session.show("own")
+        let said1 = await session.answered(for: ada)
         XCTAssertNotEqual(
-            session.pointerDoc("describe", on: ada), "Show whom they know",
+            said1.hit("describe")?["doc"]?.string, "Show whom they know",
             "with no copy of the graph, a tested translator does not apply")
 
         await session.sync()
@@ -296,8 +297,10 @@ extension OfflineTests {
         // (this server answers no such question — the tree is shown, then the copy asked)
         await session.answering?.value
         XCTAssertEqual(session.tested, ["1": ["ada": true]], "only ada knows someone")
-        XCTAssertEqual(session.pointerDoc("describe", on: ada), "Show whom they know")
-        XCTAssertNotEqual(session.pointerDoc("describe", on: grace), "Show whom they know")
+        let said2 = await session.answered(for: ada)
+        XCTAssertEqual(said2.hit("describe")?["doc"]?.string, "Show whom they know")
+        let said3 = await session.answered(for: grace)
+        XCTAssertNotEqual(said3.hit("describe")?["doc"]?.string, "Show whom they know")
 
         server.down = true
         await session.show("own")
@@ -314,7 +317,7 @@ extension OfflineTests {
         do {
             let box = CustomBox()
             weakBox = box
-            session.present(PaneTree(["title": "Custom", "root": ["tag": "made", "kind": "control"]]), model: box)
+            await session.present(PaneTree(["title": "Custom", "root": ["tag": "made", "kind": "control"]]), model: box)
             XCTAssertNil(session.name)
             XCTAssertEqual(session.state, [:])
             XCTAssertTrue(session.offline, "custom screens preserve offline status while server is unreachable")
@@ -346,7 +349,8 @@ extension OfflineTests {
         XCTAssertEqual(server.asked.last?.name, "own")
         XCTAssertTrue(server.asked.last?.objects.contains("ada") == true, "asked about the objects shown")
         XCTAssertEqual(session.tested, ["1": ["ada": true]])
-        XCTAssertEqual(session.pointerDoc("describe", on: ada), "Show whom they know")
+        let said4 = await session.answered(for: ada)
+        XCTAssertEqual(said4.hit("describe")?["doc"]?.string, "Show whom they know")
 
         // the server's graph has moved on from the copy: its answer stands, not the copy's
         await session.sync()
@@ -354,8 +358,10 @@ extension OfflineTests {
         await session.show("own")
         await session.answering?.value
         XCTAssertEqual(session.tested, ["1": ["grace": true]])
-        XCTAssertEqual(session.pointerDoc("describe", on: grace), "Show whom they know")
-        XCTAssertNotEqual(session.pointerDoc("describe", on: ada), "Show whom they know")
+        let said5 = await session.answered(for: grace)
+        XCTAssertEqual(said5.hit("describe")?["doc"]?.string, "Show whom they know")
+        let said6 = await session.answered(for: ada)
+        XCTAssertNotEqual(said6.hit("describe")?["doc"]?.string, "Show whom they know")
 
         // the same UI drawn again keeps its answers until the server's come
         server.answer = ["1": ["ada": true]]

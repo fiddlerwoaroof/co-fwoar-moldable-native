@@ -148,7 +148,8 @@ final class ServerTests: XCTestCase {
                 return p.children.lazy.compactMap(first).first
             }
             let kind = try XCTUnwrap(session.tree?.root.flatMap(first), "a presentation in Browse")
-            XCTAssertNotNil(session.pointerDoc("select", on: kind))
+            let said1 = await session.answered(for: kind)
+            XCTAssertNotNil(said1.hit("select")?["doc"]?.string)
             await session.gesture("select", on: kind)
             XCTAssertNil(session.notice, session.notice ?? "")
             // what a slot holds: an entity's ref, a plain value with its mark (as in the browser)

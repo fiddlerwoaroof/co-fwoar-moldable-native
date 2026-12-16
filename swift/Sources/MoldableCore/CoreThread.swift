@@ -12,15 +12,16 @@ import os
 final class CoreThread: SerialExecutor {
     static let stackSize = 8 << 20
 
+    private struct Held {
+        /// Each job with the executor it runs on, which it keeps until it has run.
+        var jobs: [(UnownedJob, CoreThread)] = []
+        var loop: CFRunLoop?
+        var ended = false
+    }
+
     /// What the thread and whoever gives it work share. The thread holds this and not the
     /// executor, so the last core let go of ends its thread.
     private final class Work: Sendable {
-        struct Held {
-            /// Each job with the executor it runs on, which it keeps until it has run.
-            var jobs: [(UnownedJob, CoreThread)] = []
-            var loop: CFRunLoop?
-            var ended = false
-        }
         // (a run loop may be woken from any thread; nothing else is asked of it here)
         private let held = OSAllocatedUnfairLock<Held>(uncheckedState: Held())
 
