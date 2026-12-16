@@ -91,6 +91,10 @@ public final class Core {
 
     private func call(_ name: String, _ args: [Any]) throws -> JSValue {
         let engine = try started()
+        guard engine.api.hasProperty(name) else {
+            throw Failure(
+                description: "this app was built with a core older than its code (it has no “\(name)”): build the core again, then the app")
+        }
         engine.thrown.text = nil
         let start = ContinuousClock.now
         let interval = Core.signposter.beginInterval("call", id: Core.signposter.makeSignpostID(), "\(name, privacy: .public)")

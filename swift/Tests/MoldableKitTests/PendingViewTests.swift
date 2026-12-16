@@ -87,6 +87,16 @@ final class PendingViewTests: XCTestCase {
         }
     }
 
+    /// A core older than the code that calls it is said, not taken for nothing to be done.
+    func testACoreThatCannotAnswerIsSaid() async throws {
+        let script = try Core.bundledScript()
+        let core = Core(script: { script + "\n;delete globalThis.moldableCore.answers;" })
+        let basis = Interaction.Basis()
+        XCTAssertThrowsError(
+            try core.answers(of: [["object": "ada", "type": "person"]], and: [], table: [:], basis: basis)
+        ) { XCTAssertTrue("\($0)".contains("older than its code"), "\($0)") }
+    }
+
     func testAViewIsAskedForWhenItIsChosenAndThenKept() async throws {
         let (s, server) = try await session()
         let views = try views(s)
