@@ -263,9 +263,16 @@ final class PagePlaces {
             proxy.scrollTo(row(holding: id) ?? id, anchor: .top)
         } completion: {
             Task { [weak self] in
-                // (more than once: the first may itself draw what was guessed)
+                // (more than once: the first may itself draw what was guessed. The row again
+                // before a place inside it: the animation may be done before the row it
+                // goes to is drawn, and a scroll to what is not there stops where it is)
                 for _ in 0..<3 {
-                    guard self?.goings == mine else { return }
+                    guard let self, goings == mine else { return }
+                    if let row = row(holding: id) {
+                        proxy.scrollTo(row, anchor: .top)
+                        try? await Task.sleep(for: .milliseconds(20))
+                        guard goings == mine else { return }
+                    }
                     proxy.scrollTo(id, anchor: .top)
                     try? await Task.sleep(for: .milliseconds(20))
                 }
