@@ -393,7 +393,11 @@
                                               (get (nth kids 4) "items"))))
           "a list's items by the view")
       (is (every? #(nil? (get-in % ["item" "views"])) (get (nth kids 4) "items")) "the item itself is the list's")
-      (is (some #(= ["person-known"] (get % "views")) (presentations (nth kids 5))) "in an inspector's tab"))
+      (is (some #(= ["person-known"] (get % "views"))
+                (presentations (:pane (ui/view-drawing {:db db :schema schema} (ui/parse (get document "source"))
+                                                       {:library (ui/load-library components) :state {} :form :pane}
+                                                       "ada" "person-known" nil))))
+          "in an inspector's tab, made when it is chosen"))
     (testing "a view that is all one invisible component: its pane says the view it is of, the same from the core as from the server"
       ;; no component of the framework's is an HTML island any more (ticket:2240f78f made
       ;; :grid a gadget, ticket:50b2307d gave the behaviours' marks panes): an application's
@@ -489,6 +493,70 @@
         (is (= (get here tag) (get there tag)))))
     (is (nil? (get (views-in-the-core [(assoc (first asked) "name" "none" "view" "no-such-view")]) "none"))
         "a view the object has not: nothing")))
+
+(defn- pending-in-the-core
+  "What the core does for the views its own tree leaves pending, as a port drives it
+  (test/pending.mjs) -> [{\"entry\" \"asked\" \"made\" \"again\" \"drawn\"} ...].
+  `answers` is what the store answers each, by the view's tag."
+  [doc drawn answers]
+  (let [inputs (java.io.File/createTempFile "conformance-pending" ".json")
+        bundle "resources/co/fwoar/moldable_native/moldable-core.js"]
+    (try
+      (spit inputs (json/write-str {"snapshot" {"db" (d/serializable db) "schema" schema}
+                                    "library" (components) "document" doc "drawn" drawn "answers" answers}))
+      (let [p   (.start (ProcessBuilder. ["node" "test/pending.mjs" bundle (str inputs)]))
+            out (slurp (.getInputStream p))
+            err (slurp (.getErrorStream p))]
+        (when-not (zero? (.waitFor p)) (throw (ex-info (str "node failed: " err) {})))
+        (json/read-str out))
+      (finally (.delete inputs)))))
+
+;; ticket:aec13c06 — a pane tree carries the view an inspector shows, and of the others what
+;; to ask for; the core asks the store for one, or makes it from the copy
+(deftest the-core-asks-for-a-view-left-pending
+  (g/adapt! objects/adapter)
+  (let [source  "{:ui/title \"I\" :ui/state {:who \"ada\"} :ui/layout [:inspector {:slot :who}]}"
+        lib     (library)
+        snap    {:db db :schema schema}
+        own     {"name" "own" "source" source "state" {}}
+        views   (fn [opts] (-> (ui/panes snap (ui/parse source) (merge {:library lib :state {}} opts))
+                               json/write-str json/read-str
+                               (get-in ["root" "inspecting" "views"])))
+        every   (into {} (map (juxt #(get % "tag") identity)) (views {:every-view? true}))
+        answers (into {} (for [tag (keys every)
+                               :let [rec (cut/recording snap {})]]
+                           (do (ui/view-drawing (:snapshot rec) (ui/parse source)
+                                                (merge (:given rec) {:library lib :state {} :form :pane}) "ada" tag nil)
+                               [tag (assoc (cut/data rec) "source" source "stamp" "s1"
+                                           "frame" {"library" (components) "schema" schema})])))
+        online  (pending-in-the-core own {"name" "own" "state" {} "basis" "b1"} answers)
+        offline (pending-in-the-core own {"name" "own" "state" {} "basis" "b1" "offline" true "source" source} {})]
+    (is (= (map #(get % "pending") (rest (views {}))) (map #(get-in % ["entry" "pending"]) online))
+        "the core's tree leaves the same views pending as the server's")
+    (is (seq online))
+    (doseq [[{:strs [entry asked made again]} i] (map vector online (range))
+            :let [tag (get entry "tag")]]
+      (testing (str tag ", from the store")
+        (is (= {"request" {"path" "/api/ui-view"
+                           "body" (cond-> {"name" "own" "state" {} "object" "ada" "view" tag "form" "pane"}
+                                    (pos? i) (assoc "have" "s1"))}}
+               asked)
+            "asked for by the UI, its state, the object and the view; with the library held, once one is")
+        (is (= (every tag) (get made "view")) "its pane is the one a tree with every view has")
+        (is (every? string? (get made "objects")))
+        (is (= made again) "and it is kept: asked for again, it is at hand")))
+    (doseq [{:strs [entry asked drawn]} offline
+            :let [tag (get entry "tag")]]
+      (testing (str tag ", from the copy")
+        (is (= {"draw" true} asked) "a UI drawn from the copy asks the store nothing")
+        (is (= (every tag) (get drawn "view")))))
+    (testing "with no basis nothing says when a view is no longer true: it is not kept"
+      (is (every? #(get-in % ["again" "request"]) (pending-in-the-core own {"name" "own" "state" {}} answers))))
+    (testing "a view the store drew itself is its pane as it is"
+      (is (= [{"view" {"tag" "t" "pane" {"tag" "text"}} "objects" []}]
+             (distinct (map #(get % "made")
+                            (pending-in-the-core own {"name" "own" "state" {}}
+                                                 (update-vals answers (constantly {"view" {"tag" "t" "pane" {"tag" "text"}}}))))))))))
 
 (deftest the-core-tests-translators-as-the-server-does
   (g/adapt! objects/adapter)

@@ -25,6 +25,7 @@
   ask for it (a value in a sheet, an object by pointing) and run it again."
   (:require [clojure.string :as str]
             [co.fwoar.moldable.interact :as interact]
+            [co.fwoar.moldable.kept :as kept]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.toolbar :as toolbar]))
 
@@ -489,6 +490,34 @@
         (assoc (or (when application (application command)) (shows command) {})
                "route" (routes/own (routes/compile-routes route-rows) path)))
        []))))
+
+;; A view an inspector did not work out. An inspector's pane has the pane of the view
+;; it shows and, of each other, what to ask for ("pending": co.fwoar.moldable.ui's
+;; inspect-pane). Choosing a tab is then neither an address nor a drawing of the UI:
+;; the port hands the view's entry here with the UI it stands in, and is told what to
+;; do for it.
+
+(defn view-wanted
+  "What a pending view needs -> {:key (what its pane is kept under, or nil) :request
+  {\"path\" \"body\"} — posted to the store, under the port's own authority — or
+  :draw true: made by the core from the copy it holds}, or nil where `entry` is no
+  pending view.
+
+  `drawn` is the UI its inspector was drawn in: {\"name\", \"state\", \"basis\" (what
+  the store said it drew the UI over: without one nothing is kept, for nothing would
+  say when it is no longer true), \"offline\" (drawn from the copy: so is the view,
+  the two being of one graph)}. `have` is the stamp of the library and schema held."
+  [drawn entry have]
+  (let [{:strs [name state basis offline]} drawn
+        {:strs [object view type] :as pending} (get entry "pending")]
+    (when pending
+      (if offline
+        {:draw true}
+        {:key     (kept/view-key {:basis basis :name name :state state :object object :view view :type type})
+         :request {"path" "/api/ui-view"
+                   "body" (cond-> {"name" name "state" (or state {}) "object" object "view" view "form" "pane"}
+                            type (assoc "type" type)
+                            have (assoc "have" have))}}))))
 
 (def parse-query interact/parse-query)
 

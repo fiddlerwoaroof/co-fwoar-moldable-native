@@ -16,14 +16,18 @@ public struct PaneContext {
     /// The object open in the card to the right of this one, where there is one: shown
     /// chosen wherever this card presents it (as a column browser shows its selection).
     public var opened: String?
+    /// The UI these panes are of, where it is not the one the session shows (a sheet's, a
+    /// card's): what a view left pending in them is asked of.
+    public var drawn: DrawnUI?
 
     /// A context to draw panes in for `session`, by `manager` (a tree shown apart from the
     /// frame: a sheet's).
-    public init(session: Session, manager: FrameManager, depth: Int? = nil, opened: String? = nil) {
+    public init(session: Session, manager: FrameManager, depth: Int? = nil, opened: String? = nil, drawn: DrawnUI? = nil) {
         self.session = session
         self.manager = manager
         self.depth = depth
         self.opened = opened
+        self.drawn = drawn
     }
 
     /// What a gesture made here says beyond its object: the card it was made in.

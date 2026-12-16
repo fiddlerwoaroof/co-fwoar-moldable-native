@@ -33,6 +33,9 @@ moldableCore.load(snapshot)          // the graph, as the server writes it ({db,
 moldableCore.setLibrary(sources)     // composite components: {tag: EDN text}
 moldableCore.panes(source, state)    // a document (EDN text) in a state -> its pane tree
 moldableCore.panesJSON(source, state) // the same, as a JSON string
+moldableCore.viewAsked(drawn, entry)            // a view an inspector left "pending": its pane, what to POST for it, or {draw}
+moldableCore.viewAnswered(drawn, entry, answer) // the store's answer to that -> {view objects}
+moldableCore.viewDrawn(drawn, entry)            // the view made over the graph loaded -> {view objects}
 moldableCore.gesture(table, tested, presentation, gesture) // what a gesture runs (JSON text in and out)
 moldableCore.menu(table, tested, presentation)              // the menu it raises
 moldableCore.run(table, command, given, state)              // what running a command does
@@ -42,7 +45,13 @@ moldableCore.address(table, frame, path)                    // what an address r
 moldableCore.executed(table, frame, command, given)         // where a command that ran is shown ({path history})
 ```
 
-The last four are the command loop (`co.fwoar.moldable-native.loop`, portable): the
+**One view at a time.** An inspector's pane has the pane of the view it shows; each other
+view is an entry with `"pending"` and no `"pane"`. A port that shows one hands the entry to
+the core with the UI it is in (`{name state basis offline}`; `Session.view`): the core has
+the pane, says what to post to the store, or makes it from the copy. The port decides
+nothing, and draws nothing else again.
+
+The last of them are the command loop (`co.fwoar.moldable-native.loop`, portable): the
 framework's interaction model decides what a tap runs; a command's state effects are
 applied, every other effect is handed back to the host, and a missing argument is
 reported rather than guessed.

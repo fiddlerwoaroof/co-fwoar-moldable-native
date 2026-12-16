@@ -27,6 +27,34 @@ public final class ScreenScrollState {
     }
 }
 
+/// A UI as it was drawn, for a view its inspectors left pending to be asked of
+/// (`Session.view`): which UI, in what state, over what.
+public struct DrawnUI: Sendable, Equatable {
+    public let name: String
+    public let state: JSON
+    /// What the store said the UI was drawn over (the tree's "basis"); nil where it said nothing.
+    public let basis: JSON?
+    public let source: String?
+    /// Drawn by the core, from the copy.
+    public let offline: Bool
+
+    public init(name: String, tree: PaneTree, offline: Bool = false) {
+        self.name = name
+        self.state = tree.state
+        self.basis = tree.extras["basis"]
+        self.source = tree.source
+        self.offline = offline
+    }
+
+    /// As the core is told it.
+    func json(withSource source: String? = nil) -> JSON {
+        var o: [String: JSON] = ["name": .string(name), "state": state, "offline": .bool(offline)]
+        if let basis { o["basis"] = basis }
+        if let source { o["source"] = .string(source) }
+        return .object(o)
+    }
+}
+
 /// An object described (the framework's `describe`): what it is called, and the UI
 /// `describe` drawn for it.
 public struct DescribedObject: Identifiable, Sendable {
@@ -99,6 +127,14 @@ public enum DisplayedScreen {
         /// server said when it was asked with that state; nil until it has (the tree's
         /// own answer, of when it was drawn, stands meanwhile).
         public var holds: JSON?
+        /// The same answers for what the views asked for since present (`Session.view`),
+        /// laid over those of the tree: its inspectors left them pending, and asked nothing
+        /// about them.
+        var viewsTested: JSON = [:]
+        /// Which drawing this is: another each time a tree is shown, the same while only
+        /// what was answered about it changes.
+        public let drawing: Int
+        @MainActor private static var drawings = 0
         public let scroll: ScreenScrollState
 
         @MainActor
@@ -112,6 +148,8 @@ public enum DisplayedScreen {
             reading: String? = nil,
             scroll: ScreenScrollState? = nil
         ) {
+            Self.drawings += 1
+            self.drawing = Self.drawings
             self.name = name
             self.state = state
             self.tree = tree
@@ -211,7 +249,8 @@ extension Session {
     public var applying: JSON {
         var all = tested.object ?? [:]
         all["commands"] = displayed.holds ?? tree?.enabledCommands ?? [:]
-        return .object(all)
+        guard case .document(let d) = displayed else { return .object(all) }
+        return JSON.object(all).answers(with: d.viewsTested)
     }
 
     /// The part of the page an address pointed at (its fragment), for the view to
@@ -281,5 +320,22 @@ extension Session {
         generation += 1
         answers = [:]
         displayed = .custom(Displayed.Custom(tree: made, model: model, offline: offline))
+    }
+}
+
+extension JSON {
+    /// Answers ({id {object answer}}, {"commands" {name true or {object true}}}) with
+    /// `more` laid over them, object by object: a command that applies whatever it is
+    /// given still does.
+    func answers(with more: JSON) -> JSON {
+        guard case .object(var all) = self, let more = more.object else { return self }
+        for (key, answer) in more {
+            if let held = all[key], held.object != nil, answer.object != nil {
+                all[key] = held.answers(with: answer)
+            } else if all[key]?.bool != true {
+                all[key] = answer
+            }
+        }
+        return .object(all)
     }
 }

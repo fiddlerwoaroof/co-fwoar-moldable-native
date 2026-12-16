@@ -660,3 +660,17 @@
         "each said in its place, in order, with the state the command left; one not said, as it was")
     (is (= out (loop/said-as out nil)) "with nothing to say, as it was")
     (is (= {"asking" {}} (loop/said-as {"asking" {}} says)) "what did not run has no effects to say")))
+
+(deftest a-pending-view-says-what-it-needs
+  (let [entry {"tag" "v" "title" "V" "pending" {"object" "=1815" "view" "v" "type" "year"}}
+        drawn {"name" "u" "state" {"a" "x" "b" nil} "basis" "1"}
+        want  (fn [more] (loop/view-wanted (merge drawn more) entry "s"))]
+    (is (= {"path" "/api/ui-view"
+            "body" {"name" "u" "state" {"a" "x" "b" nil} "object" "=1815" "view" "v" "type" "year" "form" "pane" "have" "s"}}
+           (:request (want {}))))
+    (is (= (:key (want {})) (:key (want {"state" {"a" "x"}}))) "a slot left empty is the slot not set")
+    (is (not= (:key (want {})) (:key (want {"basis" "2"}))) "drawn over something else, it is another")
+    (is (not= (:key (want {})) (:key (want {"state" {"a" "y"}}))))
+    (is (nil? (:key (want {"basis" nil}))))
+    (is (= {:draw true} (want {"offline" true})))
+    (is (nil? (loop/view-wanted drawn (dissoc entry "pending") nil)) "a view with its pane leaves nothing to ask")))

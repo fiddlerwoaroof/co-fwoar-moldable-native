@@ -12,6 +12,10 @@ public protocol Transport: Sendable {
     /// out (`{"uid" "token" "reuse": true}`), and the caller puts them back
     /// (`PaneTree.reusing`). Where nothing leaves any out, it is the whole tree.
     func panes(name: String, state: JSON, known: JSON) async throws -> PaneTree
+    /// One view of an object apart from its UI, which an inspector left pending: what the
+    /// core asks for it (`Core.viewAsked`'s "request": {"path" "body"}) -> the answer,
+    /// which the core makes the pane of.
+    func view(_ asked: JSON) async throws -> JSON
     /// Which of a UI's tested translators (a `:when` or a `:value` query) apply to which
     /// of the objects shown -> {id {object answer}}, asked of the server's graph as it
     /// is now (`POST /api/ui-applicable`); nil where the transport has nothing to ask
@@ -97,6 +101,9 @@ extension Transport {
     public func sources() async throws -> [String: String]? { nil }
     public func panes(name: String, state: JSON, known: JSON) async throws -> PaneTree {
         try await panes(name: name, state: state)
+    }
+    public func view(_ asked: JSON) async throws -> JSON {
+        try await write(asked["path"]?.string ?? "", asked["body"] ?? [:])
     }
     public func applicable(name: String, objects: [String]) async throws -> JSON? { nil }
     public func applicable(name: String, objects: [String], state: JSON) async throws -> JSON? {
@@ -355,6 +362,17 @@ public struct HTTPTransport: Transport {
                     body: Data(body.serialized.utf8))))
     }
 
+    /// The view's data as the core asks for it, with what the application asks to come
+    /// with every tree (the wiki's texts: what is kept to draw the view again offline).
+    public func view(_ asked: JSON) async throws -> JSON {
+        let body = asked["body"] ?? [:]
+        return try JSON.parse(
+            try await fetch(
+                asked["path"]?.string ?? "",
+                panesQuery + (panesQueryFor?(body["name"]?.string ?? "", body["state"] ?? [:]) ?? []),
+                method: "POST", body: Data(body.serialized.utf8)))
+    }
+
     /// `POST /api/ui-applicable`: the server's answer, over the graph as it is now.
     public func applicable(name: String, objects: [String]) async throws -> JSON? {
         try await post("/api/ui-applicable", ["name": .string(name), "objects": .array(objects.map(JSON.string))])
@@ -412,6 +430,20 @@ public final class LocalTransport: Transport, @unchecked Sendable {
     public func applicable(name: String, objects: [String], state: JSON) async throws -> JSON? {
         guard let doc = documents[name] else { return nil }
         return try lock.withLock { try core.applicable(source: doc.source, objects: objects, state: state) }
+    }
+
+    /// The view made by the core over the graph it was given, as the server would answer
+    /// with one whose data cannot be sent ({"view"}).
+    public func view(_ asked: JSON) async throws -> JSON {
+        let body = asked["body"] ?? [:]
+        let name = body["name"]?.string ?? ""
+        guard let doc = documents[name] else { throw Core.Failure(description: "no UI called \(name)") }
+        let drawn: JSON = ["name": .string(name), "state": body["state"] ?? [:], "source": .string(doc.source)]
+        var pending: [String: JSON] = [:]
+        for key in ["object", "view", "type"] { pending[key] = body[key] }
+        let made = try lock.withLock { try core.viewDrawn(in: drawn, ["pending": .object(pending)]) }
+        guard let view = made["view"] else { throw Core.Failure(description: "no such view in \(name)") }
+        return ["view": view]
     }
 
     public func panes(name: String, state: JSON) async throws -> PaneTree {
