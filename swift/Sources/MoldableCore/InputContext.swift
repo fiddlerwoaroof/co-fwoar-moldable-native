@@ -42,9 +42,10 @@ public struct Asking: Sendable {
 
 /// What gadgets that remember were last left holding, kept on the device between
 /// launches: a menu's last choice, by the name its gadget gives.
+@MainActor
 public enum Remembered {
     /// Where it is kept; a test gives its own.
-    nonisolated(unsafe) public static var store: UserDefaults = .standard
+    public static var store: UserDefaults = .standard
     private static let key = "moldable.remembered"
 
     public static var all: [String: String] {
@@ -100,6 +101,14 @@ public struct Wanted: Equatable, Sendable {
     public var isValue: Bool { type == "any" }
 }
 
+/// An object being dragged: over what panes, and which of what they show take it — nil
+/// until the core has said.
+struct Drag {
+    let dragged: JSON
+    let over: [JSON]
+    var takes: Set<JSON>?
+}
+
 extension Session {
     /// The gestures' words on this platform: a click and a right click, with ⌥ for
     /// describe, on the Mac; a tap and a long press on a touch screen, where describe
@@ -115,36 +124,50 @@ extension Session {
     /// The type of the object being pointed at for a wanted argument, or nil.
     public var accepting: String? { wanted.flatMap { $0.isValue ? nil : $0.type } }
 
-    private func remembered(_ key: String, _ ask: () throws -> JSON?) -> JSON? {
-        let full = "\(key)|\(accepting ?? "")|\(gestureWords.serialized)"
-        if let kept = answers[full] { return kept.isNull ? nil : kept }
-        let answer = (try? ask()) ?? nil
-        answers[full] = answer ?? .null
-        return answer
-    }
-
     /// What a gesture on a presentation would run: {"command" "doc" ["result"]}, or nil
     /// when it is not sensitive to it — in the input context: what answers the
     /// argument wanted.
-    public func hit(_ gesture: String, on presentation: JSON) -> JSON? {
-        guard let table = commandTable else { return nil }
-        return remembered("\(gesture)|\(presentation.serialized)") {
-            try core.gesture(table: table, tested: applying, on: presentation, gesture, accepting: accepting)
+    public func hit(_ gesture: String, on presentation: JSON) async -> JSON? {
+        guard let table = await tableInForce() else { return nil }
+        return await hit(gesture, on: presentation, table: table)
+    }
+
+    private func hit(_ gesture: String, on presentation: JSON, table: JSON) async -> JSON? {
+        let (tested, accepting) = (applying, accepting)
+        return try? await room.ask {
+            try $0.gesture(table: table, tested: tested, on: presentation, gesture, accepting: accepting)
         }
     }
 
-    /// Whether something might be dropped on a presentation: where a drop is offered.
-    public func dropTarget(_ presentation: JSON) -> Bool {
-        guard let table = commandTable else { return false }
-        return remembered("drop-target|\(presentation.serialized)") {
-            .bool((try? core.dropTarget(table: table, presentation)) ?? false)
-        }?.bool ?? false
+    /// A presentation begins to be dragged: what dropping it would do is asked once, for
+    /// everything shown that something may be dropped on, while it is on its way there.
+    public func dragBegan(_ dragged: JSON) {
+        guard drag?.dragged != dragged || drag?.over != can.made.basis.roots, wanted == nil, let table = commandTable else { return }
+        let tested = applying
+        let targets = can.answers.filter(\.value.drops).map(\.key).filter { $0 != dragged }
+        drag = Drag(dragged: dragged, over: can.made.basis.roots)
+        dragging?.cancel()
+        dragging = Task { [weak self, room] in
+            var takes: Set<JSON> = []
+            for target in targets {
+                guard
+                    let said = try? await room.ask({ core in
+                        Result { try core.dropHit(table: table, tested: tested, dragged: dragged, onto: target) }
+                    })
+                else { return }
+                if (try? said.get()) != nil { takes.insert(target) }
+            }
+            if !Task.isCancelled, self?.drag?.dragged == dragged { self?.drag?.takes = takes }
+        }
     }
 
-    /// What dropping `dragged` on `target` would run: {"command" "doc"}, or nil.
-    public func dropHit(_ dragged: JSON, onto target: JSON) -> JSON? {
-        guard let table = commandTable else { return nil }
-        return try? core.dropHit(table: table, tested: applying, dragged: dragged, onto: target)
+    /// Whether `target` takes what was dragged and is let go on it: what was asked as the
+    /// drag began; while that has no answer yet, it is taken, and the drop does what the
+    /// core then says (`drop`).
+    public func takes(_ dragged: JSON, onto target: JSON) -> Bool {
+        guard wanted == nil else { return false }
+        guard let drag, drag.dragged == dragged, let takes = drag.takes else { return true }
+        return takes.contains(target)
     }
 
     /// One presentation dropped on another: the drop translator's command, run with
@@ -152,75 +175,69 @@ extension Session {
     /// anything applied (nothing runs while an argument is pointed at).
     @discardableResult
     public func drop(_ dragged: JSON, onto target: JSON, given extra: [String: JSON] = [:]) async -> Bool {
-        guard wanted == nil, let command = dropHit(dragged, onto: target)?["command"] else { return false }
-        await run(command, given: extra.merging(["object": dragged, "target": target]) { _, new in new })
-        return true
-    }
-
-    /// What a gesture on a presentation would run, in words.
-    public func pointerDoc(_ gesture: String, on presentation: JSON) -> String? {
-        hit(gesture, on: presentation)?["doc"]?.string
-    }
-
-    /// The line said while a presentation is pointed at (hovered, or held): its type and
-    /// what each gesture would do, in this platform's words.
-    public func pointerLine(on presentation: JSON) -> String? {
-        guard let table = commandTable else { return nil }
-        return remembered("line|\(presentation.serialized)") {
-            try core.pointerDoc(table: table, tested: applying, on: presentation, accepting: accepting, words: gestureWords)
-                .map(JSON.string)
-        }?.string
-    }
-
-    /// The menu a presentation raises (a right click, a long press, or a click where
-    /// select does nothing): one entry per command a translator offers.
-    public func menu(for presentation: JSON) -> [JSON] {
-        guard let table = commandTable else { return [] }
-        return remembered("menu|\(presentation.serialized)") {
-            .array(try core.menu(table: table, tested: applying, on: presentation, accepting: accepting, words: gestureWords))
-        }?.array ?? []
+        var applied = false
+        await run { [self] table in
+            let tested = applying
+            guard wanted == nil,
+                let hit = try await room.ask({ try $0.dropHit(table: table, tested: tested, dragged: dragged, onto: target) }),
+                let command = hit["command"]
+            else { return nil }
+            applied = true
+            return Issued(command: command, given: extra.merging(["object": dragged, "target": target]) { _, new in new })
+        }
+        return applied
     }
 
     /// A gesture on a presentation: at the top level, run what the best translator for
     /// it offers; while an object is wanted, answer it with what the translator gives.
     public func gesture(_ gesture: String, on presentation: JSON, given extra: [String: JSON] = [:]) async {
-        guard let hit = hit(gesture, on: presentation) else { return }
-        if accepting != nil {
-            await answer(hit["result"] ?? presentation)
-        } else if let command = hit["command"] {
-            await run(command, given: extra.merging(["object": presentation]) { a, _ in a })
+        await run { [self] table in
+            guard let hit = await hit(gesture, on: presentation, table: table) else { return nil }
+            if accepting != nil { return try await answered(with: hit["result"] ?? presentation) }
+            return hit["command"].map { Issued(command: $0, given: extra.merging(["object": presentation]) { a, _ in a }) }
         }
     }
 
     /// A menu entry chosen: its command, on the presentation the menu was raised on (an
     /// entry in the input context answers the argument instead).
     public func choose(_ item: JSON, on presentation: JSON, given extra: [String: JSON] = [:]) async {
-        if accepting != nil {
-            await answer(item["result"] ?? presentation)
-        } else if let command = item["command"] {
-            await run(command, given: extra.merging(["object": presentation]) { _, object in object })
+        await run { [self] _ in
+            if accepting != nil { return try await answered(with: item["result"] ?? presentation) }
+            return item["command"].map {
+                Issued(command: $0, given: extra.merging(["object": presentation]) { _, object in object })
+            }
         }
     }
 
     /// The command loop wants an argument: point at it, or ask for it.
-    func want(_ wanting: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) {
+    func want(_ wanting: JSON, command: JSON, given: [String: JSON], fromAddress: Bool) async {
         let arg = wanting["arg"]?.string ?? "argument"
         let type = wanting["type"]?.string ?? "any"
         let doc = wanting["doc"]?.string ?? command[0]?.string ?? ""
-        let prompt = type == "any" ? "\(doc): \(arg)" : ((try? core.acceptPrompt("\(doc): \(arg)", type: type)) ?? doc)
-        wanted = Wanted(
+        var prompt = "\(doc): \(arg)"
+        if type != "any" { prompt = (try? await room.ask { [prompt] in try $0.acceptPrompt(prompt, type: type) }) ?? doc }
+        let next = Wanted(
             command: command, given: given, arg: arg, type: type, index: Int(wanting["index"]?.number ?? 0),
             doc: doc, prompt: prompt, fromAddress: fromAddress, naming: type == "any" ? nil : wanting["naming"],
             offered: type == "any" ? nil : wanting["default"])
-        answers = [:]
+        await once {
+            $0.wanted = next
+        } _: {
+            wanted = next
+        }
         notice = nil
     }
 
     /// The object pointed at answers the argument wanted: the command runs again with it.
     public func answer(_ object: JSON) async {
-        guard let wanted, !wanted.isValue else { return }
+        await run { [self] _ in try await answered(with: object) }
+    }
+
+    /// The command that wants an object, given it.
+    private func answered(with object: JSON) async throws -> Issued? {
+        guard let wanted, !wanted.isValue else { return nil }
         let key = "accepted:\(wanted.arg)"
-        await give(.string(key), given: wanted.given.merging([key: object]) { _, new in new })
+        return try await given(.string(key), given: wanted.given.merging([key: object]) { _, new in new })
     }
 
     /// The object offered for the argument wanted — the last pointed at that fits — is
@@ -231,9 +248,11 @@ extension Session {
     }
 
     /// The palette is opened: every command by name (the effect of `command-palette`).
-    /// Not while an object is pointed at or a sheet is asking.
-    func openPalette() {
+    /// Not while an object is pointed at or a sheet is asking. What it lists is found first:
+    /// it does not open empty.
+    func openPalette() async {
         guard wanted == nil, asking == nil, confirming == nil else { return }
+        paletteFound = await paletteEntries()
         paletteOpen = true
     }
 
@@ -243,9 +262,18 @@ extension Session {
     /// What the palette lists for what was typed: the commands of the table in force
     /// offered by name, as the command loop finds them (the first is what accepting the
     /// text runs).
-    public func paletteEntries(_ text: String = "") -> [JSON] {
-        guard let table = commandTable else { return [] }
-        return (try? core.palette(table: table, text: text, tested: applying)) ?? []
+    public func paletteEntries(_ text: String = "") async -> [JSON] {
+        await settled()
+        guard let table = await tableInForce() else { return [] }
+        let tested = applying
+        return (try? await room.ask { try $0.palette(table: table, text: text, tested: tested) }) ?? []
+    }
+
+    /// What was typed into the palette is found, and listed (`paletteFound`) — unless more
+    /// was typed meanwhile (the task is cancelled).
+    public func find(_ text: String) async {
+        let found = await paletteEntries(text)
+        if !Task.isCancelled { paletteFound = found }
     }
 
     /// A command chosen in the palette: the palette closes and the command is run with
@@ -260,7 +288,7 @@ extension Session {
     /// left it on (`selected`, an index into what the text finds), else the first of
     /// what was typed; with nothing typed and none selected, or nothing found, nothing is.
     public func acceptPalette(_ text: String, selected: Int? = nil) async {
-        let entries = paletteEntries(text)
+        let entries = await paletteEntries(text)
         let index = selected ?? (text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0)
         guard let index, entries.indices.contains(index), let name = entries[index]["command"]?.string
         else { return }
@@ -270,15 +298,16 @@ extension Session {
     /// The row of the palette's list selected after an arrow key (`by`: +1 down, -1 up)
     /// from the one selected now, among what `text` finds: the command loop's step
     /// (`Core.paletteStep`).
-    public func paletteStep(_ text: String, selected: Int?, by: Int) -> Int? {
-        (try? core.paletteStep(count: paletteEntries(text).count, selected: selected, by: by)) ?? nil
+    public func paletteStep(_ text: String, selected: Int?, by: Int) async -> Int? {
+        let count = await paletteEntries(text).count
+        return (try? await room.ask { try $0.paletteStep(count: count, selected: selected, by: by) }) ?? nil
     }
 
     /// Of what a field that completes offers (`options`: [{"value" "text"}]), those that
     /// fit what was typed — the first of them, and how many fit: what a searchable
     /// picker lists (the core's `completions`: found as the store finds them).
-    public func completions(of options: JSON, for text: String) -> (options: [JSON], total: Int) {
-        (try? core.completions(options: options, text: text)) ?? ([], 0)
+    public func completions(of options: JSON, for text: String) async -> (options: [JSON], total: Int) {
+        (try? await room.ask { try $0.completions(options: options, text: text) }) ?? ([], 0)
     }
 
     /// What a field that completes among more than a field is sent (`gadget`: it says
@@ -298,7 +327,7 @@ extension Session {
                 return (options, Int(out["total"]?.number ?? Double(options.count)))
             }
         }
-        return completions(of: gadget["options"] ?? [], for: text)
+        return await completions(of: gadget["options"] ?? [], for: text)
     }
 
     /// Whether the object wanted can be named in a sheet instead of pointed at.
@@ -317,7 +346,12 @@ extension Session {
     /// The command loop asks for a command's arguments in one sheet: the view that
     /// :accepts it (from the server; else drawn here over the copy of the graph), or a
     /// field for each argument, each holding what the command has for it.
-    func ask(_ asking: JSON, command: JSON, given: [String: JSON], fromAddress: Bool, naming: Bool = false) async {
+    func ask(
+        _ asking: JSON, command: JSON, given: [String: JSON], fromAddress: Bool, naming: Bool = false, following: Bool = false
+    )
+        async
+    {
+        let typed = live
         let name = asking["command"]?.string ?? command[0]?.string ?? ""
         let doc = asking["doc"]?.string ?? name
         let fields = (asking["args"]?.array ?? []).map {
@@ -342,29 +376,44 @@ extension Session {
         } catch {
             // (the core is given the document itself — the one shown, as it was drawn or
             // as the copy keeps it — and reads its types from it, as the server does)
-            if hasGraph {
-                let source = tree?.source ?? self.name.flatMap { cache?.source($0) }
-                view = try? core.acceptPanes(command: name, supplied: supplied, asking: asked, source: source)
+            if await readied() {
+                var source = tree?.source
+                if source == nil, let shown = self.name { source = await kept(source: shown) }
+                view = try? await room.ask { [asked, source] in
+                    try $0.acceptPanes(command: name, supplied: supplied, asking: asked, source: source)
+                }
             }
         }
-        let prepared = (try? core.prepareSheet(asking: asking, view: view, remembered: Remembered.all)) ?? [:]
-        let reads = (prepared["reads"]?.object ?? [:]).compactMapValues(\.string)
-        release()
-        for (name, value) in prepared["live"]?.object ?? [:] { value.string.map { setLive(name, $0) } }
-        // the gadgets that decide how another value is asked for, and what they hold now
+        let remembered = Remembered.all
+        let drawn = view
+        let prepared =
+            (try? await room.ask { try $0.prepareSheet(asking: asking, view: drawn, remembered: remembered) }) ?? [:]
+        // (the sheet it was to be made again from was cancelled, or accepted, meanwhile)
+        if following, self.asking == nil { return }
+        let begins = (prepared["live"]?.object ?? [:]).compactMapValues(\.string)
+        // the gadgets that decide how another value is asked for, and what they begin with
         var decided: [String: String] = [:]
         func deciding(_ pane: JSON) {
             if let gadget = pane["gadget"], gadget["decides"]?.bool == true, let live = gadget["live"]?.string {
-                decided[live] = held(live) ?? ""
+                decided[live] = begins[live] ?? ""
             }
             pane.children.forEach(deciding)
         }
         view?["root"].map(deciding)
-        self.asking = Asking(
+        let sheet = Asking(
             command: command, given: given, doc: doc, title: prepared["title"]?.string ?? doc, fields: fields,
-            tree: view.map(PaneTree.init), reads: reads,
+            tree: view.map(PaneTree.init), reads: (prepared["reads"]?.object ?? [:]).compactMapValues(\.string),
             remembers: (prepared["remember"]?.object ?? [:]).compactMapValues(\.string), fromAddress: fromAddress,
             naming: naming, asked: asking, decided: decided)
+        await once(while: !following || self.asking != nil) {
+            $0.asking = sheet.tree
+        } _: {
+            // what was typed into the sheet while it was being made again stays
+            let since = following ? live.filter { typed[$0.key] != $0.value } : [:]
+            release()
+            for (name, value) in begins.merging(since, uniquingKeysWith: { $1 }) { setLive(name, value) }
+            self.asking = sheet
+        }
         notice = nil
     }
 
@@ -390,7 +439,7 @@ extension Session {
             })
         await ask(
             .object(asked), command: asking.command, given: asking.given, fromAddress: asking.fromAddress,
-            naming: asking.naming)
+            naming: asking.naming, following: true)
     }
 
     /// The pane that edits a value in place (an `:edit`) whose view holds the value
@@ -417,26 +466,29 @@ extension Session {
     /// value — as the browser issues it when the element holding it changes. What was
     /// held is then let go: the gadget shows what the tree, drawn again, gives it.
     public func commit(live name: String) async {
+        await written()
         guard let pane = editing(live: name), let base = pane["changed"]?.array, let held = held(name) else { return }
         if held != (pane["value"]?.string ?? "") { await run(.array(base + [.value(held)])) }
-        release { $0 == name }
+        // (what was typed since it was given stays)
+        if self.held(name) == held { release { $0 == name } }
     }
 
     /// The sheet is accepted: what it holds is the command's arguments, and it runs
     /// (an object left empty is then pointed at).
     public func acceptSheet() async {
-        guard let asking, let table = commandTable else { return }
+        await written()
+        guard let asking else { return }
         // a field that decides how another is asked for was changed: the sheet is made
         // again first, and stays (as the browser's does)
         if sheetIsStale {
             await followSheet()
         } else {
-            await accept(asking, table: table)
+            await accept(asking)
         }
     }
 
     /// What the sheet holds is given to its command, and the sheet goes.
-    private func accept(_ asking: Asking, table: JSON) async {
+    private func accept(_ asking: Asking) async {
         var values: [String: String] = [:]
         for f in asking.fields {
             if let v = held(asking.reads[f.arg] ?? f.arg) { values[f.arg] = v }
@@ -446,23 +498,19 @@ extension Session {
         }
         self.asking = nil
         release()
-        if asking.naming {
-            // the object wanted, named: it answers the argument as one pointed at does
-            guard let wanted, let naming = wanted.naming else { return }
-            do {
-                if let object = try core.named(naming: naming, values: values) { await give(object, given: wanted.given) }
-            } catch {
-                notice = plainly(error)
+        let held = values
+        await run { [self] table in
+            guard asking.naming else {
+                let again = try await room.ask { try $0.accepted(table: table, command: asking.command, values: held) }
+                return Issued(
+                    command: again, given: asking.given.merging(["moldable/accepted": true]) { _, new in new },
+                    fromAddress: asking.fromAddress)
             }
-            return
-        }
-        do {
-            let again = try core.accepted(table: table, command: asking.command, values: values)
-            await run(
-                again, given: asking.given.merging(["moldable/accepted": true]) { _, new in new }, table: table,
-                fromAddress: asking.fromAddress)
-        } catch {
-            notice = plainly(error)
+            // the object wanted, named: it answers the argument as one pointed at does
+            guard let wanted, let naming = wanted.naming,
+                let object = try await room.ask({ try $0.named(naming: naming, values: held) })
+            else { return nil }
+            return try await given(object, given: wanted.given)
         }
     }
 
@@ -474,11 +522,13 @@ extension Session {
 
     /// The command's question is answered yes: it runs.
     public func confirm() async {
-        guard let confirming, let table = commandTable else { return }
+        guard let confirming else { return }
         self.confirming = nil
-        await run(
-            confirming.command, given: confirming.given.merging(["moldable/confirmed": true]) { _, new in new },
-            table: table, fromAddress: confirming.fromAddress)
+        await run { _ in
+            Issued(
+                command: confirming.command, given: confirming.given.merging(["moldable/confirmed": true]) { _, new in new },
+                fromAddress: confirming.fromAddress)
+        }
     }
 
     /// The command's question is answered no: nothing is done.
@@ -487,14 +537,14 @@ extension Session {
     /// The argument wanted is not given: the command is not run.
     public func cancelWanted() {
         wanted = nil
-        answers = [:]
     }
 
-    private func give(_ value: JSON, given: [String: JSON]) async {
-        guard let wanted, let table = commandTable else { return }
-        let next = (try? core.give(command: wanted.command, index: wanted.index, value: value)) ?? wanted.command
+    /// The command that wants an argument, with `value` for it; nothing is wanted then.
+    private func given(_ value: JSON, given: [String: JSON]) async throws -> Issued? {
+        guard let wanted else { return nil }
+        let next = try? await room.ask { try $0.give(command: wanted.command, index: wanted.index, value: value) }
+        guard self.wanted == wanted else { return nil }  // (given up meanwhile)
         self.wanted = nil
-        answers = [:]
-        await run(next, given: given, table: table, fromAddress: wanted.fromAddress)
+        return Issued(command: next ?? wanted.command, given: given, fromAddress: wanted.fromAddress)
     }
 }

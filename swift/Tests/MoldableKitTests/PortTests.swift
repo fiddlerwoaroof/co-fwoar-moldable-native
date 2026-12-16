@@ -41,7 +41,8 @@ final class PortTests: XCTestCase {
         await s.show("own")
         XCTAssertEqual(s.state["who"], "ada")
         let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
-        XCTAssertEqual(s.pointerDoc("select", on: grace), "Show whom they know")
+        let said1 = await s.answered(for: grace)
+        XCTAssertEqual(said1.hit("select")?["doc"]?.string, "Show whom they know")
         await s.gesture("select", on: grace)
         XCTAssertEqual(s.state["who"], "grace")
         XCTAssertNil(s.notice)
@@ -199,9 +200,12 @@ final class PortTests: XCTestCase {
         await s.run(["pick"])
         XCTAssertEqual(s.accepting, "person")
         XCTAssertTrue(s.wanted?.prompt.contains("point at a person") ?? false, s.wanted?.prompt ?? "")
-        XCTAssertNil(s.hit("select", on: london), "another type is not sensitive")
-        XCTAssertNotNil(s.pointerLine(on: grace))
-        XCTAssertFalse(s.menu(for: grace).isEmpty)
+        let hit1 = await s.hit("select", on: london)
+        XCTAssertNil(hit1, "another type is not sensitive")
+        let said2 = await s.answered(for: grace)
+        XCTAssertNotNil(said2.line)
+        let said3 = await s.answered(for: grace)
+        XCTAssertFalse(said3.menu.isEmpty)
         await s.gesture("select", on: london)
         XCTAssertEqual(s.accepting, "person", "a click on what does not answer does nothing")
         await s.gesture("select", on: grace)
@@ -251,14 +255,20 @@ final class PortTests: XCTestCase {
         let link: JSON = ["type": "link", "object": "https://example.org", "value": true, "title": "a site"]
         // a heading: nothing on a click (it is read and selected, never moved), a link to
         // its place in the menu
-        XCTAssertNil(s.hit("select", on: heading))
-        XCTAssertEqual(s.menu(for: heading).map { $0["command"]?[0]?.string }, ["copy-link"])
+        let hit2 = await s.hit("select", on: heading)
+        XCTAssertNil(hit2)
+        let said4 = await s.answered(for: heading)
+        XCTAssertEqual(said4.menu.map { $0["command"]?[0]?.string }, ["copy-link"])
         // code: nothing on a click (its text stays selectable), copying in the menu
-        XCTAssertNil(s.hit("select", on: code))
-        XCTAssertEqual(s.menu(for: code).map { $0["command"]?[0]?.string }, ["copy-text"])
+        let hit3 = await s.hit("select", on: code)
+        XCTAssertNil(hit3)
+        let said5 = await s.answered(for: code)
+        XCTAssertEqual(said5.menu.map { $0["command"]?[0]?.string }, ["copy-text"])
         // a link out: opened by select, its address copied from the menu
-        XCTAssertEqual(s.hit("select", on: link)?["command"], ["open-link", "object"])
-        XCTAssertTrue(s.menu(for: link).contains { $0["command"]?[0]?.string == "copy-text" })
+        let hit4 = await s.hit("select", on: link)
+        XCTAssertEqual(hit4?["command"], ["open-link", "object"])
+        let said6 = await s.answered(for: link)
+        XCTAssertTrue(said6.menu.contains { $0["command"]?[0]?.string == "copy-text" })
         // as an address inside a run of text, it comes back whole
         let url = try XCTUnwrap(PresentationLink.url(for: link))
         XCTAssertEqual(PresentationLink.presentation(in: url), link)
@@ -270,8 +280,10 @@ final class PortTests: XCTestCase {
         await s.show("own")
         let grace: JSON = ["eid": 4, "type": "person", "title": "Grace Hopper", "object": "grace", "ns": "person"]
         s.gestureWords = ["select": "tap", "menu": "long press"]
-        XCTAssertEqual(s.pointerLine(on: grace), "person  ·  tap: Show whom they know  ·  long press: menu")
-        XCTAssertEqual(s.menu(for: grace).first?["gesture"], "tap")
+        let said7 = await s.answered(for: grace)
+        XCTAssertEqual(said7.line, "person  ·  tap: Show whom they know  ·  long press: menu")
+        let said8 = await s.answered(for: grace)
+        XCTAssertEqual(said8.menu.first?["gesture"], "tap")
     }
 
     /// The test document drawn, written as a PNG where $MOLDABLE_SNAPSHOTS names a

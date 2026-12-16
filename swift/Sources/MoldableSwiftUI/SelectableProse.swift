@@ -308,10 +308,11 @@ extension SelectableProse {
                 let ctx = prose.ctx
                 let session = ctx.session
                 var elements: [UIMenuElement] = []
-                if session.hit("select", on: presentation) != nil {
+                let answer = session.answer(for: presentation)
+                if answer.select != nil {
                     elements.append(UIAction(title: "Open") { _ in open(url) })
                 }
-                let menuActions = session.menu(for: presentation).map { item in
+                let menuActions = answer.menu.map { item in
                     UIAction(title: item["label"]?.string ?? "?") { _ in
                         Task { await session.choose(item, on: presentation, given: ctx.given) }
                     }

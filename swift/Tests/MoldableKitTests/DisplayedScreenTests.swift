@@ -15,7 +15,7 @@ final class DisplayedScreenTests: XCTestCase {
                 core: try Fixtures.core(), documents: docs,
                 snapshot: try XCTUnwrap(inputs["snapshot"]).serialized,
                 library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string)))
-        let session = Session(transport: server, core: try Core(), cache: OfflineCache(directory: dir))
+        let session = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         if syncCopy { _ = await session.sync() }
         return (server, session, dir)
     }
@@ -60,7 +60,7 @@ final class DisplayedScreenTests: XCTestCase {
 
         let made = PaneTree(["title": "Ask", "root": ["tag": "made", "kind": "control"]])
         let box = CustomModel()
-        session.present(made, model: box)
+        await session.present(made, model: box)
 
         server.down = true
         await session.show("own")
@@ -85,7 +85,7 @@ final class DisplayedScreenTests: XCTestCase {
         XCTAssertTrue(session.offline, "empty session notes offline after failed listing")
 
         let gallery = PaneTree(["title": "UIs", "root": ["tag": "ui-gallery", "kind": "control"]])
-        session.present(gallery)
+        await session.present(gallery)
         XCTAssertTrue(session.offline, "gallery presented while offline stays offline")
 
         server.down = false

@@ -7,16 +7,30 @@ import os
 /// runs are decided by the same code as on the server and in the browser — never by
 /// Swift written beside it.
 ///
-/// Everything crosses the bridge as JSON text. Not thread-safe: use one from one
-/// actor (a `Session` keeps its own on the main actor).
+/// Everything crosses the bridge as JSON text. The engine starts with the first call, on the
+/// thread that makes it. It is nobody's to share: a session's is given to its `CoreRoom`,
+/// which alone calls it, on the thread it has for it.
 public final class Core {
     public struct Failure: Error, CustomStringConvertible {
         public var description: String
     }
+    /// What the application's core asks of its port: a function given a string (or
+    /// nothing) -> a string, or nil for null. Called on the thread the core draws on.
+    public typealias Host = @Sendable (String?) -> String?
 
-    private let context: JSContext
-    private let api: JSValue
-    private var thrown: String?
+    /// The engine once it has started.
+    private struct Engine {
+        let context: JSContext
+        let api: JSValue
+        let thrown: Thrown
+    }
+    /// What the script last threw.
+    private final class Thrown { var text: String? }
+
+    private let script: @Sendable () throws -> String
+    private var host: [String: Host]
+    private var engine: Result<Engine, any Error>?
+    private var lastTable: (table: JSON, text: String)?
 
     /// The script `../build.sh` compiles, as this package carries it.
     public static func bundledScript() throws -> String {
@@ -26,21 +40,48 @@ public final class Core {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    public init(script: String? = nil) throws {
+    /// A core that runs `script` (the framework's own, or an application's), read and
+    /// evaluated at the first call; `host`: what it may ask of its port, by name
+    /// (`provide`). Where the script cannot be read or run, every call says so.
+    public init(script: @escaping @Sendable () throws -> String = { try Core.bundledScript() }, host: [String: Host] = [:]) {
+        self.script = script
+        self.host = host
+    }
+
+    /// Load the graph and the components a copy keeps -> whether it keeps any.
+    func load(kept cache: OfflineCache) -> Result<Bool, Failure> {
+        Result {
+            guard let snapshot = cache.snapshot else { return false }
+            try load(snapshot: snapshot)
+            try setLibrary(cache.library ?? [:])
+            return true
+        }
+        .mapError { Failure(description: plainly($0)) }
+    }
+
+    private func started() throws -> Engine {
+        if let engine { return try engine.get() }
+        let made = Result { try start() }
+        engine = made
+        return try made.get()
+    }
+
+    private func start() throws -> Engine {
         guard let context = JSContext() else { throw Failure(description: "no JavaScript context") }
-        self.context = context
-        var failure: String?
-        context.exceptionHandler = { _, exception in failure = exception?.toString() }
-        let script = try script ?? Core.bundledScript()
+        let thrown = Thrown()
+        context.exceptionHandler = { _, exception in thrown.text = exception?.toString() ?? "an exception" }
+        let script = try script()
+        let start = ContinuousClock.now
         let interval = Core.signposter.beginInterval("evaluate", id: Core.signposter.makeSignpostID())
         context.evaluateScript(script)
         Core.signposter.endInterval("evaluate", interval)
-        if let failure { throw Failure(description: "the core's script failed: \(failure)") }
+        MainThreadWatch.note("core evaluate", since: start)
+        if let failure = thrown.text { throw Failure(description: "the core's script failed: \(failure)") }
         guard let api = context.objectForKeyedSubscript("moldableCore"), api.isObject, !api.isUndefined else {
             throw Failure(description: "the core's script left no moldableCore")
         }
-        self.api = api
-        context.exceptionHandler = { [weak self] _, exception in self?.thrown = exception?.toString() ?? "an exception" }
+        for (name, answer) in host { Core.provide(name, answer, in: context) }
+        return Engine(context: context, api: api, thrown: thrown)
     }
 
     /// Each call into the core is an interval (subsystem co.fwoar.moldable, category core;
@@ -49,19 +90,21 @@ public final class Core {
     static let signposter = OSSignposter(subsystem: "co.fwoar.moldable", category: "core")
 
     private func call(_ name: String, _ args: [Any]) throws -> JSValue {
-        thrown = nil
+        let engine = try started()
+        engine.thrown.text = nil
+        let start = ContinuousClock.now
         let interval = Core.signposter.beginInterval("call", id: Core.signposter.makeSignpostID(), "\(name, privacy: .public)")
-        let result = api.invokeMethod(name, withArguments: args)
+        let result = engine.api.invokeMethod(name, withArguments: args)
         Core.signposter.endInterval("call", interval)
-        if let thrown { throw Failure(description: "\(name): \(thrown)") }
+        MainThreadWatch.note("core \(name)", since: start)
+        if let thrown = engine.thrown.text { throw Failure(description: "\(name): \(thrown)") }
         guard let result else { throw Failure(description: "\(name): no answer") }
         return result
     }
 
     private func json(_ name: String, _ args: [Any]) throws -> JSON {
-        let value = try call(name, args)
-        if value.isNull || value.isUndefined { return .null }
-        return try JSON.parse(value.toString())
+        guard let text = try string(name, args) else { return .null }
+        return try JSON.parse(text)
     }
 
     private func string(_ name: String, _ args: [Any]) throws -> String? {
@@ -69,11 +112,20 @@ public final class Core {
         return value.isNull || value.isUndefined ? nil : value.toString()
     }
 
+    private func bool(_ name: String, _ args: [Any]) throws -> Bool {
+        try call(name, args).toBool()
+    }
+
     /// Answer the core's host object (`moldableHost`): its function `name`, given a
     /// string (or nothing) -> a string, or nil for null. What an application's core asks
     /// of its port (the wiki's: a page's text, from the offline copy) is answered here;
-    /// the core calls it while it draws, on the caller's thread.
-    public func provide(_ name: String, _ answer: @escaping (String?) -> String?) {
+    /// the core calls it while it draws, on the thread it draws on.
+    public func provide(_ name: String, _ answer: @escaping Host) {
+        host[name] = answer
+        if case .success(let engine)? = engine { Core.provide(name, answer, in: engine.context) }
+    }
+
+    private static func provide(_ name: String, _ answer: @escaping Host, in context: JSContext) {
         let host: JSValue
         if let kept = context.objectForKeyedSubscript("moldableHost"), kept.isObject {
             host = kept
@@ -93,11 +145,11 @@ public final class Core {
     public func offered(_ name: String, _ args: [String]) throws -> String? { try string("offered", [name] + args) }
 
     /// The graph to draw over: a snapshot as the server writes one ({db, schema}).
-    public func load(snapshot: String) throws { _ = try call("load", [snapshot]) }
+    public func load(snapshot: String) throws { _ = try string("load", [snapshot]) }
 
     /// The composite components to draw with: tag -> EDN text.
     public func setLibrary(_ sources: [String: String]) throws {
-        _ = try call("setLibrary", [JSON.object(sources.mapValues(JSON.string)).serialized])
+        _ = try string("setLibrary", [JSON.object(sources.mapValues(JSON.string)).serialized])
     }
 
     /// A UI document (its EDN text) in a state -> its pane tree.
@@ -133,21 +185,21 @@ public final class Core {
     ) throws -> JSON? {
         let hit = try json(
             "gesture",
-            [table.serialized, tested.serialized, presentation.serialized, gesture, accepting.map { $0 as Any } ?? NSNull()])
+            [written(table), tested.serialized, presentation.serialized, gesture, accepting.map { $0 as Any } ?? NSNull()])
         return hit.isNull ? nil : hit
     }
 
     /// What dropping one presentation on another runs: {"command" "doc" …}, or nil
     /// where the target is no place to drop it.
     public func dropHit(table: JSON, tested: JSON = [:], dragged: JSON, onto target: JSON) throws -> JSON? {
-        let hit = try json("dropHit", [table.serialized, tested.serialized, dragged.serialized, target.serialized])
+        let hit = try json("dropHit", [written(table), tested.serialized, dragged.serialized, target.serialized])
         return hit.isNull ? nil : hit
     }
 
     /// Might something be dropped on this presentation (a drop translator names one of
     /// its types)?
     public func dropTarget(table: JSON, _ presentation: JSON) throws -> Bool {
-        try call("dropTarget", [table.serialized, presentation.serialized]).toBool()
+        try bool("dropTarget", [written(table), presentation.serialized])
     }
 
     /// The menu a presentation raises: [{"command" "label" ["gesture"] …}], best first,
@@ -158,7 +210,7 @@ public final class Core {
         try json(
             "menu",
             [
-                table.serialized, tested.serialized, presentation.serialized,
+                written(table), tested.serialized, presentation.serialized,
                 accepting.map { $0 as Any } ?? NSNull(), words.map { $0.serialized as Any } ?? NSNull(),
             ]
         ).array ?? []
@@ -172,11 +224,37 @@ public final class Core {
         try string(
             "pointerDoc",
             [
-                table.serialized, tested.serialized, presentation.serialized,
+                written(table), tested.serialized, presentation.serialized,
                 accepting.map { $0 as Any } ?? NSNull(), words.map { $0.serialized as Any } ?? NSNull(),
             ])
     }
 
+    /// All a port draws by, for the presentations of a tree and the commands its gadgets are
+    /// written with, in one call: {"presentations" [{"select" "describe" "menu" "line"
+    /// "drops"}] "commands" [whether each may be run now]}, each in its order
+    /// (`gesture`, `menu`, `pointerDoc`, `dropTarget`, `enabled`).
+    func answers(table: JSON, basis: Interaction.Basis, presentations: [JSON], commands: [JSON]) throws -> JSON {
+        try json(
+            "answers",
+            [
+                written(table), basis.tested.serialized, basis.state.serialized, basis.accepting.map { $0 as Any } ?? NSNull(),
+                basis.words.serialized,
+                JSON.array(presentations).serialized, JSON.array(commands).serialized,
+            ])
+    }
+
+    /// A command table's text: every call names one, the same one until another tree is shown.
+    private func written(_ table: JSON) -> String {
+        if let lastTable, lastTable.table == table { return lastTable.text }
+        let text = table.serialized
+        lastTable = (table, text)
+        return text
+    }
+}
+
+// MARK: - The command loop, addresses, sheets
+
+extension Core {
     /// What to say while an argument of `type` is wanted (pointed at).
     public func acceptPrompt(_ prompt: String, type: String) throws -> String {
         try string("acceptPrompt", [prompt, type]) ?? prompt
@@ -204,7 +282,7 @@ public final class Core {
     /// What an address (a decoded path, no fragment) runs, by the route table of the
     /// application's frame (a UI document's EDN text) -> [name arg ...], or nil.
     public func address(table: JSON, frame: String, path: String) throws -> JSON? {
-        let command = try json("address", [table.serialized, frame, path])
+        let command = try json("address", [written(table), frame, path])
         return command.isNull ? nil : command
     }
 
@@ -217,7 +295,7 @@ public final class Core {
     /// Where a command that has run is shown, by the frame's route table ->
     /// {"path" "history"}, or nil where no route is for it.
     public func executed(table: JSON, frame: String, command: JSON, given: JSON = [:]) throws -> JSON? {
-        let at = try json("executed", [table.serialized, frame, command.serialized, given.serialized])
+        let at = try json("executed", [written(table), frame, command.serialized, given.serialized])
         return at.isNull ? nil : at
     }
 
@@ -227,14 +305,14 @@ public final class Core {
     /// page's ref, one `ui:<name>` where a UI is shown, one `route:<part>`. What
     /// follows the router marks its own entry by these keys.
     public func current(table: JSON, frame: String, path: String) throws -> [[JSON]] {
-        (try json("current", [table.serialized, frame, path]).array ?? []).compactMap(\.array)
+        (try json("current", [written(table), frame, path]).array ?? []).compactMap(\.array)
     }
 
     /// The commands of a table that take a place in a toolbar
     /// (`co.fwoar.moldable-native.loop/toolbar`) -> the rows [[command, group, label,
     /// title, symbol, gated, key, other-key] ...] of a `:commands` component's live `:toolbar`.
     public func toolbar(table: JSON) throws -> [[JSON]] {
-        (try json("toolbar", [table.serialized]).array ?? []).compactMap(\.array)
+        (try json("toolbar", [written(table)]).array ?? []).compactMap(\.array)
     }
 
     /// Run a command: {"state" "changed" "effects"} (the effects left for the host);
@@ -247,7 +325,7 @@ public final class Core {
     /// does not hold by `tested`'s answers), {"disabled" {"command" "doc"}}.
     public func run(table: JSON, command: JSON, given: JSON = [:], state: JSON, tested: JSON = [:]) throws -> JSON {
         try json(
-            "run", [table.serialized, command.serialized, given.serialized, state.serialized, tested.serialized])
+            "run", [written(table), command.serialized, given.serialized, state.serialized, tested.serialized])
     }
 
     /// The commands of a table that may not be run now, by name
@@ -257,7 +335,7 @@ public final class Core {
     /// takes from the slot, its `:when` asking about that object) is answered for it.
     public func disabled(table: JSON, tested: JSON = [:], state: JSON = [:]) throws -> Set<String> {
         Set(
-            (try json("disabled", [table.serialized, tested.serialized, state.serialized]).array ?? [])
+            (try json("disabled", [written(table), tested.serialized, state.serialized]).array ?? [])
                 .compactMap(\.string))
     }
 
@@ -268,10 +346,9 @@ public final class Core {
     public func enabled(
         table: JSON, tested: JSON = [:], command: JSON, given: JSON = [:], state: JSON = [:]
     ) throws -> Bool {
-        try call(
+        try bool(
             "enabledCommand",
-            [table.serialized, tested.serialized, command.serialized, given.serialized, state.serialized]
-        ).toBool()
+            [written(table), tested.serialized, command.serialized, given.serialized, state.serialized])
     }
 
     /// Every command of `table` offered by name, narrowed to what was typed (`text`:
@@ -280,7 +357,7 @@ public final class Core {
     /// a palette lists, as the browser's does (its keys read in Apple's signs). None
     /// that may not be run now, by `tested`'s answers, is among them.
     public func palette(table: JSON, text: String = "", tested: JSON = [:]) throws -> [JSON] {
-        try json("palette", [table.serialized, text, true, tested.serialized]).array ?? []
+        try json("palette", [written(table), text, true, tested.serialized]).array ?? []
     }
 
     /// The row of a palette's list selected after a step through it (`by`: +1 down, -1
@@ -288,8 +365,7 @@ public final class Core {
     /// are none. From none, down is the first and up the last; past an end it goes
     /// round, as the browser's arrow keys do.
     public func paletteStep(count: Int, selected: Int?, by: Int) throws -> Int? {
-        let v = try call("paletteStep", [count, selected.map { $0 as Any } ?? NSNull(), by])
-        return v.isNumber ? Int(v.toInt32()) : nil
+        try string("paletteStep", [count, selected.map { $0 as Any } ?? NSNull(), by]).flatMap(Int.init)
     }
 
     /// Of what a field that completes offers (`options`: [{"value" "text"}]), those that
@@ -310,7 +386,7 @@ public final class Core {
     /// What a command's sheet gave ({argument text}) -> the command to run again, as the
     /// browser's command loop makes it.
     public func accepted(table: JSON, command: JSON, values: [String: String]) throws -> JSON {
-        try json("accepted", [table.serialized, command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
+        try json("accepted", [written(table), command.serialized, JSON.object(values.mapValues(JSON.string)).serialized])
     }
 
     /// What of a view that accepted its command where it stands is cleared, by what became
@@ -424,18 +500,6 @@ public final class Core {
 }
 
 extension Session {
-    /// Register a host callback (`moldableHost.<name>`) on the session's core.
-    public func provide(_ name: String, _ answer: @escaping (String?) -> String?) { core.provide(name, answer) }
-
-    /// What the application's core offers beyond the framework's own (`Core.offered`):
-    /// the wiki's, a formula as MathML -> its answer, or nil.
-    public func offered(_ name: String, _ args: [String]) -> String? { try? core.offered(name, args) }
-
-    /// A grid gadget's rows as written, by the core (`Core.gridValue`); nil where the
-    /// core could not make them.
-    public func gridValue(columns: JSON, rows: [[String]]) -> String? { try? core.gridValue(columns: columns, rows: rows) }
-
-    /// Same as `offered(_:_:)`, propagating any exception thrown by the core (such as
-    /// missing host data like `namespaces.json`).
-    public func offeredThrowing(_ name: String, _ args: [String]) throws -> String? { try core.offered(name, args) }
+    /// Answer what the core asks of its port (`Core.provide`).
+    public func provide(_ name: String, _ answer: @escaping Core.Host) { room.provide(name, answer) }
 }

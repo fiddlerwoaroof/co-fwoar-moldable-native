@@ -48,6 +48,28 @@
                (loop/pointer-doc t {} grace nil touch)))
         (is (re-find #"^person  ·  click: " (loop/pointer-doc t {} grace nil nil)) "the browser's, given none")
         (is (nil? (loop/pointer-doc t {} year nil touch)) "nothing applies: not sensitive")))
+    (testing "all of it at once, as a port asks before it shows a tree"
+      (doseq [p [grace london year] context [nil "person"] labels [nil {"select" "tap" "menu" "long press"}]]
+        (is (= (into {} (remove (comp #(or (nil? %) (false? %) (= [] %)) val))
+                     {"select"   (loop/gesture t {} p "select" context)
+                      "describe" (loop/gesture t {} p "describe" context)
+                      "menu"     (loop/menu t {} p context labels)
+                      "line"     (loop/pointer-doc t {} p context labels)
+                      "drops"    (loop/drop-target? t p)})
+               (loop/answers t {} p context labels))))
+      (is (= {} (loop/answers t {} year nil nil)) "nothing said of what is not sensitive")
+      (testing "of many at once, each as it is answered alone: what is said of one object is said of no other of its kind"
+        (let [about  (-> t
+                         (assoc-in ["commands" "only-her"] {"args" [["who" "person"]] "about" "who" "tested" true "doc" "Only her"})
+                         (update "translators" conj
+                                 {"id" 900 "from" "person" "to" "command" "gesture" "menu" "command" ["only-her" "object"] "doc" "Only her"}
+                                 {"id" 901 "from" "person" "to" "command" "gesture" "menu" "command" ["greet" "object"] "doc" "Tested" "tested" true}))
+              tested {"commands" {"only-her" {"grace" true}} "901" {"ada" true}}
+              ada    {"object" "ada" "type" "person"}
+              many   [grace ada london year grace (assoc ada "views" ["v"]) {"object" "edith" "type" "person"}]]
+          (is (= (map #(loop/answers about tested % nil nil) many) (loop/all-answers about tested many nil nil)))
+          (is (= (map #(loop/answers about tested % "person" nil) many) (loop/all-answers about tested many "person" nil)))
+          (is (apply distinct? (map #(get (loop/answers about tested % nil nil) "menu") [grace ada {"object" "edith" "type" "person"}]))))))
     (testing "while an argument is accepted, a presentation of the wanted type answers it"
       (is (= {"command" nil "translator" -1 "doc" "Choose this"
               "result" grace}

@@ -50,10 +50,7 @@ public struct Gadget {
     /// The command it issues as it writes it ([name, arg …]): its activation, else its new
     /// value's, else its files' — what whether it may be used is asked of
     /// (`PaneContext.enabled`), with the object it gives the command.
-    public var command: JSON? {
-        [activation, spec["value-changed"], spec["file"]].lazy.compactMap { $0 }
-            .first { $0.array?.first?.string != nil }
-    }
+    public var command: JSON? { spec.gadgetCommand }
 
     /// The command a push-button that sends a form runs: its activation with the
     /// fields' values last, read through `held` (a field's live name -> what the
@@ -129,7 +126,9 @@ public struct Gadget {
 extension PaneContext {
     /// A gadget's activation, through the command loop: a form's button sends what its
     /// fields hold.
-    public func activate(_ gadget: Gadget) {
+    public func activate(_ gadget: Gadget) { session.whenWritten { issue(gadget) } }
+
+    private func issue(_ gadget: Gadget) {
         if let form = gadget.sending({ session.held($0) }) {
             // (a view's own button for the command it accepts: the view asked, so no sheet
             // does, and its effects are told where the view holds what it gives)
@@ -388,6 +387,9 @@ private struct SearchedOptionGadget: View {
     let ctx: PaneContext
     @State private var choosing = false
     @State private var text = ""
+    /// What the options the pane came with give for what is typed, found before the list is
+    /// shown; that for what was typed before, until it is found.
+    @State private var near: Found?
     /// The server's answer for what is typed, once it has come.
     @State private var answered: Found?
     /// What the value chosen is called, where it was chosen here: an option the server
@@ -407,14 +409,17 @@ private struct SearchedOptionGadget: View {
     /// comes, or where there is none — what the pane's own options give.
     private var found: (options: [JSON], total: Int) {
         if let answered, answered.text == text { return (answered.options, answered.total) }
-        return ctx.session.completions(of: options, for: text)
+        return (near?.options ?? [], near?.total ?? 0)
     }
 
     var body: some View {
         let button = Button {
-            text = ""
-            answered = nil
-            choosing = true
+            Task {
+                await findNear("")
+                text = ""
+                answered = nil
+                choosing = true
+            }
         } label: {
             HStack {
                 Text(chosen ?? "Choose…").lineLimit(1)
@@ -467,6 +472,7 @@ private struct SearchedOptionGadget: View {
             // answer to what is no longer typed is not shown (the task is cancelled)
             .task(id: text) {
                 let typed = text
+                if near?.text != typed { await findNear(typed) }
                 if !typed.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
                 guard !Task.isCancelled else { return }
                 let out = await ctx.session.completions(asking: gadget.spec, for: typed)
@@ -477,6 +483,11 @@ private struct SearchedOptionGadget: View {
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 440)
         #endif
+    }
+
+    private func findNear(_ typed: String) async {
+        let out = await ctx.session.completions(of: options, for: typed)
+        if !Task.isCancelled { near = Found(text: typed, options: out.options, total: out.total) }
     }
 
     private func choose(_ value: String, called text: String) {

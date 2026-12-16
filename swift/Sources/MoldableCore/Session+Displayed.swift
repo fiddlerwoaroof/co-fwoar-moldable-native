@@ -200,6 +200,19 @@ public enum DisplayedScreen {
         return nil
     }
 
+    public var state: JSON {
+        if case .document(let d) = self { return d.state }
+        return [:]
+    }
+
+    /// The answers the interaction model reads (`Session.applying`).
+    var applying: JSON {
+        guard case .document(let d) = self else { return ["commands": tree?.enabledCommands ?? [:]] }
+        var all = d.tested.object ?? [:]
+        all["commands"] = d.holds ?? d.tree?.enabledCommands ?? [:]
+        return JSON.object(all).answers(with: d.viewsTested)
+    }
+
     public var scroll: ScreenScrollState {
         switch self {
         case .empty(let e): e.scroll
@@ -220,10 +233,7 @@ extension Session {
 
     public var tree: PaneTree? { displayed.tree }
 
-    public var state: JSON {
-        if case .document(let d) = displayed { return d.state }
-        return [:]
-    }
+    public var state: JSON { displayed.state }
 
     /// Whether the tree shown was drawn from the copy, the server not answering.
     public var offline: Bool {
@@ -246,12 +256,7 @@ extension Session {
     /// ({name true}) — what the server said when it was last asked about this state
     /// (`Transport.applicable(name:objects:state:)`), else what the tree came with,
     /// drawn in that state.
-    public var applying: JSON {
-        var all = tested.object ?? [:]
-        all["commands"] = displayed.holds ?? tree?.enabledCommands ?? [:]
-        guard case .document(let d) = displayed else { return .object(all) }
-        return JSON.object(all).answers(with: d.viewsTested)
-    }
+    public var applying: JSON { displayed.applying }
 
     /// The part of the page an address pointed at (its fragment), for the view to
     /// scroll to once it is drawn.
@@ -316,10 +321,15 @@ extension Session {
     /// Show a tree the application made itself (what it draws with no document:
     /// the wiki's Ask, or the graph explorer), in place of the UI
     /// shown, owning `model` inside `displayed` until another screen replaces it.
-    public func present(_ made: PaneTree, model: AnyObject? = nil) {
+    public func present(_ made: PaneTree, model: AnyObject? = nil) async {
         generation += 1
-        answers = [:]
-        displayed = .custom(Displayed.Custom(tree: made, model: model, offline: offline))
+        let mine = generation
+        let next = Displayed.custom(Displayed.Custom(tree: made, model: model, offline: offline))
+        await once(while: mine == generation) {
+            ($0.displayed, $0.arriving) = (next, true)
+        } _: {
+            displayed = next
+        }
     }
 }
 

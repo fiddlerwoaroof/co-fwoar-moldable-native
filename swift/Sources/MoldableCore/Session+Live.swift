@@ -28,7 +28,7 @@ import Observation
 
 /// How a port answers for a component that provides live data: the session and the
 /// component's pane -> the rows now, or nil where it has none to say.
-public typealias LiveProvider = @MainActor (Session, JSON) -> [[JSON]]?
+public typealias LiveProvider = @MainActor @Sendable (Session, JSON) -> [[JSON]]?
 
 /// What is said of one live source: its rows, or none said (nil), and whether a gadget
 /// holds them — what was typed or chosen in it, let go of when its sheet is (`release`)
@@ -71,6 +71,36 @@ public extension Session {
         said.held = true
         let rows: [[JSON]] = [[.string(value)]]
         if said.rows != rows { said.rows = rows }
+    }
+
+    /// What a grid holds as its boxes have it, kept under the name it provides it by as it
+    /// is written, which is the core's to say (`Core.gridValue`): done before anything
+    /// issued after it reads it (`inTurn`).
+    func setLive(_ name: String, columns: JSON, rows: [[String]]) {
+        writing += 1
+        Task {
+            await inTurn {
+                defer { writing -= 1 }
+                if let written = try? await room.ask({ try $0.gridValue(columns: columns, rows: rows) }) { setLive(name, written) }
+            }
+        }
+    }
+
+    /// What is read of what gadgets hold is read once the grids changed before are written:
+    /// now, where none is on its way.
+    func whenWritten(_ read: @escaping @MainActor () -> Void) {
+        guard writing > 0 else { return read() }
+        Task {
+            await written()
+            read()
+        }
+    }
+
+    internal func written() async {
+        while writing > 0 {
+            await inTurn {}
+            await Task.yield()  // (one whose turn has not been asked for yet)
+        }
     }
 
     /// The one value said of a live source — what a gadget holds under the name — as
@@ -161,17 +191,7 @@ public extension Session {
     /// What is being shown, as the frame's router provides it: the core's to say, of the
     /// address shown and the frame's route table (`co.fwoar.moldable-native.loop/current`).
     /// None before anything is shown, or where there is no frame to route by.
-    var currentRows: [[JSON]] {
-        guard let address, let frame, let table = commandTable,
-            let path = (try? core.parseAddress(address))?["path"]?.string
-        else { return [] }
-        // kept until the tree shown changes: a follower asks at every drawing
-        let asked = "live/current " + path
-        if let kept = answers[asked]?.array { return kept.compactMap(\.array) }
-        guard let rows = try? core.current(table: table, frame: frame, path: path) else { return [] }
-        answers[asked] = .array(rows.map(JSON.array))
-        return rows
-    }
+    var currentRows: [[JSON]] { can.current }
 
     /// The framework's own components that provide live data, as this port answers for
     /// each: the router (what is being shown), the scroll observer (the heading being
@@ -187,20 +207,10 @@ public extension Session {
         "commands": { session, _ in session.tableToolbar },
     ]
 
-    /// Where the toolbar's rows are kept (`answers`) until the table in force changes.
-    internal static let toolbarAnswer = "live/toolbar"
-
     /// The commands of the table in force that take a place in a toolbar, as the core
     /// has them (`co.fwoar.moldable-native.loop/toolbar`: by group, the frame's own last,
     /// and in each by their order) -> [[command, group, label, title, symbol, gated, key, other-key] ...].
-    /// Kept until the table changes: a bar asks at every drawing.
-    internal var tableToolbar: [[JSON]]? {
-        guard let table = commandTable else { return nil }
-        if let kept = answers[Session.toolbarAnswer]?.array { return kept.compactMap(\.array) }
-        guard let rows = try? core.toolbar(table: table) else { return nil }
-        answers[Session.toolbarAnswer] = .array(rows.map(JSON.array))
-        return rows
-    }
+    internal var tableToolbar: [[JSON]]? { can.toolbar }
 
     /// The commands that take a place in a toolbar now: the rows of the frame's
     /// `:commands` component's live `:toolbar` — what a `:toolbar` follows in a browser —

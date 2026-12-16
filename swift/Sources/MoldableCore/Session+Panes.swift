@@ -7,9 +7,9 @@ extension Session {
         do {
             uis = try await transport.listing()
             markOnline()
-            try? cache?.saveListing(uis)
+            cache?.later { [uis] in try? $0.saveListing(uis) }
         } catch {
-            if let kept = cache?.listing {
+            if let kept = await cache?.ask({ $0.listing }) ?? nil {
                 uis = kept
                 markOffline()
                 notice = offlineNotice(error)
@@ -19,6 +19,19 @@ extension Session {
             }
         }
     }
+
+    /// What a tree the server drew came with is kept to draw it again without the server —
+    /// its source, and whatever the application keeps (`received`) — while it is being shown.
+    func keep(_ name: String, _ tree: PaneTree) {
+        guard let cache else { return received?(name, tree) ?? () }
+        cache.later { [received] cache in
+            if let source = tree.source { try? cache.saveSource(name, source) }
+            received?(name, tree)
+        }
+    }
+
+    /// A UI's source as the copy keeps it.
+    func kept(source name: String) async -> String? { await cache?.ask { $0.source(name) } ?? nil }
 
     /// What is said while the tree shown was drawn from the copy, and why: what went
     /// wrong asking the server (it is not the same to fix a server that is down, a device
@@ -33,13 +46,14 @@ extension Session {
     public func panes(_ name: String, state: JSON) async throws -> PaneTree {
         do {
             let tree = try await transport.panes(name: name, state: state)
-            if let source = tree.source { try? cache?.saveSource(name, source) }
-            received?(name, tree)
+            keep(name, tree)
+            await ready(tree.root)
             return tree
         } catch {
-            guard hasGraph, let source = cache?.source(name) else { throw error }
-            var tree = try core.panes(source: source, state: state)
+            guard await readied(), let source = await kept(source: name) else { throw error }
+            var tree = try await room.ask { try $0.panes(source: source, state: state) }
             tree.source = source
+            await ready(tree.root)
             return tree
         }
     }

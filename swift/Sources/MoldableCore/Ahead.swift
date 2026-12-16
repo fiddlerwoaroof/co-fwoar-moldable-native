@@ -42,7 +42,7 @@ public struct AheadCandidate: Hashable, Sendable {
 @MainActor
 public final class Ahead {
     /// What a tree reaches, the likeliest first: the application's.
-    public var candidates: (@MainActor (Session, PaneTree) -> [AheadCandidate])?
+    public var candidates: (@MainActor @Sendable (Session, PaneTree) async -> [AheadCandidate])?
     /// Bytes of trees fetched ahead for one tree shown, on an open network.
     public var budget = 400_000
     /// How many are asked for at a time.
@@ -50,7 +50,7 @@ public final class Ahead {
     /// How many at most for one tree shown.
     public var limit = 6
     /// What the network allows now: read as each fetch begins.
-    public var conditions: @MainActor () -> Conditions = { Ahead.observed() }
+    public var conditions: @MainActor @Sendable () -> Conditions = { Ahead.observed() }
 
     public enum Conditions: Sendable, Equatable {
         /// The whole budget.
@@ -124,9 +124,10 @@ public final class Ahead {
         guard let candidates else { return }
         task?.cancel()
         let mine = epoch
-        let list = Array(candidates(session, tree).filter { $0.key != shown }.prefix(limit))
-        guard !list.isEmpty else { return }
         task = Task { [weak self, weak session] in
+            let ranked = if let session { await candidates(session, tree) } else { [AheadCandidate]() }
+            guard let limit = self?.limit else { return }
+            let list = Array(ranked.filter { $0.key != shown }.prefix(limit))
             var next = 0
             while next < list.count, !Task.isCancelled {
                 guard let self, let session, self.epoch == mine, self.spent < self.allowance else { return }
@@ -158,29 +159,30 @@ public final class Ahead {
     private func fetch(_ chunk: [AheadCandidate], epoch mine: Int, in session: Session) async -> Bool {
         let transport = session.transport
         chunk.forEach { onTheirWay.insert($0.key) }
-        let got = await withTaskGroup(of: (AheadCandidate, PaneTree?).self) { group in
+        let got = await withTaskGroup(of: (AheadCandidate, PaneTree?, Int).self) { group in
             for candidate in chunk {
-                group.addTask { (candidate, try? await transport.panes(name: candidate.name, state: candidate.state)) }
+                group.addTask {
+                    let tree = try? await transport.panes(name: candidate.name, state: candidate.state)
+                    return (candidate, tree, tree?.json.serialized.utf8.count ?? 0)
+                }
             }
-            var out: [(AheadCandidate, PaneTree?)] = []
+            var out: [(AheadCandidate, PaneTree?, Int)] = []
             for await answer in group { out.append(answer) }
             return out
         }
         guard epoch == mine, !Task.isCancelled else { return false }
         var answered = true
-        for (candidate, tree) in got {
+        for (candidate, tree, bytes) in got {
             onTheirWay.remove(candidate.key)
             guard let tree else {
                 answered = false
                 continue
             }
-            let bytes = tree.json.serialized.utf8.count
             kept[candidate.key] = tree
             spent += bytes
             stats.fetched += 1
             stats.bytes += bytes
-            if let source = tree.source { try? session.cache?.saveSource(candidate.name, source) }
-            session.received?(candidate.name, tree)
+            session.keep(candidate.name, tree)
             let what = "fetched \(candidate.name) \(candidate.state.serialized.prefix(80)) · \(candidate.why)"
             Self.logger.info("\(what, privacy: .public) · \(bytes)B · \(self.spent)/\(self.allowance)B")
         }

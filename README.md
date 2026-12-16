@@ -38,6 +38,7 @@ moldableCore.viewAnswered(drawn, entry, answer) // the store's answer to that ->
 moldableCore.viewDrawn(drawn, entry)            // the view made over the graph loaded -> {view objects}
 moldableCore.gesture(table, tested, presentation, gesture) // what a gesture runs (JSON text in and out)
 moldableCore.menu(table, tested, presentation)              // the menu it raises
+moldableCore.answers(table, tested, state, context, labels, presentations, commands) // all a port draws presentations and gadgets by, in one call
 moldableCore.run(table, command, given, state)              // what running a command does
 moldableCore.applicable(source, objects, state)             // tested translators — and, given the state, the commands that say :when — answered here
 moldableCore.disabled(table, tested)                        // the commands that may not be run now, by name
@@ -75,8 +76,8 @@ answers (`co.fwoar.moldable.interact/enabled?`, here `loop/disabled` and
   tree came with (`Session.applying`);
 - a command that is not enabled is **not run** (`run` answers `{"disabled": {"command",
   "doc"}}`), has no key, is in no menu and no palette, and a translator to it does not
-  apply. `Session.disabledCommands` is the core's answer, asked again when the table or
-  the answers change: a gadget is drawn `.disabled` (`PaneContext.enabled`), as are a menu
+  apply. `Session.disabledCommands` is the core's answer, worked out before the
+  tree is shown and again when the table or the answers change: a gadget is drawn `.disabled` (`PaneContext.enabled`), as are a menu
   bar's entry and a toolbar's item (`Session.enabled(name)`).
 
 Where nobody says what the session may do (the core offline, a document drawn at the
@@ -87,6 +88,18 @@ what a token does not allow. An HTML island comes with its gadgets already marke
 An object is the framework's own application's (`co.fwoar.moldable.objects`): an entity
 with an `:object/id`.
 
+**Threads (Swift).** The core is called on one thread only, the one its `CoreRoom` has for
+it, never on the main thread: a port asks `await session.room.ask { try $0.… }`, in order.
+**A view never asks**: it reads `Session.answer(for:)`, `enabled(_:)`, `toolbarRows`,
+`said(_:_:)`, which were worked out before the tree was shown and are published with it; panes
+drawn apart from the tree (a card, a sheet) are given to `Session.ready` first. A host's answer
+(`Core.provide`, `Session.provide`) is called on the core's thread, so it is `@Sendable`. What
+asks the core and then changes the session by the answer does so in a turn
+(`Session.inTurn`), which is never taken inside another. Files of the copy are read and
+written by `OfflineCache.ask` and `later`. `MainThreadWatch.watching { … }` returns what of all this
+ran on the main thread, for a test to fail by; Instruments shows the same as signposts
+(subsystem `co.fwoar.moldable`).
+
 **The conformance test**: for every document the framework comes with, and one that
 uses each pane drawn natively, the pane tree the core makes (evaluated by node as one
 plain script, as JavaScriptCore evaluates it) must equal the server's.
@@ -95,7 +108,7 @@ plain script, as JavaScriptCore evaluates it) must equal the server's.
 
 | Target | What it holds |
 |---|---|
-| `MoldableCore` | the JSON model and the pane tree, the core in JavaScriptCore (`Core`), `HTTPTransport` and `LocalTransport`, `OfflineCache` (a server's graph, components and UIs kept on the device), `Session.follow` (a link, through the application's route table) and `Session.handle` (the application's own effects), and `Session`: the one command loop a window's views go through, which reads from the copy when the server is out of reach. Online, the server says which tested translators apply (`POST /api/ui-applicable`), and a UI drawn again is asked for with the tokens of the panes held (`tokens=1`, then `POST /api/ui-panes` with `known`): the server leaves those out and `PaneTree.reusing` puts them back. Live data — what a component provides as things change (what is being shown, the heading being read, the commands in a toolbar) — is asked of the session by the name the providing pane says (`Session.rows(of:)`, `followed`, `marked(among:)`; `Session+Live.swift`): what is being shown is the core's to say (`loop/current`: a route at a fixed address by its own key first), followers mark by key alone, and an application answers for its own (`provide(live:)`, `publish`); what a gadget holds is a live source of one row under the gadget's name (`setLive`, `held`), and the platform's toolbar is made of the rows the frame's `:commands` provides (`toolbarRows`; in `MoldableSwiftUI`, `Session.toolbarCommands`) |
+| `MoldableCore` | the JSON model and the pane tree, the core in JavaScriptCore (`Core`) on a thread of its own (`CoreRoom`, an actor: `Session.room`), what views need of it worked out before a tree is shown (`Session.can`), `HTTPTransport` and `LocalTransport`, `OfflineCache` (a server's graph, components and UIs kept on the device), `Session.follow` (a link, through the application's route table) and `Session.handle` (the application's own effects), and `Session`: the one command loop a window's views go through, which reads from the copy when the server is out of reach. Online, the server says which tested translators apply (`POST /api/ui-applicable`), and a UI drawn again is asked for with the tokens of the panes held (`tokens=1`, then `POST /api/ui-panes` with `known`): the server leaves those out and `PaneTree.reusing` puts them back. Live data — what a component provides as things change (what is being shown, the heading being read, the commands in a toolbar) — is asked of the session by the name the providing pane says (`Session.rows(of:)`, `followed`, `marked(among:)`; `Session+Live.swift`): what is being shown is the core's to say (`loop/current`: a route at a fixed address by its own key first), followers mark by key alone, and an application answers for its own (`provide(live:)`, `publish`); what a gadget holds is a live source of one row under the gadget's name (`setLive`, `held`), and the platform's toolbar is made of the rows the frame's `:commands` provides (`toolbarRows`; in `MoldableSwiftUI`, `Session.toolbarCommands`) |
 | `MoldableSwiftUI` | the SwiftUI port: its `FrameManager` (`register(tag) { pane, ctx in … }`), a concrete pane for each of the framework's native panes, presentations (a tap is `select`, the context menu — a right click, a long press — is the core's menu), the HTML island The `:markdown` pane is drawn natively from the page's document (`Markdown.swift`); an application adds its dialect's nodes through `FrameManager.markdown`. |
 | `moldable-app` | the generic Mac app: a server's UIs in a sidebar, the one chosen drawn |
 | `Apps/Moldable.swiftpm` | the generic iOS app (an app package, which Xcode builds): a server's address, then its UIs; phone layouts are the port's own, chosen by each pane's box |

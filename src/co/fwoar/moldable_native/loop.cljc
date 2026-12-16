@@ -76,6 +76,11 @@
   [table p]
   (interact/drop-target? table (presentation p)))
 
+(defn- menu-of [items]
+  (vec (for [{:keys [label gesture-label] :as item} items]
+         (cond-> (assoc (hit item) "label" label)
+           gesture-label (assoc "gesture" gesture-label)))))
+
 (defn menu
   "The menu a presentation raises (a right click; a long press): one entry per
   command some translator offers -> [{\"command\" \"translator\" \"doc\" \"label\"
@@ -85,9 +90,7 @@
   are what answers it."
   ([table tested p] (menu table tested p nil nil))
   ([table tested p context labels]
-   (vec (for [{:keys [label gesture-label] :as item} (interact/menu-items (env table tested context labels) (presentation p))]
-          (cond-> (assoc (hit item) "label" label)
-            gesture-label (assoc "gesture" gesture-label))))))
+   (menu-of (interact/menu-items (env table tested context labels) (presentation p)))))
 
 (defn pointer-doc
   "The line said while the pointer is on a presentation (or a finger holds it): its
@@ -95,6 +98,56 @@
   nothing applies. While an argument is accepted (`context`), what answers it."
   [table tested p context labels]
   (interact/pointer-doc (env table tested context labels) (presentation p) (and context (not= "command" context))))
+
+(defn answers
+  "What a port draws a presentation by, all at once: what a click and a describe would
+  run (`gesture`), the menu it raises (`menu`), the line said while it is pointed at
+  (`pointer-doc`) and whether something might be dropped on it (`drop-target?`) ->
+  {\"select\" \"describe\" \"menu\" \"line\" \"drops\"}, what it has nothing for left
+  out. A port asks this of every presentation in a tree before it shows the tree, so
+  that none of it is asked while drawing: what applies is looked for once, and the
+  rest read off it."
+  [table tested p context labels]
+  (let [p    (presentation p)
+        env  (env table tested context labels)
+        hits (interact/applicable env p nil)]
+    (into {}
+          (remove (fn [[_ answer]] (or (nil? answer) (false? answer) (= [] answer))))
+          {"select"   (some-> (interact/made-by hits "select") hit)
+           "describe" (some-> (interact/made-by hits "describe") hit)
+           "menu"     (menu-of (interact/menu-items env p hits))
+           "line"     (interact/pointer-doc env p (and context (not= "command" context)) hits)
+           "drops"    (interact/drop-target? table p)})))
+
+(defn- kind-of
+  "What `answers` can depend on of a presentation, at the top level: its types, the
+  views it is inside, and what was answered of its object — by a tested translator
+  or of a command about an object -> a key, or nil where the answers name the object
+  itself (a translator gives another for it), so that it is answered for alone."
+  [tested {:keys [type value? also views] :as p}]
+  (let [k     (interact/object-key p)
+        found (into {} (for [[id said] tested
+                             [at answers] (if (= "commands" id) said {id said})
+                             :let  [answer (when (map? answers) (get answers k))]
+                             :when (some? answer)]
+                         [[id at] answer]))]
+    (when-not (some map? (vals found))
+      [type (boolean value?) also views found])))
+
+(defn all-answers
+  "`answers` of many presentations, in their order. A page has hundreds of a few
+  kinds: what is the same for two of them (`kind-of`) is worked out once."
+  [table tested ps context labels]
+  (let [top? (or (nil? context) (= "command" context))
+        kept (volatile! {})]
+    (mapv (fn [p]
+            (let [p    (presentation p)
+                  kind (when top? (kind-of tested p))]
+              (or (when kind (get @kept kind))
+                  (let [out (answers table tested p context labels)]
+                    (when kind (vswap! kept assoc kind out))
+                    out))))
+          ps)))
 
 (defn enabled?
   "May the command called `name` be run now (co.fwoar.moldable.interact/enabled?):

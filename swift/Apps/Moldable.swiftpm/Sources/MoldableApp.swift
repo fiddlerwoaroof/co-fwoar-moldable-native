@@ -11,8 +11,8 @@ struct MoldableApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let base = URL(string: server), base.scheme != nil, let session = Sessions.shared.session(for: base) {
-                MoldableBrowser(session: session) { server = "" }
+            if let base = URL(string: server), base.scheme != nil {
+                MoldableBrowser(session: Sessions.shared.session(for: base)) { server = "" }
             } else {
                 ServerForm(server: $server)
             }
@@ -28,10 +28,9 @@ final class Sessions {
     static let shared = Sessions()
     private var made: [URL: Session] = [:]
 
-    func session(for base: URL) -> Session? {
+    func session(for base: URL) -> Session {
         if let s = made[base] { return s }
-        guard let core = try? Core() else { return nil }
-        let s = Session(transport: HTTPTransport(base: base), core: core, cache: OfflineCache.forServer(base))
+        let s = Session(transport: HTTPTransport(base: base), core: Core(), cache: OfflineCache.forServer(base))
         made[base] = s
         return s
     }

@@ -43,33 +43,38 @@ final class LiveTests: XCTestCase {
                                             ["/{page*}" "show-page"]]}]]}
             """
         s.frame = frame
-        s.frameTree = try s.core.panes(source: frame)
+        s.frameTree = try await s.room.ask { try $0.panes(source: frame) }
+        await s.settled()
         XCTAssertEqual(s.frameTree?.behaviour("router")?["live"]?.string, "route/current", "the router's pane says its live name")
 
-        s.address = "/"
+        func go(_ address: String) async {
+            s.address = address
+            await s.settled()
+        }
+        await go("/")
         XCTAssertEqual(s.followed("route/current"), ["ui:main", "route:ui"])
         XCTAssertEqual(
             FrameParts.shownAddress(in: aside, session: s, manager: m), "/index",
             "home: the link the router's data names by its key, the most particular row first")
-        s.address = "/beta#notes"
+        await go("/beta#notes")
         XCTAssertNil(
             FrameParts.shownAddress(in: aside, session: s, manager: m),
             "an item that follows nothing is not marked, whatever its address: followers follow keys only")
-        s.address = "/graph?q=%5B%3Afind+%3Fe%5D"
+        await go("/graph?q=%5B%3Afind+%3Fe%5D")
         XCTAssertEqual(
             s.followed("route/current"), ["route:graph", "ui:graph", "route:ui"],
             "a route at a fixed address is called by its last segment, first")
         XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/graph", "across the address's query")
-        s.address = "/ui/tickets?ticket=12f99dd3"
+        await go("/ui/tickets?ticket=12f99dd3")
         XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/ui", "a UI is of the part the UIs link is keyed by")
-        s.address = "/m/ingest"
+        await go("/m/ingest")
         XCTAssertEqual(s.followed("route/current"), ["route:ingest", "ui:ingest", "route:ui"])
         XCTAssertEqual(
             FrameParts.shownAddress(in: aside, session: s, manager: m), "/m/ingest",
             "the route's own link, not the UIs': the most particular row an item is called by (facts#1505cace)")
-        s.address = "/ui/ingest"
+        await go("/ui/ingest")
         XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/ui", "the same UI at the address every UI has")
-        s.address = "/unlisted"
+        await go("/unlisted")
         XCTAssertEqual(s.followed("route/current"), [], "a page is the application's to say: the framework's core says none")
         XCTAssertNil(FrameParts.shownAddress(in: aside, session: s, manager: m))
 
@@ -79,15 +84,11 @@ final class LiveTests: XCTestCase {
             "follows": "route/current",
             "props": ["items": [["Home", "/index", "ui:main"], ["UIs", "/ui", "route:ui"], ["Graph", "/graph", "route:graph"]]],
         ]
-        s.address = "/ui/browse#sec"
+        await go("/ui/browse#sec")
         XCTAssertEqual(LinksPane.activeAddress(in: linksPane, session: s), "/ui")
-        s.address = "/"
+        await go("/")
         XCTAssertEqual(LinksPane.activeAddress(in: linksPane, session: s), "/index")
-        var unfollowing = linksPane
-        if case .object(var o) = unfollowing {
-            o["follows"] = nil
-            unfollowing = .object(o)
-        }
+        let unfollowing = JSON.object((linksPane.object ?? [:]).filter { $0.key != "follows" })
         XCTAssertNil(LinksPane.activeAddress(in: unfollowing, session: s), "links that follow nothing mark nothing")
 
         // what the application says itself outranks what the port works out, and is taken back
@@ -123,7 +124,8 @@ final class LiveTests: XCTestCase {
         // a follower drawn from the rows (the toolbar) reads the rows themselves: the
         // commands of the table in force that name a toolbar group, as the core has them
         let table = try XCTUnwrap(s.commandTable)
-        XCTAssertEqual(s.rows(of: "commands/toolbar"), try s.core.toolbar(table: table))
+        let made = try await s.room.ask { try $0.toolbar(table: table) }
+        XCTAssertEqual(s.rows(of: "commands/toolbar"), made)
         XCTAssertEqual(s.toolbarRows, s.rows(of: "commands/toolbar"), "the platform's toolbar is made of these rows")
         XCTAssertFalse(s.toolbarRows.isEmpty)
         XCTAssertEqual(
@@ -154,17 +156,19 @@ final class LiveTests: XCTestCase {
         let s = try await routedSession()
         await s.show("live")
         let table = try XCTUnwrap(s.commandTable)
-        let asked = try s.core.toolbar(table: table)
+        let asked = try await s.room.ask { try $0.toolbar(table: table) }
         XCTAssertEqual(s.toolbarRows, asked)
         // the document shown has the `:commands`; a session with only a frame's table
-        let bare = Session(transport: LocalTransport(core: try Core(), documents: [:]), core: try Core())
+        let bare = Session(transport: LocalTransport(core: Core(), documents: [:]), core: Core())
         XCTAssertEqual(bare.toolbarRows, [], "no table: no toolbar")
         bare.frameTree = PaneTree(["table": table, "root": ["tag": "main", "children": []]])
+        await bare.settled()
         XCTAssertNil(bare.publisher(of: "commands/toolbar"))
         XCTAssertEqual(bare.toolbarRows, asked, "the core's answer for the table in force")
         XCTAssertEqual(bare.toolbarCommands.map(\.name), asked.compactMap { $0.first?.string })
         // the table in force changes: the rows are asked for again
         bare.frameTree = PaneTree(["table": ["commands": [:]], "root": ["tag": "main", "children": []]])
+        await bare.settled()
         XCTAssertEqual(bare.toolbarRows, [])
     }
 

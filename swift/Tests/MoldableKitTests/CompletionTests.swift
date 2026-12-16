@@ -74,18 +74,21 @@ final class CompletionTests: XCTestCase {
         let s = try await session()
         let options = JSON.array(
             (0..<120).map { i in ["value": .string("p\(i)"), "text": .string(i == 77 ? "Grace Hopper" : "Person \(i)")] })
-        let all = s.completions(of: options, for: "")
+        let all = await s.completions(of: options, for: "")
         XCTAssertEqual(all.total, 120)
         XCTAssertEqual(all.options.count, 50, "the first of them: the rest are typed for")
         XCTAssertEqual(all.options.first?["value"], "p0")
-        let found = s.completions(of: options, for: "hopper GRACE")
+        let found = await s.completions(of: options, for: "hopper GRACE")
         XCTAssertEqual(found.options.map { $0["value"]?.string }, ["p77"])
         XCTAssertEqual(found.total, 1)
+        let said1 = await s.completions(of: options, for: "person 11")
         XCTAssertEqual(
-            s.completions(of: options, for: "person 11").options.map { $0["value"]?.string },
+            said1.options.map { $0["value"]?.string },
             ["p11", "p110", "p111", "p112", "p113", "p114", "p115", "p116", "p117", "p118", "p119"])
-        XCTAssertEqual(s.completions(of: options, for: "p77").options.first?["text"], "Grace Hopper", "by its value")
-        XCTAssertEqual(s.completions(of: options, for: "nobody").total, 0)
+        let said2 = await s.completions(of: options, for: "p77")
+        XCTAssertEqual(said2.options.first?["text"], "Grace Hopper", "by its value")
+        let said3 = await s.completions(of: options, for: "nobody")
+        XCTAssertEqual(said3.total, 0)
     }
 
     /// Online, a field that completes among more than it was sent asks the server what
@@ -104,7 +107,7 @@ final class CompletionTests: XCTestCase {
             library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string))
         let server = Completing(local)
         let flaky = Flaky(server)
-        let s = Session(transport: flaky, core: try Core(), cache: OfflineCache(directory: dir))
+        let s = Session(transport: flaky, core: Core(), cache: OfflineCache(directory: dir))
         await s.sync()
         await s.show("own")
         let options = JSON.array((0..<120).map { i in ["value": .string("p\(i)"), "text": .string("Person \(i)")] })

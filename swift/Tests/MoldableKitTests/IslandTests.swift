@@ -87,7 +87,7 @@ final class IslandTests: XCTestCase {
     /// What a gesture made in a card says: which card, so what it opens goes to its right.
     func testAGestureMadeInACardSaysWhichCard() throws {
         var ctx = PaneContext(
-            session: Session(transport: HTTPTransport(base: URL(string: "http://moldable.invalid")!), core: try Core()),
+            session: Session(transport: HTTPTransport(base: URL(string: "http://moldable.invalid")!), core: Core()),
             manager: .standard())
         XCTAssertEqual(ctx.given, [:], "outside a card: nothing")
         ctx.depth = 1

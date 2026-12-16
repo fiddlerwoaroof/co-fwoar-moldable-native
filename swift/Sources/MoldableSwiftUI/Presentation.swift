@@ -42,14 +42,15 @@ public struct PresentationView: View {
 
     public var body: some View {
         let session = ctx.session
-        let selects = session.hit("select", on: presentation) != nil
-        let menu = session.menu(for: presentation)
+        let answer = session.answer(for: presentation)
+        let selects = answer.select != nil
+        let menu = answer.menu
         let sensitive = selects || !menu.isEmpty
         // what is open in the next card, where this is drawn in a card
         let chosen = ctx.opened != nil && presentation["object"]?.string == ctx.opened
         Button {
             let gesture = Self.clickGesture
-            if session.hit(gesture, on: presentation) != nil {
+            if answer.hit(gesture) != nil {
                 let given = ctx.given
                 Task { await session.gesture(gesture, on: presentation, given: given) }
             } else if !menu.isEmpty {
@@ -73,9 +74,9 @@ public struct PresentationView: View {
         .disabled(!sensitive)
         // it can be dragged (to anything else, as its title); and dropped on, where a
         // drop translator says something may be
-        .draggable(PresentationItem(presentation))
+        .draggable(dragged())
         .modifier(DropTarget(presentation: presentation, ctx: ctx))
-        .help(session.pointerLine(on: presentation) ?? presentation["type"]?.string ?? "")
+        .help(answer.line ?? presentation["type"]?.string ?? "")
         .contextMenu { MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given) }
         .popover(isPresented: $menuShown) {
             VStack(alignment: .leading, spacing: 4) {
@@ -87,10 +88,16 @@ public struct PresentationView: View {
             // a few commands beside what was tapped, on a phone too (not a sheet with no way out)
             .presentationCompactAdaptation(.popover)
         }
-        .accessibilityHint(session.pointerLine(on: presentation) ?? "")
+        .accessibilityHint(answer.line ?? "")
         .accessibilityActions {
             MenuItems(items: menu, presentation: presentation, session: session, given: ctx.given)
         }
+    }
+
+    /// What is dragged: asked for as the drag begins, and what takes it asked then.
+    private func dragged() -> PresentationItem {
+        ctx.session.dragBegan(presentation)
+        return PresentationItem(presentation)
     }
 }
 
@@ -135,9 +142,10 @@ struct Presenting: ViewModifier {
 
     func body(content: Content) -> some View {
         let session = ctx.session
-        let selects = session.hit("select", on: presentation) != nil
-        let menu = session.menu(for: presentation)
-        let line = session.pointerLine(on: presentation) ?? ""
+        let answer = session.answer(for: presentation)
+        let selects = answer.select != nil
+        let menu = answer.menu
+        let line = answer.line ?? ""
         let tapped =
             content
             .contentShape(Rectangle())
@@ -376,7 +384,7 @@ struct PaletteSheet: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        let entries = session.paletteEntries(text)
+        let entries = session.paletteFound
         NavigationStack {
             VStack(spacing: 0) {
                 TextField("A command's name, or what it does", text: $text)
@@ -386,18 +394,24 @@ struct PaletteSheet: View {
                 .textInputAutocapitalization(.never)
                     #endif
                     .focused($typing)
-                    .onSubmit { Task { await session.acceptPalette(text, selected: selected) } }
+                    .onSubmit {
+                        // (after the arrows pressed before it)
+                        Task { await session.acceptPalette(text, selected: await session.inTurn { selected }) }
+                    }
                     .onKeyPress(.downArrow) {
-                        selected = session.paletteStep(text, selected: selected, by: 1)
+                        step(1)
                         return .handled
                     }
                     .onKeyPress(.upArrow) {
-                        selected = session.paletteStep(text, selected: selected, by: -1)
+                        step(-1)
                         return .handled
                     }
                     // what is typed selects the first it finds
                     .onChange(of: text) { _, now in
                         selected = now.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0
+                    }
+                    .task(id: Typed(text: text, table: session.commandTable, disabled: session.disabledCommands)) {
+                        await session.find(text)
                     }
                     .padding()
                     .accessibilityLabel("Command")
@@ -443,6 +457,17 @@ struct PaletteSheet: View {
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 420)
         #endif
+    }
+
+    /// What the list is found by.
+    private struct Typed: Equatable {
+        let text: String
+        let table: JSON?
+        let disabled: Set<String>
+    }
+
+    private func step(_ by: Int) {
+        Task { await session.inTurn { selected = await session.paletteStep(text, selected: selected, by: by) } }
     }
 }
 

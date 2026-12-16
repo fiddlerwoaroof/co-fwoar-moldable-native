@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 /// What a grid gadget holds while it is shown: each row's cells as the text in their
 /// boxes. What it *provides* — its rows as written, under its live name — is made of
-/// them by the core (`Session.gridValue`, `co.fwoar.moldable.ui/grid-value`), as the
+/// them by the core (`Core.gridValue`, `co.fwoar.moldable.ui/grid-value`), as the
 /// browser's script makes it of the page: nothing of how a cell is read is decided here.
 public struct GridRows: Equatable {
     public let columns: JSON
@@ -99,9 +99,7 @@ struct GridGadget: View {
         var grid = held ?? GridRows(gadget)
         edit(&grid)
         held = grid
-        if let live = gadget.live, let written = ctx.session.gridValue(columns: grid.columns, rows: grid.rows) {
-            ctx.session.setLive(live, written)
-        }
+        if let live = gadget.live { ctx.session.setLive(live, columns: grid.columns, rows: grid.rows) }
     }
 }
 
