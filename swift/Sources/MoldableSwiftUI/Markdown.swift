@@ -247,7 +247,7 @@ struct MarkdownBlock: View {
             case "pre":
                 let code = Text(node.markdownText.hasSuffix("\n") ? String(node.markdownText.dropLast()) : node.markdownText)
                     .font(.callout.monospaced())
-                    .textSelection(.enabled)
+                    .selectableText()
                     .padding(10)
                 SidewaysIfWide { code.fixedSize() }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -257,7 +257,7 @@ struct MarkdownBlock: View {
                 Divider()
             case "math-block":
                 Text(node.markdownText).font(.body.monospaced()).italic()
-                    .textSelection(.enabled)
+                    .selectableText()
                     .frame(maxWidth: .infinity)
             case "html":
                 Island(html: node.markdownText, ctx: ctx.pane)
@@ -426,7 +426,7 @@ struct Prose: View {
         #if os(iOS)
         SelectableProse(text: text, ctx: ctx, allowsSelectionActions: shown)
         #else
-        PreviewingText(text: text, pane: ctx).textSelection(.enabled)
+        PreviewingText(text: text, pane: ctx).selectableText()
         #endif
     }
 }

@@ -409,8 +409,8 @@
       (is (= ["person-known.wave" "ada"] (get-in (nth kids 1) ["children" 1 "gadget" "activate"]))))
     (testing "drawn as HTML the same views are said on the elements, as the browser reads them"
       (let [html (:html (ui/render {:db db :schema schema} (ui/parse scoped-document) {:library (ui/load-library components)}))]
-        (is (re-find #"<div data-scope=\"person-known\" class=\"ui-stack\">" html))
-        (is (re-find #"<div data-scope=\"person-known person-around\" class=\"ui-stack\">" html))))
+        (is (re-find #"<div data-presents=\"[^\"]*\" data-scope=\"person-known\" class=\"ui-stack\">" html))
+        (is (re-find #"<div data-presents=\"[^\"]*\" data-scope=\"person-known person-around\" class=\"ui-stack\">" html))))
     (testing "the views' tested translators are answered as the server answers them"
       (let [refs ["ada" "grace" "london"]
             ours (-> (ui/applicable {:db db :schema schema} (ui/parse scoped-document) refs (ui/load-library components))

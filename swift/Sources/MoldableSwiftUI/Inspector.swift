@@ -71,7 +71,7 @@ struct InspectedObject: View {
 }
 
 extension InspectedObject {
-    /// The views to choose from: segments where they all fit, else a pop-up menu — never
+    /// The views to choose from: segments where they all fit (smaller ones, if only those do), else a pop-up menu — never
     /// wider than where it stands, which would push the rest out of its column.
     private func chooser(of views: [JSON], _ selection: Binding<Int>) -> some View {
         let choice = Picker("View", selection: selection) {
@@ -80,6 +80,7 @@ extension InspectedObject {
         .labelsHidden()
         return ViewThatFits(in: .horizontal) {
             choice.pickerStyle(.segmented).fixedSize()
+            choice.pickerStyle(.segmented).controlSize(.small).fixedSize()
             choice.pickerStyle(.menu)
         }
     }

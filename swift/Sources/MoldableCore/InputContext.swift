@@ -170,6 +170,14 @@ extension Session {
         return takes.contains(target)
     }
 
+    /// Whether what is being dragged now is taken by a presentation it is held over
+    /// (dragged from elsewhere, or not yet worked out: it may be).
+    public func takesDragged(onto target: JSON) -> Bool {
+        guard wanted == nil else { return false }
+        guard let drag else { return true }
+        return drag.dragged["object"] != target["object"] && takes(drag.dragged, onto: target)
+    }
+
     /// One presentation dropped on another: the drop translator's command, run with
     /// what was dragged as "object" and what it was dropped on as "target" -> whether
     /// anything applied (nothing runs while an argument is pointed at).

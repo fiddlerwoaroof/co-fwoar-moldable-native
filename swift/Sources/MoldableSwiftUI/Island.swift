@@ -29,7 +29,7 @@ public struct Island: View {
 
     private var text: some View {
         Text(Island.attributed(html, views: views))
-            .textSelection(.enabled)
+            .selectableText()
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))

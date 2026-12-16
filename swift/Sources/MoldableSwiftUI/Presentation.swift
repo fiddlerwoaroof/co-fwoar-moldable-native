@@ -190,6 +190,63 @@ struct Presenting: ViewModifier {
     }
 }
 
+/// The whole of what a view drew of an object: a presentation of it, under those inside
+/// it (theirs is the innermost, and answers first). It answers where they do not: its
+/// menu, something dropped on it, and — while an argument it can supply is wanted — a
+/// click, outlined to say so. Otherwise a click on it does nothing and it is not dragged:
+/// it is read, and its text selected.
+struct Region: ViewModifier {
+    let presentation: JSON
+    let ctx: PaneContext
+    @Environment(\.pointing) private var pointing
+
+    func body(content: Content) -> some View {
+        let session = ctx.session
+        let answer = session.answer(for: presentation)
+        let wanted = session.accepting != nil && answer.select != nil
+        content
+            .environment(\.pointing, pointing || wanted)
+            .contentShape(Rectangle())
+            .overlay {
+                if wanted {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(
+                        Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
+            .gesture(
+                TapGesture().onEnded {
+                    let given = ctx.given
+                    Task { await session.gesture("select", on: presentation, given: given) }
+                },
+                including: wanted ? .all : .subviews
+            )
+            .modifier(DropTarget(presentation: presentation, ctx: ctx))
+            .contextMenu { MenuItems(items: answer.menu, presentation: presentation, session: session, given: ctx.given) }
+    }
+}
+
+extension EnvironmentValues {
+    /// Is what is drawn here part of something a click would answer with (`Region`)?
+    @Entry var pointing = false
+}
+
+/// Text selected by dragging over it — but while a click on it answers a command:
+/// selectable text keeps the click to itself.
+private struct SelectableText: ViewModifier {
+    @Environment(\.pointing) private var pointing
+
+    func body(content: Content) -> some View {
+        if pointing { content.textSelection(.disabled) } else { content.textSelection(.enabled) }
+    }
+}
+
+public extension View {
+    /// Let this text be selected, where a click on it is not an answer.
+    func selectableText() -> some View { modifier(SelectableText()) }
+}
+
 extension View {
     /// Draw this as a presentation of an object, where there is one.
     @ViewBuilder
@@ -496,7 +553,7 @@ struct Cell: View {
         } else if cell.isPresentation {
             PresentationView(cell, ctx: ctx)
         } else {
-            Text(cell.text).textSelection(.enabled)
+            Text(cell.text).selectableText()
         }
     }
 }

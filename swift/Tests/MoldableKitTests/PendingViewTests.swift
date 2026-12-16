@@ -87,6 +87,36 @@ final class PendingViewTests: XCTestCase {
         }
     }
 
+    /// What a view drew of an object presents it, and is answered for as any presentation
+    /// is (ticket:69c71ea7): the region has the object's menu.
+    func testAViewPresentsItsObject() async throws {
+        let (s, _) = try await session()
+        var regions: [JSON] = []
+        func walk(_ x: JSON) {
+            regions += x["presents"]?.array ?? []
+            switch x {
+            case .object(let o): o.values.forEach(walk)
+            case .array(let a): a.forEach(walk)
+            default: break
+            }
+        }
+        walk(try XCTUnwrap(try views(s)[0]["pane"]))
+        let region = try XCTUnwrap(regions.first)
+        XCTAssertTrue(region.isPresentation)
+        XCTAssertEqual(region["object"], "ada")
+        XCTAssertFalse(s.answer(for: region).menu.isEmpty)
+    }
+
+    /// A core older than the code that calls it is said, not taken for nothing to be done.
+    func testACoreThatCannotAnswerIsSaid() async throws {
+        let script = try Core.bundledScript()
+        let core = Core(script: { script + "\n;delete globalThis.moldableCore.answers;" })
+        let basis = Interaction.Basis()
+        XCTAssertThrowsError(
+            try core.answers(of: [["object": "ada", "type": "person"]], and: [], table: [:], basis: basis)
+        ) { XCTAssertTrue("\($0)".contains("older than its code"), "\($0)") }
+    }
+
     func testAViewIsAskedForWhenItIsChosenAndThenKept() async throws {
         let (s, server) = try await session()
         let views = try views(s)

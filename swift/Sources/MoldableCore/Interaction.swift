@@ -170,7 +170,10 @@ extension CoreRoom {
         while !rest.isEmpty || !commands.isEmpty {
             let some = Array(rest.prefix(CoreRoom.batch))
             let asked = commands
-            let said = try await ask { try? $0.answers(of: some, and: asked, table: table, basis: basis) }
+            // (a core that cannot say leaves nothing sensitive: said, never passed over)
+            let answered = try await ask { core in Result { try core.answers(of: some, and: asked, table: table, basis: basis) } }
+            if case .failure(let error) = answered, out.problem == nil { out.problem = plainly(error) }
+            let said = try? answered.get()
             for (i, p) in some.enumerated() { out.answers[p] = said.flatMap { $0.presentations[at: i] } ?? .nothing }
             for (i, c) in asked.enumerated() { out.commands[c] = said.flatMap { $0.commands[at: i] } ?? true }
             commands = []
