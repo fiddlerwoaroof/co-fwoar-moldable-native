@@ -314,9 +314,19 @@ extension Session {
         }
     }
 
+    /// How far below the top of the scroll a heading is read from, in points.
+    public nonisolated static let readingLine: Double = 96
+
+    /// The heading being read, where what is drawn knows it (a document drawn a part at a
+    /// time, whose headings are not all there to say where they are).
+    public func isReading(_ id: String) {
+        if case .empty = displayed { return }
+        if displayed.scroll.reading != id { displayed.scroll.reading = id }
+    }
+
     /// A heading drawn says where it is, from the top of the scroll: the heading being
     /// read is the last one at or above `line`, else the first.
-    public func heading(_ id: String, isAt top: Double, line: Double = 96) {
+    public func heading(_ id: String, isAt top: Double, line: Double = Session.readingLine) {
         if case .empty = displayed { return }
         let scroll = displayed.scroll
         scroll.headingMap.tops[id] = top

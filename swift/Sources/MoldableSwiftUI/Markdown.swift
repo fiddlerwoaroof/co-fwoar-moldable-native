@@ -38,7 +38,7 @@ public final class MarkdownExtensions {
     public typealias Block = @MainActor (JSON, MarkdownContext) -> AnyView?
     public typealias Anchor = @MainActor (JSON) -> String?
     fileprivate var inlines: [String: Inline] = [:]
-    fileprivate var blocks: [String: Block] = [:]
+    fileprivate(set) var blocks: [String: Block] = [:]
     fileprivate var anchors: [String: Anchor] = [:]
 
     public init() {}
@@ -158,18 +158,12 @@ struct MarkdownBlocks: View {
     let nodes: [JSON]
     let ctx: MarkdownContext
 
+    /// Between a block and the next.
+    static let spacing: CGFloat = 10
+
     var body: some View {
-        // consecutive inline nodes make one paragraph
-        let groups: [JSON] = nodes.reduce(into: []) { out, node in
-            if ctx.isBlock(node) { out.append(node); return }
-            if let last = out.last, last.markdownTag == "p", last.markdownAttrs["grouped"]?.bool == true {
-                out[out.count - 1] = .array((last.array ?? []) + [node])
-            } else {
-                out.append(["p", ["grouped": true], node])
-            }
-        }
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(groups.enumerated()), id: \.offset) { _, node in
+        VStack(alignment: .leading, spacing: Self.spacing) {
+            ForEach(Array(ctx.grouped(nodes).enumerated()), id: \.offset) { _, node in
                 MarkdownBlock(node: node, ctx: ctx)
             }
         }
@@ -179,6 +173,12 @@ struct MarkdownBlocks: View {
 struct MarkdownBlock: View {
     let node: JSON
     let ctx: MarkdownContext
+    @Environment(\.headingsAreRows) private var headingsAreRows
+
+    /// What a list puts before its item at `i`.
+    static func marker(_ list: JSON, _ i: Int) -> String {
+        list.markdownTag == "ol" ? "\(Int(list.markdownAttrs["start"]?.number ?? 1) + i)." : "•"
+    }
 
     var body: some View {
         let attrs = node.markdownAttrs
@@ -201,7 +201,7 @@ struct MarkdownBlock: View {
                     .onGeometryChange(for: Double.self) {
                         Double($0.frame(in: .scrollView).minY)
                     } action: { top in
-                        if let id = attrs["id"]?.string, !id.isEmpty { ctx.pane.session.heading(id, isAt: top) }
+                        if !headingsAreRows, let id = attrs["id"]?.string, !id.isEmpty { ctx.pane.session.heading(id, isAt: top) }
                     }
             case "p":
                 if children.count == 1, children[0].markdownTag == "img",
@@ -221,11 +221,10 @@ struct MarkdownBlock: View {
                         }
                 }
             case "ul", "ol":
-                let start = Int(attrs["start"]?.number ?? 1)
                 VStack(alignment: .leading, spacing: attrs["tight"]?.bool == true ? 4 : 8) {
                     ForEach(Array(children.enumerated()), id: \.offset) { i, item in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(node.markdownTag == "ol" ? "\(start + i)." : "•")
+                            Text(MarkdownBlock.marker(node, i))
                                 .foregroundStyle(.secondary).monospacedDigit()
                             ctx.blocks(item.markdownChildren)
                         }
@@ -292,7 +291,7 @@ struct MarkdownTable: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     GridRow {
                         ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
-                            FigureText.text(ctx.inline(cell.markdownChildren))
+                            CellText(text: ctx.inline(cell.markdownChildren), ctx: ctx.pane)
                                 .fontWeight(row.head ? .semibold : .regular)
                                 .multilineTextAlignment(MarkdownTable.alignment(cell))
                                 .frame(maxWidth: .infinity, alignment: MarkdownTable.frameAlignment(cell))
@@ -388,9 +387,17 @@ struct MarkdownPane: View {
             let order = (attrs["order"]?.array ?? []).compactMap(\.string)
             let notes = Dictionary(order.enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { a, _ in a })
             let mctx = MarkdownContext(pane: ctx, extensions: ctx.manager.markdown, notes: notes, typeSize: typeSize)
+            let name = pane["object"]?.string ?? ""
+            let rows = mctx.rows(doc, of: name)
+            let long = rows.count >= MarkdownRowsView.least
             VStack(alignment: .leading, spacing: 10) {
-                mctx.blocks(doc.markdownChildren)
-                if !order.isEmpty {
+                if long {
+                    // (another document is another stack: none of its rows are this one's)
+                    MarkdownRowsView(rows: rows, name: name, ctx: mctx).id(name + " rows")
+                } else {
+                    mctx.blocks(doc.markdownChildren)
+                }
+                if !long, !order.isEmpty {
                     Divider().padding(.top, 8)
                     ForEach(order, id: \.self) { id in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -411,6 +418,20 @@ struct MarkdownPane: View {
         } else {
             Text(pane["empty"]?.string ?? "").foregroundStyle(.secondary)
         }
+    }
+}
+
+/// A cell's text: on the Mac its links are presentations, as a paragraph's are.
+private struct CellText: View {
+    let text: AttributedString
+    let ctx: PaneContext
+
+    var body: some View {
+        #if os(macOS)
+        PreviewingText(text: text, pane: ctx)
+        #else
+        FigureText.text(text)
+        #endif
     }
 }
 

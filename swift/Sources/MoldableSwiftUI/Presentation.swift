@@ -32,7 +32,7 @@ public struct PresentationView: View {
     }
 
     /// The gesture a click makes: ⌥ held makes it describe, on the Mac.
-    @MainActor private static var clickGesture: String {
+    @MainActor static var clickGesture: String {
         #if os(macOS)
         NSEvent.modifierFlags.contains(.option) ? "describe" : "select"
         #else

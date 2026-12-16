@@ -1,17 +1,18 @@
 import MoldableCore
 import SwiftUI
 
-/// A run of text whose presentations preview where the pointer rests on them: what the
-/// application shows of one before it is followed (`FrameManager.preview`), in a
-/// popover beside it. A convenience of a pointer only: a tap still follows the link,
-/// and where there is no pointer (or the platform cannot say where a link is drawn)
-/// the text is drawn as it always was.
+/// A run of text whose links are the presentations they are: on the Mac each has its menu
+/// under a right click, is dragged and dropped on (`LinkHandle`), and previews where the
+/// pointer rests on it — what the application shows of one before it is followed
+/// (`FrameManager.preview`), in a popover beside it. Of a pointer only: a tap still follows
+/// the link, and where the platform cannot say where a link is drawn the text is drawn as
+/// it always was.
 struct PreviewingText: View {
     let text: AttributedString
     let pane: PaneContext
 
     var body: some View {
-        if pane.manager.preview != nil, #available(macOS 15, iOS 18, *) {
+        if #available(macOS 15, iOS 18, *), text.runs.contains(where: { $0.link != nil }) {
             HoverPreviewText(text: text, pane: pane)
         } else {
             FigureText.text(text)
@@ -73,6 +74,17 @@ struct HoverPreviewText: View {
                 .allowsHitTesting(false)
             }
             .onPreferenceChange(LinkSpotsKey.self) { spots = $0 }
+            #if os(macOS)
+        .overlay(alignment: .topLeading) {
+            ForEach(spots) { spot in
+                if let presentation = PresentationLink.presentation(in: spot.url) {
+                    LinkHandle(presentation: presentation, url: spot.url, pane: pane)
+                    .frame(width: spot.rect.width, height: spot.rect.height)
+                    .offset(x: spot.rect.minX, y: spot.rect.minY)
+                }
+            }
+        }
+            #endif
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let at):
@@ -144,3 +156,47 @@ struct HoverPreviewText: View {
         return out
     }
 }
+
+#if os(macOS)
+/// What takes the pointer's events over a presentation's link in a run of text, which has no
+/// gestures of its own but a click: the same as any presentation's (`PresentationView`).
+/// The text around it is selected by dragging as ever, over the link too; a drag that
+/// begins on the link drags what it presents.
+@available(macOS 15, *)
+struct LinkHandle: View {
+    let presentation: JSON
+    let url: URL
+    let pane: PaneContext
+
+    var body: some View {
+        let session = pane.session
+        let menu = session.answer(for: presentation).menu
+        let handle = Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if PresentationView.clickGesture == "select" {
+                    _ = pane.open(url)
+                } else {
+                    let given = pane.given
+                    Task { await session.gesture("describe", on: presentation, given: given) }
+                }
+            }
+            .draggable(dragged()) {
+                Text(presentation.presentationTitle).padding(4)
+            }
+            .modifier(DropTarget(presentation: presentation, ctx: pane))
+            // (the text says the link to VoiceOver, and follows it)
+            .accessibilityHidden(true)
+        if menu.isEmpty {
+            handle
+        } else {
+            handle.contextMenu { MenuItems(items: menu, presentation: presentation, session: session, given: pane.given) }
+        }
+    }
+
+    private func dragged() -> PresentationItem {
+        pane.session.dragBegan(presentation)
+        return PresentationItem(presentation)
+    }
+}
+#endif

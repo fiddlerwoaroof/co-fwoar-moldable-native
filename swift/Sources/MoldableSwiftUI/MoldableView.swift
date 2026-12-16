@@ -7,6 +7,7 @@ import SwiftUI
 public struct MoldableView: View {
     let session: Session
     let manager: FrameManager
+    @State private var places = PagePlaces()
 
     @MainActor public init(session: Session, manager: FrameManager? = nil) {
         self.session = session
@@ -18,13 +19,14 @@ public struct MoldableView: View {
             // what an address or a note points at is scrolled to once it is drawn
             ScrollViewReader { proxy in
                 ScrollView {
-                    MoldableContent(session: session, manager: manager)
+                    MoldableContent(session: session, manager: manager).environment(\.pagePlaces, places)
                 }
+                .modifier(LetsGo(places: places))
                 .onChange(of: session.pointings) { _, _ in
-                    if let id = session.fragment { withAnimation { proxy.scrollTo(id, anchor: .top) } }
+                    if let id = session.fragment { places.go(to: id, by: proxy, animation: .default) }
                 }
                 .onChange(of: session.tree) { _, _ in
-                    if let id = session.fragment { proxy.scrollTo(id, anchor: .top) }
+                    if let id = session.fragment { places.go(to: id, by: proxy) }
                 }
             }
             .loadingVeil(session, hasContent: session.tree != nil)

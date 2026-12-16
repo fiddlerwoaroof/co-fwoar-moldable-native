@@ -203,6 +203,7 @@ public struct FollowingScroll<Content: View>: View {
     let session: Session
     let content: Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var places = PagePlaces()
 
     public init(session: Session, @ViewBuilder content: () -> Content) {
         self.session = session
@@ -213,17 +214,19 @@ public struct FollowingScroll<Content: View>: View {
         ScrollViewReader { proxy in
             ScrollView {
                 content.environment(\.revealInPage) { id in
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(id, anchor: .top) }
+                    places.go(to: id, by: proxy, animation: reduceMotion ? nil : .snappy(duration: 0.3))
                 }
+                .environment(\.pagePlaces, places)
             }
+            .modifier(LetsGo(places: places))
             .onChange(of: session.pointings) { _, _ in
-                if let id = session.fragment { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .top) } }
+                if let id = session.fragment { places.go(to: id, by: proxy, animation: reduceMotion ? nil : .default) }
             }
             .onChange(of: session.tree) { _, _ in
                 if let id = session.fragment {
-                    proxy.scrollTo(id, anchor: .top)
+                    places.go(to: id, by: proxy)
                 } else {
-                    proxy.scrollTo(FollowingScroll.top, anchor: .top)
+                    places.go(to: FollowingScroll.top, by: proxy)
                 }
             }
         }
