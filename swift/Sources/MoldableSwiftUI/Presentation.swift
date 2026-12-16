@@ -212,6 +212,7 @@ struct Region: ViewModifier {
                     RoundedRectangle(cornerRadius: 6).strokeBorder(
                         Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [4, 3])
                     )
+                    .padding(-6) // (beside the words, not on them)
                     .allowsHitTesting(false)
                 }
             }
@@ -312,6 +313,24 @@ struct MenuItems: View {
     }
 }
 
+/// A line floating over what scrolls under it, its words legible whatever that is: the
+/// system's glass where it has it, else its thick material.
+private struct FloatingBar: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        if #available(macOS 26, iOS 26, *) {
+            content
+                .background(.background.opacity(0.6), in: shape)
+                .glassEffect(.regular.tint(.accentColor.opacity(0.18)), in: shape)
+        } else {
+            content
+                .background(.tint.opacity(0.12), in: shape)
+                .background(.thickMaterial, in: shape)
+                .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+        }
+    }
+}
+
 /// While a command lacks something: a line saying what to point at, with Name It…
 /// (/: the object asked for in a sheet instead) and Cancel (Escape), over the UI; the sheet asking for its arguments; or its question. Put on
 /// whatever draws a session.
@@ -342,8 +361,9 @@ struct InputContext: ViewModifier {
                         Button("Cancel") { Task { await session.run(["accept-cancel"]) } }
                             .keyboardShortcut(.cancelAction)
                     }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .modifier(FloatingBar())
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.tint.opacity(0.12))
                     .accessibilityElement(children: .combine)
                 }
             }
