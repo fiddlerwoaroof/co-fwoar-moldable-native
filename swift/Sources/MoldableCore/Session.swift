@@ -125,6 +125,10 @@ public final class Session {
     /// The sheet asking for a command's arguments, all at once: the view that :accepts
     /// the command, or a field for each. Nil when nothing is asked.
     public internal(set) var asking: Asking? { didSet { settle() } }
+    /// The session it was made beside, where it was.
+    @ObservationIgnored private var opener: ObjectIdentifier?
+    /// The tool shown, if one is: its commands are in force over the rest.
+    var mode: Mode? { didSet { settle() } }
     /// The live sources whose rows are said, each by the name it goes by: what the
     /// application says itself (`publish`) and what a gadget holds (`setLive`: what was
     /// typed or chosen in it, one row of one value). What the port can work out — what is
@@ -191,6 +195,41 @@ public final class Session {
         self.graph = room.another(name: Session.graphThread)
         self.cache = cache
         hasGraph = cache?.syncedAt != nil
+    }
+
+    /// A session of its own beside `other` — over the same transport, its cores of the same
+    /// script answered by the same host, the application's effects and live data the same —
+    /// with nothing shown and no copy: a tool's in a window of its own (`Designer`).
+    init(beside other: Session) {
+        transport = other.transport
+        let room = other.room.another(name: "co.fwoar.moldable.tool")
+        self.room = room
+        graph = room.another(name: Session.graphThread)
+        cache = nil
+        foresight = other.foresight
+        effects = other.effects
+        liveProviders = other.liveProviders
+        exploreAddress = other.exploreAddress
+        gestureWords = other.gestureWords
+        opener = ObjectIdentifier(other)
+    }
+
+    /// Whether it was made beside `other` (`init(beside:)`).
+    public func isBeside(_ other: Session) -> Bool { opener == ObjectIdentifier(other) }
+}
+
+extension Session {
+    /// A tool's mode (the browser's `client/mode!`): while it is set its commands are in
+    /// force (`co.fwoar.moldable-native.loop/in-mode`), over the session's one loop — a
+    /// gadget and a toolbar name them as they name any — and what one of them leaves, the
+    /// state it sets and its effects, is the tool's to take (`did`), in the command's turn.
+    struct Mode {
+        /// {"commands" {name command} "state" {slot value} "holds" {name true}}, as the
+        /// tool's own core made it.
+        var json: JSON
+        /// The tool's panes: a value edited in one is given to its command as any is.
+        var panes: [JSON] = []
+        var did: @MainActor (JSON) async -> Void
     }
 }
 

@@ -212,7 +212,7 @@ struct Region: ViewModifier {
                     RoundedRectangle(cornerRadius: 6).strokeBorder(
                         Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [4, 3])
                     )
-                    .padding(-6) // (beside the words, not on them)
+                    .padding(-6)  // (beside the words, not on them)
                     .allowsHitTesting(false)
                 }
             }
@@ -557,7 +557,7 @@ extension View {
         return modifier(InputContext(session: session, manager: manager))
             .modifier(Describing(session: session, manager: manager))
             // (and a view being molded: the designer over what is shown)
-            .modifier(Molding(session: session))
+            .modifier(Molding(session: session, manager: manager))
     }
 }
 

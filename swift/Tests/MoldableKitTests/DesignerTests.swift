@@ -1,0 +1,243 @@
+import XCTest
+
+@testable import MoldableCore
+@testable import MoldableSwiftUI
+
+#if os(macOS)
+import AppKit
+#endif
+
+/// A server that answers a designer what the framework's own application did
+/// (Fixtures/designer.json, written by co.fwoar.moldable-native.fixtures).
+final class Designed: Transport, @unchecked Sendable {
+    let inner: Transport
+    let said: JSON
+    var posts: [(path: String, body: JSON)] = []
+    var refuses = false
+    /// An older server's: its draft is HTML.
+    var isOld = false
+
+    init(_ inner: Transport) throws {
+        self.inner = inner
+        said = try Fixtures.json("designer")
+    }
+
+    func listing() async throws -> [UIEntry] { try await inner.listing() }
+    func panes(name: String, state: JSON) async throws -> PaneTree { try await inner.panes(name: name, state: state) }
+    func snapshot() async throws -> String { try await inner.snapshot() }
+    func library() async throws -> [String: String] { try await inner.library() }
+
+    func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON {
+        guard let answer = said["reads"]?[path] else { throw HTTPTransport.Refused(status: 404, message: "no such UI") }
+        return answer
+    }
+
+    func write(_ path: String, _ body: JSON) async throws -> JSON {
+        await Task.yield()
+        if refuses { throw HTTPTransport.Refused(status: 503, message: "the server is away") }
+        posts.append((path, body))
+        if isOld { return ["source": "{}", "html": "<p>drawn</p>"] }
+        let same = (said["posts"]?.array ?? []).filter { $0[0]?.string == path }
+        // (a step back or forward is a text drawn before, with no command)
+        let edits = body["commands"]?.array ?? []
+        let drawn = edits.isEmpty ? same.first { $0[2]?["source"] == body["source"] } : same.first { $0[1]?.array == edits }
+        return drawn?[2] ?? same.first?[2] ?? [:]
+    }
+}
+
+/// The designer in a native port (ticket:6c6427bb): opened from its address, its commands
+/// run by the session's one loop, what is typed given, saved.
+@MainActor
+final class DesignerTests: XCTestCase {
+    func opened(_ address: String = "/ui/page?design=1") async throws -> (Designer, Designed, Session) {
+        let server = try Designed(LocalTransport(core: try Fixtures.core(), documents: [:]))
+        let session = Session(transport: server, core: try Fixtures.core())
+        let designer = Designer(address, beside: session)
+        await designer.open()
+        return (designer, server, session)
+    }
+
+    private func field(_ designer: Designer, _ name: String) -> JSON? {
+        designer.properties?["fields"]?.array?.first { $0["name"]?.string == name }
+    }
+
+    func testItOpensANodeIsSelectedAPropertySetUndoneAndSaved() async throws {
+        let (designer, server, opener) = try await opened()
+        XCTAssertNil(designer.failure)
+        XCTAssertTrue(designer.isOpen)
+        XCTAssertEqual(designer.title, "page")
+        XCTAssertFalse(designer.isEdited)
+        XCTAssertNil(designer.properties)
+        XCTAssertEqual(server.posts.last?.body["form"], "panes")
+        XCTAssertEqual(designer.session.tree?.root?.tag, "stack", "the copy is drawn")
+        XCTAssertEqual(designer.session.toolbarCommands.map(\.name).filter(designer.enabled), ["designer-hide-properties"])
+
+        await designer.run(["design-select", "0"])
+        XCTAssertEqual(designer.selected, [0])
+        XCTAssertEqual(designer.properties?["title"], "heading")
+        let live = try XCTUnwrap(field(designer, "level")?["pane"]?["edits"]?.string)
+        // typed: there is something to save, before it is given
+        designer.session.setLive(live, "3")
+        XCTAssertTrue(designer.isEdited)
+        XCTAssertTrue(designer.enabled("designer-save"))
+        XCTAssertEqual(server.posts.count, 1, "and nothing is asked of the server yet")
+        // given twice (Return, and the field left): one edit
+        async let first: Void = designer.give(live)
+        async let second: Void = designer.give(live)
+        _ = await (first, second)
+        XCTAssertEqual(server.posts.count, 2)
+        XCTAssertEqual(server.posts.last?.body["commands"], [["set-prop", [0], "level", 3]])
+        XCTAssertEqual(field(designer, "level")?["pane"]?["value"], "3")
+        XCTAssertNil(designer.session.held(live))
+        XCTAssertTrue(designer.session.enabled("designer-undo"))
+
+        await designer.run(["designer-undo"])
+        XCTAssertFalse(designer.isEdited)
+        XCTAssertEqual(field(designer, "level")?["pane"]?["value"], "2")
+        XCTAssertFalse(designer.session.enabled("designer-undo"))
+        await designer.run(["designer-redo"])
+        XCTAssertTrue(designer.isEdited)
+
+        let saved = await designer.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(designer.saves, 1)
+        XCTAssertEqual(server.posts.last?.path, "/api/ui-save")
+        XCTAssertNil(opener.mode, "the session it was opened from is in no mode")
+    }
+
+    /// What is typed belongs to the node it was typed for, though another is chosen at once.
+    func testWhatIsTypedIsGivenBeforeAnotherNodeIsSelected() async throws {
+        let (designer, server, _) = try await opened()
+        await designer.run(["design-select", "0"])
+        designer.session.setLive("property-level/value", "3")
+        await designer.run(["design-select", ""])
+        XCTAssertEqual(server.posts.last?.body["commands"], [["set-prop", [0], "level", 3]])
+        XCTAssertEqual(designer.selected, [])
+        XCTAssertEqual(designer.properties?["title"], "stack")
+    }
+
+    func testAServerThatDoesNotAnswerLosesNothing() async throws {
+        let (designer, server, _) = try await opened()
+        await designer.run(["design-select", "0"])
+        server.refuses = true
+        designer.session.setLive("property-level/value", "3")
+        let saved = await designer.save()
+        XCTAssertTrue(designer.complaint?.contains("the server is away") == true, designer.complaint ?? "nothing said")
+        XCTAssertNotNil(designer.session.tree?.root)
+        XCTAssertEqual(saved, true, "the value was refused: there is nothing of it in the copy")
+    }
+
+    func testAnOlderServersDesignerIsShownElsewhere() async throws {
+        let server = try Designed(LocalTransport(core: try Fixtures.core(), documents: [:]))
+        server.isOld = true
+        let designer = Designer("/ui/page?design=1", beside: Session(transport: server, core: try Fixtures.core()))
+        await designer.open()
+        XCTAssertTrue(designer.isElsewhere)
+        let lost = Designer("/Some-page", beside: designer.session)
+        await lost.open()
+        XCTAssertNotNil(lost.failure)
+    }
+}
+
+#if os(macOS)
+/// The designer's window on the Mac: its parts, its closing, and how it looks.
+@MainActor
+final class DesignerWindowTests: XCTestCase {
+    private func window(_ address: String = "/ui/page?design=1") async throws -> (DesignerWindow, Designed) {
+        let server = try Designed(LocalTransport(core: try Fixtures.core(), documents: [:]))
+        let designer = Designer(address, beside: Session(transport: server, core: try Fixtures.core()))
+        let controller = DesignerWindow(designer, manager: .standard())
+        await designer.open()
+        await drawn()
+        return (controller, server)
+    }
+
+    /// What follows the designer, drawn again (it is told on the next turn).
+    private func drawn() async {
+        for _ in 0..<5 {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func snapshot(_ controller: DesignerWindow, _ name: String) throws {
+        guard let dir = ProcessInfo.processInfo.environment["MOLDABLE_SNAPSHOTS"] else { return }
+        let window = try XCTUnwrap(controller.window)
+        let frame = try XCTUnwrap(window.contentView?.superview)
+        frame.layoutSubtreeIfNeeded()
+        // (the row chosen as it is in a window in front: the material of one behind is not drawn here)
+        let outline = controller.sidebar.outline.outlineView
+        if outline.selectedRow >= 0 { outline.rowView(atRow: outline.selectedRow, makeIfNecessary: true)?.isEmphasized = true }
+        let image = try XCTUnwrap(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
+        frame.cacheDisplay(in: frame.bounds, to: image)
+        try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            .write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+    }
+
+    func testTheWindowIsADocumentsOwn() async throws {
+        let (controller, _) = try await window()
+        let window = try XCTUnwrap(controller.window)
+        let outline = controller.sidebar.outline.outlineView
+        XCTAssertEqual(window.title, "page")
+        XCTAssertEqual(window.subtitle, "UI")
+        XCTAssertFalse(window.isDocumentEdited)
+        XCTAssertGreaterThan(outline.numberOfRows, 3, "the outline, opened")
+        XCTAssertEqual(outline.selectedRow, -1)
+        let bar = { window.toolbar?.items.map(\.itemIdentifier.rawValue).filter { $0.hasPrefix("designer-") } }
+        XCTAssertEqual(bar(), ["designer-undo", "designer-redo", "designer-hide-properties", "designer-save"])
+        XCTAssertEqual(controller.sidebar.menu().items.first?.title, "Container")
+        try snapshot(controller, "designer")
+
+        // a row chosen
+        outline.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        try await until { controller.designer.selected == [0] }
+        await drawn()
+        XCTAssertEqual(outline.selectedRow, 1)
+
+        // a property set, and the Edit menu's Undo
+        let undo = try XCTUnwrap(controller.windowWillReturnUndoManager(window))
+        XCTAssertFalse(undo.canUndo)
+        controller.designer.session.setLive("property-level/value", "3")
+        await drawn()
+        XCTAssertTrue(window.isDocumentEdited, "typed, and not yet given")
+        await controller.designer.give("property-level/value")
+        await drawn()
+        XCTAssertTrue(window.isDocumentEdited)
+        XCTAssertTrue(undo.canUndo)
+        try snapshot(controller, "designer-edited")
+        undo.undo()
+        try await until { !controller.designer.isEdited }
+        await drawn()
+        XCTAssertFalse(window.isDocumentEdited)
+        XCTAssertTrue(undo.canRedo)
+
+        // the properties folded away
+        await controller.designer.run(["designer-hide-properties"])
+        await drawn()
+        XCTAssertEqual(bar(), ["designer-undo", "designer-redo", "designer-show-properties", "designer-save"])
+        XCTAssertTrue(controller.windowShouldClose(window), "nothing to lose")
+    }
+
+    func testItAsksAsADocumentDoes() throws {
+        XCTAssertEqual(DesignerWindow.question("page", canSave: true).buttons.map(\.title), ["Save", "Cancel", "Don’t Save"])
+        XCTAssertEqual(DesignerWindow.question("page", canSave: false).buttons.map(\.title), ["Cancel", "Discard Changes"])
+    }
+
+    func testAClickIsOnTheInnermostNode() {
+        let places: [JSON: CGRect] = [
+            []: CGRect(x: 0, y: 0, width: 100, height: 100), [1]: CGRect(x: 0, y: 50, width: 100, height: 50),
+            [1, 0]: CGRect(x: 0, y: 50, width: 50, height: 50),
+        ]
+        XCTAssertEqual(DrawnPlaces.node(at: CGPoint(x: 10, y: 60), among: places), [1, 0])
+        XCTAssertEqual(DrawnPlaces.node(at: CGPoint(x: 90, y: 60), among: places), [1])
+        XCTAssertEqual(DrawnPlaces.node(at: CGPoint(x: 90, y: 10), among: places), [])
+        XCTAssertNil(DrawnPlaces.node(at: CGPoint(x: 200, y: 10), among: places))
+        XCTAssertEqual(([1, 0] as JSON).pathKey, "1,0")
+    }
+
+    private func until(_ holds: () -> Bool) async throws {
+        for _ in 0..<200 where !holds() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(holds())
+    }
+}
+#endif

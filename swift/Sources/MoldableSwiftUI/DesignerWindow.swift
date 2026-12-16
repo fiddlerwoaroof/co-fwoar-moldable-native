@@ -1,0 +1,360 @@
+#if os(macOS)
+import AppKit
+import MoldableCore
+import SwiftUI
+
+// The designer on the Mac: a window of its own, as a document's is — its outline in the
+// sidebar, the working copy drawn beside it, the node's properties in the inspector; its
+// bar the window's toolbar, filled from the command table in force; Undo and Redo the Edit
+// menu's, Save the File menu's; its close button marked while there is something to save.
+
+/// One designer's window.
+@MainActor
+final class DesignerWindow: NSWindowController {
+    let designer: Designer
+    private let manager: FrameManager
+    private let split = NSSplitViewController()
+    let sidebar = DesignerSidebar()
+    private let canvas = SafeColumnController()
+    private let inspector = SafeColumnController()
+    private let inspectorItem: NSSplitViewItem
+    private let bar = MacToolbarBridge()
+    private let typing: DesignerUndo
+    private var drawn = 0
+    private var saves = 0
+    /// Told when the copy is saved, when the window is gone, and when the server's own
+    /// designer is to be shown in its place.
+    var onSave: () -> Void = {}
+    var onClose: () -> Void = {}
+    var onElsewhere: () -> Void = {}
+
+    init(_ designer: Designer, manager: FrameManager) {
+        self.designer = designer
+        self.manager = manager
+        typing = DesignerUndo(designer)
+        inspectorItem = NSSplitViewItem(inspectorWithViewController: inspector)
+        let outline = NSSplitViewItem(sidebarWithViewController: sidebar)
+        outline.minimumThickness = 200
+        outline.maximumThickness = 400
+        let middle = NSSplitViewItem(viewController: canvas)
+        middle.minimumThickness = 320
+        inspectorItem.minimumThickness = 260
+        inspectorItem.maximumThickness = 420
+        // (folded away by the designer's own command, so the bar says which it is)
+        inspectorItem.canCollapse = false
+        for item in [outline, middle, inspectorItem] { split.addSplitViewItem(item) }
+
+        let window = NSWindow(contentViewController: split)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.tabbingMode = .disallowed
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1180, height: 760))
+        window.contentMinSize = NSSize(width: 800, height: 420)
+        super.init(window: window)
+        window.delegate = self
+        bar.splitView = split.splitView
+        window.toolbar = bar.toolbar
+        sidebar.run = { [weak designer] command in Task { await designer?.run(command) } }
+        canvas.setRootView(AnyView(DesignerCanvas(designer: designer, manager: manager)))
+        inspector.setRootView(AnyView(DesignerProperties(designer: designer, manager: manager)))
+        follow()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    /// Draw the window's own parts by what the designer shows, again whenever that changes.
+    private func follow() {
+        withObservationTracking {
+            refresh()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.follow() }
+        }
+    }
+
+    private func refresh() {
+        guard let window else { return }
+        window.title = designer.title.isEmpty ? "Designer" : designer.title
+        window.subtitle = designer.subtitle
+        window.isDocumentEdited = designer.isEdited
+        sidebar.apply(outline: designer.shown["outline"]?["gadget"] ?? [:], palette: designer.shown["palette"] ?? [:])
+        bar.update(items: barItems(), hasSidebar: true)
+        if inspectorItem.isCollapsed == designer.showsProperties {
+            (window.isVisible ? inspectorItem.animator() : inspectorItem).isCollapsed = !designer.showsProperties
+        }
+        if drawn != designer.drawings {
+            // (what was typed is in the copy: its history is the designer's from here)
+            drawn = designer.drawings
+            typing.removeAllActions()
+        }
+        if saves != designer.saves {
+            saves = designer.saves
+            onSave()
+        }
+        if designer.isElsewhere {
+            onElsewhere()
+            close()
+        }
+    }
+
+    /// The commands of the table in force that take a place in a bar. Of two that are the
+    /// two states of one switch (Hide Properties, Show Properties: one place in the bar,
+    /// one symbol), the one that applies.
+    private func barItems() -> [BarItem] {
+        let commands = designer.session.toolbarCommands
+        return commands.compactMap { command in
+            let enabled = designer.enabled(command.name)
+            let twin = commands.contains {
+                $0.name != command.name && $0.toolbar == command.toolbar && $0.symbol == command.symbol && $0.order == command.order
+            }
+            if twin, !enabled { return nil }
+            return .button(
+                id: command.name, title: command.title, systemImage: command.symbol ?? "circle", enabled: enabled
+            ) { [weak designer] in Task { await designer?.run([.string(command.name)]) } }
+        }
+    }
+}
+
+// MARK: - Closing it
+
+extension DesignerWindow: NSWindowDelegate {
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { typing }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard designer.isEdited else { return true }
+        Task { if await mayGo() { close() } }
+        return false
+    }
+
+    func windowWillClose(_ notification: Notification) { onClose() }
+
+    /// Ask what is to become of changes not saved, as a document's window does -> whether
+    /// the window may go.
+    func mayGo() async -> Bool {
+        guard designer.isEdited, let window else { return true }
+        // (asked already: the sheet is up)
+        guard window.attachedSheet == nil else { return false }
+        window.makeKeyAndOrderFront(nil)
+        let canSave = designer.enabled("designer-save")
+        let answer = await Self.question(designer.title, canSave: canSave).beginSheetModal(for: window)
+        if canSave, answer == .alertFirstButtonReturn { return await designer.save() }
+        return answer == (canSave ? .alertThirdButtonReturn : .alertSecondButtonReturn)
+    }
+
+    /// The question a document's window asks; where the session may not save, only whether to
+    /// lose the changes.
+    static func question(_ title: String, canSave: Bool) -> NSAlert {
+        let alert = NSAlert()
+        if canSave {
+            alert.messageText = "Do you want to save the changes made to “\(title)”?"
+            alert.informativeText = "Your changes will be lost if you don’t save them."
+            alert.addButton(withTitle: "Save")
+        } else {
+            alert.messageText = "Do you want to discard the changes made to “\(title)”?"
+            alert.informativeText = "You aren’t allowed to save on this server, so your changes will be lost."
+        }
+        alert.addButton(withTitle: "Cancel")
+        let discard = alert.addButton(withTitle: canSave ? "Don’t Save" : "Discard Changes")
+        discard.hasDestructiveAction = true
+        discard.keyEquivalent = "d"
+        discard.keyEquivalentModifierMask = .command
+        return alert
+    }
+}
+
+/// The window's undo manager, which the Edit menu's Undo and Redo ask: first of what is being
+/// typed in a field, then of the working copy, by the designer's own commands.
+private final class DesignerUndo: UndoManager {
+    private weak var designer: Designer?
+
+    init(_ designer: Designer) {
+        self.designer = designer
+        super.init()
+    }
+
+    override var canUndo: Bool { super.canUndo || applies("designer-undo") }
+    override var canRedo: Bool { super.canRedo || applies("designer-redo") }
+    override func undo() { if super.canUndo { super.undo() } else { run("designer-undo") } }
+    override func redo() { if super.canRedo { super.redo() } else { run("designer-redo") } }
+
+    private func applies(_ name: String) -> Bool {
+        MainActor.assumeIsolated { designer?.isOpen == true && designer?.enabled(name) == true }
+    }
+
+    private func run(_ name: String) {
+        MainActor.assumeIsolated {
+            guard let designer else { return }
+            Task { await designer.run([.string(name)]) }
+        }
+    }
+}
+
+// MARK: - The sidebar
+
+/// The outline, and under it the buttons that place a component and take one away.
+@MainActor
+final class DesignerSidebar: NSViewController {
+    let outline = OutlineGadgetController()
+    var run: (JSON) -> Void = { _ in }
+    private let add = NSButton()
+    private let remove = NSButton()
+    private var spec: JSON = .null
+    private var palette: JSON = [:]
+
+    override func loadView() {
+        addChild(outline)
+        for (button, symbol, label, action) in [
+            (add, "plus", "Add a component", #selector(choosePlaced(_:))),
+            (remove, "minus", "Remove the component", #selector(removeChosen)),
+        ] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            button.isBordered = false
+            button.toolTip = label
+            button.target = self
+            button.action = action
+            button.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        }
+        let buttons = NSStackView(views: [add, remove])
+        buttons.spacing = 4
+        let all = NSView()
+        for part in [outline.view, buttons] {
+            part.translatesAutoresizingMaskIntoConstraints = false
+            all.addSubview(part)
+        }
+        NSLayoutConstraint.activate([
+            outline.view.topAnchor.constraint(equalTo: all.topAnchor),
+            outline.view.leadingAnchor.constraint(equalTo: all.leadingAnchor),
+            outline.view.trailingAnchor.constraint(equalTo: all.trailingAnchor),
+            buttons.topAnchor.constraint(equalTo: outline.view.bottomAnchor, constant: 4),
+            buttons.leadingAnchor.constraint(equalTo: all.leadingAnchor, constant: 10),
+            buttons.bottomAnchor.constraint(equalTo: all.bottomAnchor, constant: -6),
+        ])
+        outline.choose = { [weak self] id in
+            guard let self, let command = self.spec["value-changed"]?.array else { return }
+            self.run(.array(command + [.string(id)]))
+        }
+        view = all
+    }
+
+    func apply(outline spec: JSON, palette: JSON) {
+        loadViewIfNeeded()
+        self.spec = spec
+        self.palette = palette
+        outline.apply(spec)
+        add.isEnabled = !(palette["menus"]?.array ?? []).isEmpty
+        remove.isEnabled = palette["remove"]?["enabled"]?.bool == true
+    }
+
+    /// The components there are, a menu for each kind.
+    func menu() -> NSMenu {
+        let menu = NSMenu()
+        for kind in palette["menus"]?.array ?? [] {
+            let title = (kind["label"]?.string ?? "").capitalized
+            let under = NSMenu(title: title)
+            for gadget in kind["items"]?.array ?? [] {
+                let item = NSMenuItem(title: gadget["label"]?.string ?? "", action: #selector(place(_:)), keyEquivalent: "")
+                item.toolTip = gadget["title"]?.string
+                item.target = self
+                item.representedObject = gadget["activate"]
+                under.addItem(item)
+            }
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = under
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func choosePlaced(_ sender: NSButton) {
+        menu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+    }
+
+    @objc private func place(_ sender: NSMenuItem) {
+        if let command = sender.representedObject as? JSON { run(command) }
+    }
+
+    @objc private func removeChosen() {
+        if let command = palette["remove"]?["activate"] { run(command) }
+    }
+}
+
+// MARK: - The designers open
+
+/// The designers open, each in its window.
+@MainActor
+@Observable
+final class Designers {
+    static let shared = Designers()
+    private(set) var windows: [DesignerWindow] = []
+    /// The one whose window is in front: what the File menu's Save saves.
+    private(set) var front: Designer?
+    @ObservationIgnored private var watching: [NSObjectProtocol] = []
+
+    private init() {
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            watching.append(
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.look() }
+                })
+        }
+    }
+
+    private func look() {
+        let now = windows.first { $0.window?.isKeyWindow == true }?.designer
+        if front !== now { front = now }
+    }
+
+    /// Open a designer on what `opener` was asked to mold — or bring the one open on it to
+    /// the front. `elsewhere` shows the server's own, where that is what the server has.
+    func open(_ molded: MoldedView, beside opener: Session, manager: FrameManager, elsewhere: @escaping () -> Void) {
+        if let open = windows.first(where: { $0.designer.address == molded.address && $0.designer.session.isBeside(opener) }) {
+            open.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let controller = DesignerWindow(Designer(molded.address, beside: opener), manager: manager)
+        controller.onSave = { [weak opener] in Task { await opener?.moldedBeside() } }
+        controller.onElsewhere = elsewhere
+        controller.onClose = { [weak self, weak controller] in
+            self?.windows.removeAll { $0 === controller }
+            self?.look()
+        }
+        windows.append(controller)
+        controller.window?.center()
+        controller.showWindow(nil)
+        Task { await controller.designer.open() }
+    }
+
+    /// Every designer with changes not saved asked about, one after another -> whether the
+    /// application may quit.
+    func mayQuit() async -> Bool {
+        for window in windows where !(await window.mayGo()) { return false }
+        return true
+    }
+}
+
+/// An application's delegate that does not quit over a designer's unsaved changes: an app
+/// with designers adopts it (`@NSApplicationDelegateAdaptor`), or asks it.
+@MainActor
+public final class MoldableAppDelegate: NSObject, NSApplicationDelegate {
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard Designers.shared.windows.contains(where: \.designer.isEdited) else { return .terminateNow }
+        Task { sender.reply(toApplicationShouldTerminate: await Designers.shared.mayQuit()) }
+        return .terminateLater
+    }
+}
+
+/// File > Save, for the designer in front.
+struct DesignerCommands: Commands {
+    var body: some Commands {
+        CommandGroup(before: .saveItem) {
+            let front = Designers.shared.front
+            Button("Save") { Task { _ = await front?.save() } }
+                .keyboardShortcut("s")
+                .disabled(front?.enabled("designer-save") != true)
+        }
+    }
+}
+#endif

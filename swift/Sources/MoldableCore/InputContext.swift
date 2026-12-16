@@ -458,7 +458,7 @@ extension Session {
             if pane["edits"]?.string == name, pane["changed"] != nil { return pane }
             return pane.children.lazy.compactMap(walk).first
         }
-        return tree?.root.flatMap(walk) ?? frameTree?.root.flatMap(walk)
+        return mode?.panes.lazy.compactMap(walk).first ?? tree?.root.flatMap(walk) ?? frameTree?.root.flatMap(walk)
     }
 
     /// Whether a value edited in place under the live name `name` is held changed and

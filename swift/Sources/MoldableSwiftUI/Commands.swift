@@ -193,6 +193,9 @@ public struct MoldableCommands: Commands {
     public init() {}
 
     public var body: some Commands {
+        #if os(macOS)
+        DesignerCommands()
+        #endif
         let menus = TableCommand.menus(in: session?.commandTable)
         // a slot with no menu of the table's is no menu at all
         if menus.count > 0 { CommandMenu(menus[0].menu) { items(menus, 0) } }

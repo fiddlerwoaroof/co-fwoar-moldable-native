@@ -36,21 +36,38 @@ struct Describing: ViewModifier {
     }
 }
 
-// A view molded where it is — the framework's `design`, an inspector's "design this
-// view". The designer is the server's own (the web's): it is shown in a sheet over what
-// is shown, through the session's transport as the HTML version is, at the address the
-// web's link has; nothing of what is shown is left — its state, its address, the history
-// stay — and when the sheet closes it is drawn again (`Session.molded`), the view as it
-// was just saved.
+// A view or a UI molded — the framework's `design`, an inspector's "design this view", and
+// `design-ui`. On the Mac it is the designer's own window (DesignerWindow.swift), beside what
+// is shown, which is drawn again each time the copy is saved. Where there is no native
+// designer — on iOS, and for a server too old to draw a copy for one — it is the server's
+// own, the web's, in a sheet over what is shown, through the session's transport as the HTML
+// version is, at the address the web's link has; when the sheet closes what is shown is
+// drawn again (`Session.molded`). Either way nothing of it is left: its state, its address,
+// the history stay.
 
 struct Molding: ViewModifier {
     let session: Session
+    var manager: FrameManager?
+    #if os(macOS)
+    @State private var web: MoldedView?
+    #endif
 
     func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .onChange(of: session.molding, initial: true) {
+                guard let molded = session.takeMolding() else { return }
+                Designers.shared.open(molded, beside: session, manager: manager ?? .standard()) { web = molded }
+            }
+            .sheet(
+                item: $web, onDismiss: { Task { await session.moldedBeside() } },
+                content: { HTMLVersion(session: session, address: $0.address) })
+        #else
         content.sheet(
             item: Binding(get: { session.molding }, set: { if $0 == nil { Task { await session.molded() } } })
         ) { molding in
             HTMLVersion(session: session, address: molding.address)
         }
+        #endif
     }
 }

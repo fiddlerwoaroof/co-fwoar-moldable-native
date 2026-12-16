@@ -177,6 +177,19 @@ extension Session {
     public func molded() async {
         guard molding != nil else { return }
         molding = nil
+        await moldedBeside()
+    }
+
+    /// What is to be molded, taken: the port shows it beside what is shown — in a window of
+    /// its own — and says when it was saved (`moldedBeside`).
+    public func takeMolding() -> MoldedView? {
+        defer { molding = nil }
+        return molding
+    }
+
+    /// A UI or a view was saved by a designer beside this session: the components as they
+    /// now are taken up, and what is shown drawn again.
+    public func moldedBeside() async {
         if hasGraph, let library = try? await transport.library() {
             await take(library: library)
         }

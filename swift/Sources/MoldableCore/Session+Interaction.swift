@@ -37,6 +37,7 @@ struct Surroundings {
     var frame: String?
     var frameTree: PaneTree?
     var wanted: Wanted?
+    var mode: Session.Mode?
     var address: String?
     /// The panes drawn apart from the tree shown: a sheet's, a card's, a view asked for.
     var beside: [JSON]
@@ -50,17 +51,19 @@ extension Session {
 
     private var surroundings: Surroundings {
         Surroundings(
-            displayed: displayed, frame: frame, frameTree: frameTree, wanted: wanted, address: address, beside: beside,
+            displayed: displayed, frame: frame, frameTree: frameTree, wanted: wanted, mode: mode, address: address, beside: beside,
             asking: asking?.tree, described: described?.tree)
     }
 
     private func basis(of s: Surroundings) -> Interaction.Basis {
         Interaction.Basis(
             table: s.displayed.tree?.table, frameTable: s.frameTree?.table, tested: s.displayed.applying, state: s.displayed.state,
-            accepting: s.wanted.flatMap { $0.isValue ? nil : $0.type }, words: gestureWords, frame: s.frame, address: s.address,
-            roots: ([s.displayed.tree, s.frameTree, s.asking, s.described].map { $0?.root } + (s.arriving ? [] : s.beside)).compactMap {
-                $0
-            },
+            accepting: s.wanted.flatMap { $0.isValue ? nil : $0.type }, mode: s.mode?.json, words: gestureWords, frame: s.frame,
+            address: s.address,
+            roots: ([s.displayed.tree, s.frameTree, s.asking, s.described].map { $0?.root } + (s.mode?.panes ?? [])
+                + (s.arriving ? [] : s.beside)).compactMap {
+                    $0
+                },
             told: told, wished: s.arriving ? .init() : wished)
     }
 
@@ -199,7 +202,7 @@ extension Session {
     /// it is of were set since.
     func tableInForce() async -> JSON? {
         let basis = can.made.basis
-        if basis.table != displayed.tree?.table || basis.frameTable != frameTree?.table { await settled() }
+        if basis.table != displayed.tree?.table || basis.frameTable != frameTree?.table || basis.mode != mode?.json { await settled() }
         return commandTable
     }
 

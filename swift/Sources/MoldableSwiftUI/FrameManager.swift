@@ -19,6 +19,9 @@ public struct PaneContext {
     /// The UI these panes are of, where it is not the one the session shows (a sheet's, a
     /// card's): what a view left pending in them is asked of.
     public var drawn: DrawnUI?
+    /// Whether each node of the document drawn here says where it is (`DrawnPlaces`): a
+    /// designer's canvas, where a click selects one.
+    var saysPlaces = false
 
     /// A context to draw panes in for `session`, by `manager` (a tree shown apart from the
     /// frame: a sheet's).
@@ -178,9 +181,11 @@ public final class FrameManager {
 
     public func view(for pane: JSON, in ctx: PaneContext) -> AnyView {
         // what a view drew of an object presents it, all of it ("presents", the innermost first)
-        (pane["presents"]?.array ?? []).filter(\.isPresentation).reduce(drawn(pane, in: ctx)) {
+        let made = (pane["presents"]?.array ?? []).filter(\.isPresentation).reduce(drawn(pane, in: ctx)) {
             AnyView($0.modifier(Region(presentation: $1, ctx: ctx)))
         }
+        guard ctx.saysPlaces, let path = pane["path"], path.array != nil else { return made }
+        return AnyView(made.transformAnchorPreference(key: DrawnPlaces.self, value: .bounds) { $0[path] = $1 })
     }
 
     private func drawn(_ pane: JSON, in ctx: PaneContext) -> AnyView {

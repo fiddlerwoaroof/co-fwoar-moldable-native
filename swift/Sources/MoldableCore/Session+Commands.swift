@@ -95,15 +95,25 @@ extension Session {
         // state it was asked over. Another document shown since keeps its own state)
         let name = name
         for _ in 0..<3 {
-            let (state, tested) = (state, applying)
-            out = try await room.ask {
-                try $0.run(table: table, command: issued.command, given: .object(issued.given), state: state, tested: tested)
+            let (state, tested, mode) = (state, applying, mode?.json)
+            out = try await room.ask { core in
+                guard let mode else {
+                    return try core.run(table: table, command: issued.command, given: .object(issued.given), state: state, tested: tested)
+                }
+                return try core.run(
+                    table: table, command: issued.command, given: .object(issued.given), state: state, tested: tested, mode: mode)
             }
             stands = self.name == name && self.state == state
             if stands || self.name != name { break }
         }
         var ran = Ran(issued: issued, route: route, navigation: navigation, out: out, stands: stands)
         ran.pending = await pending(out, issued)
+        if out["mode"]?.bool == true, !ran.pending, out["asking"] == nil {
+            // the tool's own: what it left is the tool's to do, all of it in this turn, so
+            // the next command is over what this one came to
+            await mode?.did(out)
+            return Ran(issued: issued, route: route, navigation: navigation, out: [:], stands: false)
+        }
         if !ran.pending, stands, out["asking"] == nil, let next = out["state"], case .document(var d) = displayed {
             d.state = next
             displayed = .document(d)

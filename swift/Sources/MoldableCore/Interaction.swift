@@ -58,6 +58,8 @@ public struct Interaction: Sendable {
         var state: JSON = [:]
         /// The type of the object wanted, while one is pointed at.
         var accepting: String?
+        /// The mode of the tool shown, if one is (`Session.Mode`).
+        var mode: JSON?
         var words: JSON = [:]
         /// The frame's document and the address shown, for what is being shown.
         var frame: String?
@@ -75,6 +77,8 @@ public struct Interaction: Sendable {
     /// What the roots hold to be asked about.
     var found = Asked()
     var table: JSON?
+    /// The tested answers in force: the basis's, and a tool's for its own commands.
+    var tested: JSON = [:]
     var disabled: Set<String> = []
     var toolbar: [[JSON]]?
     var current: [[JSON]] = []
@@ -133,7 +137,7 @@ extension CoreRoom {
         out.basis = basis
         out.problem = nil
         let was = last.basis
-        let sameTable = basis.table == was.table && basis.frameTable == was.frameTable
+        let sameTable = basis.table == was.table && basis.frameTable == was.frameTable && basis.mode == was.mode
         let sameTested = sameTable && basis.tested == was.tested
         let sameState = sameTested && basis.state == was.state
         if !sameState || basis.frame != was.frame || basis.address != was.address {
@@ -141,6 +145,7 @@ extension CoreRoom {
             out = try await ask { core in
                 var out = before
                 if !sameTable { core.inherit(into: &out) }
+                core.tested(into: &out)
                 core.disabled(into: &out)
                 if !sameTable { out.toolbar = out.table.flatMap { try? core.toolbar(table: $0) } }
                 core.current(into: &out)
@@ -164,14 +169,16 @@ extension CoreRoom {
 
     private nonisolated func answer(_ presentations: [JSON], _ commands: Set<JSON>, into out: inout Interaction) async throws {
         guard let table = out.table else { return }
-        let basis = out.basis
+        var basis = out.basis
+        basis.tested = out.tested
+        let asking = basis
         var commands = Array(commands)
         var rest = presentations[...]
         while !rest.isEmpty || !commands.isEmpty {
             let some = Array(rest.prefix(CoreRoom.batch))
             let asked = commands
             // (a core that cannot say leaves nothing sensitive: said, never passed over)
-            let answered = try await ask { core in Result { try core.answers(of: some, and: asked, table: table, basis: basis) } }
+            let answered = try await ask { core in Result { try core.answers(of: some, and: asked, table: table, basis: asking) } }
             if case .failure(let error) = answered, out.problem == nil { out.problem = plainly(error) }
             let said = try? answered.get()
             for (i, p) in some.enumerated() { out.answers[p] = said.flatMap { $0.presentations[at: i] } ?? .nothing }
@@ -208,6 +215,7 @@ extension Core {
         }
         do {
             out.table = try inherit(parent: basis.frameTable, child: basis.table)
+            if let mode = basis.mode, let table = out.table { out.table = try inMode(table: table, mode: mode) }
         } catch {
             // never the view's table alone: an empty one would hide the frame's router
             out.problem = plainly(error)
@@ -215,9 +223,14 @@ extension Core {
         }
     }
 
+    fileprivate func tested(into out: inout Interaction) {
+        let basis = out.basis
+        out.tested = basis.mode.flatMap { try? modeTested(basis.tested, mode: $0) } ?? basis.tested
+    }
+
     fileprivate func disabled(into out: inout Interaction) {
         let basis = out.basis
-        out.disabled = out.table.flatMap { try? disabled(table: $0, tested: basis.tested, state: basis.state) } ?? []
+        out.disabled = out.table.flatMap { try? disabled(table: $0, tested: out.tested, state: basis.state) } ?? []
     }
 
     /// What is being shown: of the address shown and the frame's route table. None before

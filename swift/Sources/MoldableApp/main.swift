@@ -21,6 +21,7 @@ func makeSession() -> Session {
 }
 
 struct MoldableApp: App {
+    @NSApplicationDelegateAdaptor(MoldableAppDelegate.self) private var delegate
     @State private var session = makeSession()
 
     init() {

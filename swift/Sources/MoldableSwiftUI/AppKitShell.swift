@@ -270,7 +270,7 @@ private final class WindowWatcher: NSView {
 }
 
 @MainActor
-private final class MacToolbarBridge: NSObject, NSToolbarDelegate {
+final class MacToolbarBridge: NSObject, NSToolbarDelegate {
     private static let sidebarSeparatorID = NSToolbarItem.Identifier("moldable.sidebarSeparator")
 
     let toolbar: NSToolbar
