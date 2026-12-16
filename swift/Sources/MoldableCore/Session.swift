@@ -26,15 +26,21 @@ import UIKit
 @Observable
 public final class Session {
     public let transport: Transport
-    /// The core, on its own thread: whatever is asked of it is asked here.
+    /// The core that answers what a hand does, on its own thread: gestures, commands, menus,
+    /// addresses. It is told all it answers by and has no graph, so nothing a hand does waits
+    /// for a drawing or for a copy being taken up.
     let room: CoreRoom
+    /// The core that draws, on another: it has the graph of the copy kept, once something
+    /// has asked for it (`readied`), and makes the views the server sends the data of.
+    /// Another takes its place when a newer copy has been loaded into it (`renew`).
+    @ObservationIgnored var graph: CoreRoom
+    /// What is loaded in `graph`; nil until a copy is.
+    @ObservationIgnored var loaded: Loaded?
     public let cache: OfflineCache?
-    /// Whether the core holds a copy of the graph (synced, or kept from before) — or is
-    /// taking one up, which whoever asks it to draw over the copy waits for (`readied`).
-    public private(set) var hasGraph = false
-    @ObservationIgnored private var takingUp: Task<Void, Never>?
-    /// The copy not taken up yet.
-    @ObservationIgnored private var untaken: OfflineCache?
+    /// Whether a copy of the graph is kept (synced now, or before) to be drawn from: the
+    /// core takes it up when it is first asked something of it.
+    public internal(set) var hasGraph = false
+    @ObservationIgnored var takingUp: Task<Void, Never>?
     /// Told each tree the server sends (a UI's name, its tree): where an application
     /// keeps what came with it (`PaneTree.extras`), to draw it again offline.
     @ObservationIgnored public var received: (@Sendable (String, PaneTree) -> Void)?
@@ -180,100 +186,17 @@ public final class Session {
 
     public init(transport: Transport, core: sending Core, cache: OfflineCache? = nil) {
         self.transport = transport
-        self.room = CoreRoom(core)
+        let room = CoreRoom(core)
+        self.room = room
+        self.graph = room.another(name: Session.graphThread)
         self.cache = cache
-        if let cache, cache.syncedAt != nil {
-            hasGraph = true
-            untaken = cache
-        }
+        hasGraph = cache?.syncedAt != nil
     }
 }
 
-// MARK: - The copy kept, and commands run
+// MARK: - Commands run
 
 extension Session {
-    /// Have the core take up the copy kept, on its own thread, if it has not: begun when the
-    /// first thing has been shown (a window's frame and its toolbar come before it), or by
-    /// what needs it (`readied`).
-    func takeUp() {
-        guard let cache = untaken else { return }
-        untaken = nil
-        takingUp = Task { [weak self, room] in
-            let copied = try? await room.ask { $0.load(kept: cache) }
-            self?.took(up: copied)
-        }
-    }
-
-    /// Whether there is a copy for the core to draw from, once it has been taken up.
-    func readied() async -> Bool {
-        takeUp()
-        await takingUp?.value
-        return hasGraph
-    }
-
-    private func took(up copied: Result<Bool, Core.Failure>?) {
-        switch copied {
-        case .success(let had): hasGraph = had
-        case .failure(let failure):
-            hasGraph = false
-            notice = "The offline copy couldn't be read. \(failure.description)"
-        case nil: break
-        }
-    }
-
-    /// Copy what it takes to read without the server: the graph, the components,
-    /// the listing, and every UI's source. -> how many UIs were kept.
-    @discardableResult
-    public func sync() async -> Int {
-        guard let cache else { return 0 }
-        do {
-            // asked for by the version kept: unchanged, it is not sent again
-            let snapshot = try await transport.snapshot(holding: await cache.ask { $0.hasSnapshot ? $0.snapshotVersion : nil })
-            let library = try await transport.library()
-            let listing = try await transport.listing()
-            try await cache.ask {
-                if let text = snapshot.text {
-                    try $0.saveSnapshot(text, version: snapshot.version)
-                } else {
-                    $0.snapshotIsCurrent()
-                }
-                try $0.saveLibrary(library)
-                try $0.saveListing(listing)
-            }
-            uis = listing
-            markOnline()
-            var kept = 0
-            if let sources = try? await transport.sources() {
-                // every source in one answer
-                let found = listing.compactMap { ui in sources[ui.name].map { (ui.name, $0) } }
-                try await cache.ask { cache in for (name, source) in found { try cache.saveSource(name, source) } }
-                kept = found.count
-            } else {
-                for ui in listing {
-                    if let source = try? await transport.panes(name: ui.name, state: [:]).source {
-                        try await cache.ask { try $0.saveSource(ui.name, source) }
-                        kept += 1
-                    }
-                }
-            }
-            untaken = nil
-            await takingUp?.value
-            took(up: try? await room.ask { $0.load(kept: cache) })
-            let said = "Copied \(kept) UIs to read offline."
-            notice = said
-            // said, then gone: a success is not left standing under the page
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(4))
-                if self?.notice == said { self?.notice = nil }
-            }
-            return kept
-        } catch {
-            notice = "Couldn't copy for offline reading. \(plainly(error))"
-            retry = { [weak self] in await self?.sync() }
-            return 0
-        }
-    }
-
     /// Show a UI, in its initial state (or `state` over it). Keeps any displayed `.custom`
     /// screen and its model intact until the new tree arrives.
     public func show(_ name: String, state: JSON = [:]) async {
@@ -388,7 +311,6 @@ extension Session {
     @discardableResult
     public func loadFrame(_ name: String) async -> Bool {
         frameName = name
-        defer { takeUp() }
         if frameTree == nil, let kept = await cache?.ask({ $0.frame(name) }) ?? nil, kept.tree.source != nil {
             await showFrame(kept.tree)
             Task { await self.drawFrame(name, kept: kept) }
@@ -420,8 +342,12 @@ extension Session {
             await show(made)
             return true
         } catch {
-            if let kept, kept.version != nil, kept.version == (await cache?.ask { $0.snapshotVersion } ?? nil) { return true }
-            if await readied(), let source = await self.kept(source: name), let made = try? await room.ask({ try $0.panes(source: source) })
+            if let kept, kept.version != nil, kept.version == (await cache?.ask { $0.snapshotVersion } ?? nil) {
+                takeUp()  // (the server is out of reach: the page will be asked of the copy next)
+                return true
+            }
+            if let graph = await readied(), let source = await self.kept(source: name),
+                let made = try? await graph.ask({ try $0.panes(source: source) })
             {
                 var made = made
                 made.source = source

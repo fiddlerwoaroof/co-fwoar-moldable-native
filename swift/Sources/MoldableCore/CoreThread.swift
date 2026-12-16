@@ -17,6 +17,7 @@ final class CoreThread: SerialExecutor {
         var jobs: [(UnownedJob, CoreThread)] = []
         var loop: CFRunLoop?
         var ended = false
+        var last: (() -> Void)?
     }
 
     /// What the thread and whoever gives it work share. The thread holds this and not the
@@ -51,7 +52,14 @@ final class CoreThread: SerialExecutor {
                 for (job, executor) in jobs {
                     autoreleasepool { job.runSynchronously(on: executor.asUnownedSerialExecutor()) }
                 }
-                if ended, jobs.isEmpty { return }
+                if ended, jobs.isEmpty {
+                    let last = held.withLockUnchecked { held in
+                        defer { held.last = nil }
+                        return held.last
+                    }
+                    autoreleasepool { last?() }
+                    return
+                }
                 if jobs.isEmpty { CFRunLoopRunInMode(.defaultMode, .greatestFiniteMagnitude, false) }
             }
         }
@@ -69,6 +77,9 @@ final class CoreThread: SerialExecutor {
     }
 
     deinit { work.change { $0.ended = true } }
+
+    /// Have something done when the thread has nothing more to do, before it ends.
+    func last(_ body: sending @escaping () -> Void) { work.change { $0.last = body } }
 
     func enqueue(_ job: consuming ExecutorJob) {
         let job = UnownedJob(job)

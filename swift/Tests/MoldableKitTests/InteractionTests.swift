@@ -37,6 +37,9 @@ final class InteractionTests: XCTestCase {
         for c in found.commands { _ = s.enabled(command: c) }
         XCTAssertEqual(s.wished, Interaction.Asked(), "nothing drawn has to be asked for")
         // and it is what the core says of each, asked one at a time
+        // (once the server has said which tested translators apply: it is asked after the tree is shown)
+        await s.answering?.value
+        await s.settled()
         let (table, tested) = (try XCTUnwrap(s.commandTable), s.applying)
         for p in found.presentations {
             let alone = try await s.room.ask {

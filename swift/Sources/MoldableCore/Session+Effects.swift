@@ -171,15 +171,14 @@ extension Session {
         return true
     }
 
-    /// The designer was closed: the components as they now are given to the core (and
-    /// kept, where a copy is), and what is shown drawn again — in the state it was in,
+    /// The designer was closed: the components as they now are given to the core that draws
+    /// (and kept, where a copy is), and what is shown drawn again — in the state it was in,
     /// at the address it had — so the view just molded is the one seen.
     public func molded() async {
         guard molding != nil else { return }
         molding = nil
         if hasGraph, let library = try? await transport.library() {
-            try? await room.ask { try $0.setLibrary(library) }
-            cache?.later { try? $0.saveLibrary(library) }
+            await take(library: library)
         }
         // (a UI may have been made: the list of them is asked for again)
         await refreshListing()

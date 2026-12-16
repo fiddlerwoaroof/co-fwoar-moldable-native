@@ -8,8 +8,8 @@ import os
 /// Swift written beside it.
 ///
 /// Everything crosses the bridge as JSON text. The engine starts with the first call, on the
-/// thread that makes it. It is nobody's to share: a session's is given to its `CoreRoom`,
-/// which alone calls it, on the thread it has for it.
+/// thread that makes it, in a JavaScript machine of its own. It is nobody's to share: a
+/// session's is given to its `CoreRoom`, which alone calls it, on the thread it has for it.
 public final class Core {
     public struct Failure: Error, CustomStringConvertible {
         public var description: String
@@ -27,8 +27,8 @@ public final class Core {
     /// What the script last threw.
     private final class Thrown { var text: String? }
 
-    private let script: @Sendable () throws -> String
-    private var host: [String: Host]
+    let script: @Sendable () throws -> String
+    private(set) var host: [String: Host]
     private var engine: Result<Engine, any Error>?
     private var lastTable: (table: JSON, text: String)?
 
@@ -48,13 +48,11 @@ public final class Core {
         self.host = host
     }
 
-    /// Load the graph and the components a copy keeps -> whether it keeps any.
-    func load(kept cache: OfflineCache) -> Result<Bool, Failure> {
+    /// Load the graph and the components a copy keeps.
+    func load(_ copy: OfflineCache.Copy) -> Result<Void, Failure> {
         Result {
-            guard let snapshot = cache.snapshot else { return false }
-            try load(snapshot: snapshot)
-            try setLibrary(cache.library ?? [:])
-            return true
+            try load(snapshot: copy.snapshot)
+            try setLibrary(copy.library)
         }
         .mapError { Failure(description: plainly($0)) }
     }
@@ -67,7 +65,9 @@ public final class Core {
     }
 
     private func start() throws -> Engine {
-        guard let context = JSContext() else { throw Failure(description: "no JavaScript context") }
+        guard let machine = JSVirtualMachine(),
+            let context = JSContext(virtualMachine: machine)
+        else { throw Failure(description: "no JavaScript context") }
         let thrown = Thrown()
         context.exceptionHandler = { _, exception in thrown.text = exception?.toString() ?? "an exception" }
         let script = try script()
