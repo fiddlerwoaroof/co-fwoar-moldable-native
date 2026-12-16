@@ -11,7 +11,7 @@
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [co.fwoar.moldable.builtin :as builtin]
-            [co.fwoar.moldable.cut :as cut]
+            [co.fwoar.moldable.recording :as recording]
             [co.fwoar.moldable.designing] ; the designer frame's components, as the store loads them: what says a document is the browser's
             [co.fwoar.moldable.files] ; the :files gadget, as the store and the core load it
             [co.fwoar.moldable.graph :as g]
@@ -480,10 +480,10 @@
         here    (into {} (for [tag tags]
                            [tag (-> (ui/view-drawing snap doc opts "ada" tag nil) :pane json/write-str json/read-str)]))
         asked   (vec (for [tag tags
-                           :let [rec (cut/recording snap {})]]
+                           :let [rec (recording/recording snap {})]]
                        (do (ui/view-drawing (:snapshot rec) doc (merge (:given rec) opts) "ada" tag nil)
                            {"name" tag "ref" "ada" "view" tag "state" {}
-                            "data" (assoc (cut/data rec) "source" own-document
+                            "data" (assoc (recording/data rec) "source" own-document
                                           "frame" {"library" (components) "schema" schema})})))
         there   (views-in-the-core asked)]
     (is (>= (count tags) 2) "the inspected person has more than one view")
@@ -524,10 +524,10 @@
                                (get-in ["root" "inspecting" "views"])))
         every   (into {} (map (juxt #(get % "tag") identity)) (views {:every-view? true}))
         answers (into {} (for [tag (keys every)
-                               :let [rec (cut/recording snap {})]]
+                               :let [rec (recording/recording snap {})]]
                            (do (ui/view-drawing (:snapshot rec) (ui/parse source)
                                                 (merge (:given rec) {:library lib :state {} :form :pane}) "ada" tag nil)
-                               [tag (assoc (cut/data rec) "source" source "stamp" "s1"
+                               [tag (assoc (recording/data rec) "source" source "stamp" "s1"
                                            "frame" {"library" (components) "schema" schema})])))
         online  (pending-in-the-core own {"name" "own" "state" {} "basis" "b1"} answers)
         offline (pending-in-the-core own {"name" "own" "state" {} "basis" "b1" "offline" true "source" source} {})]
