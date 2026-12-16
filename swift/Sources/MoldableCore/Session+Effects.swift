@@ -69,6 +69,13 @@ extension Session {
                 }
                 return false
             }
+        case "design-shown":
+            // … on the UI shown
+            if let name, !name.isEmpty {
+                return await frameworkEffect("design-ui", [.value(name)])
+            }
+            notice = "There is no view here to design."
+            return false
         case "ask-for-ui":
             // a UI drafted by a model from a request: the browser's designer names the
             // new UI and shows the models first; no port does that yet
@@ -196,6 +203,21 @@ extension Session {
         // (a UI may have been made: the list of them is asked for again)
         await refreshListing()
         await redraw()
+    }
+
+    /// What this connection may do is asked of the server again (it can be given more, or less,
+    /// while the app is open: what is shown says what it was when that was drawn). Where it
+    /// has changed, the frame and what is shown are drawn again by what it is now.
+    public func renewOperations() async {
+        guard frameTree != nil || tree != nil,
+            let now = try? await transport.read("/api/session", [])["ops"]?.array
+        else { return }
+        func isStale(_ drawn: PaneTree?) -> Bool {
+            guard let held = drawn?.table["ops"]?.array else { return false }
+            return Set(held) != Set(now)
+        }
+        if isStale(frameTree), let frameName { await loadFrame(frameName) }
+        if isStale(tree) { await redraw() }
     }
 
     /// A file's rows imported as they were mapped (the `:import` component's button):

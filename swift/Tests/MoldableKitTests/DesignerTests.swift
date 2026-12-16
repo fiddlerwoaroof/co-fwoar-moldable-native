@@ -5,6 +5,7 @@ import XCTest
 
 #if os(macOS)
 import AppKit
+import SwiftUI
 #endif
 
 /// A server that answers a designer what the framework's own application did
@@ -216,6 +217,41 @@ final class DesignerWindowTests: XCTestCase {
         await drawn()
         XCTAssertEqual(bar(), ["designer-undo", "designer-redo", "designer-show-properties", "designer-save"])
         XCTAssertTrue(controller.windowShouldClose(window), "nothing to lose")
+    }
+
+    /// A view with no object, and a stack with nothing in it: each a labelled box on the
+    /// canvas, chosen by a click on it and outlined; in a view shown for itself, nothing.
+    func testWhatDrawsNothingIsSeenAndSelectedOnTheCanvas() async throws {
+        let (controller, _) = try await window()
+        let designer = controller.designer
+        let children = try XCTUnwrap(designer.session.tree?.root?.children)
+        let view = try XCTUnwrap(children.first { $0.tag == "object-view" })
+        XCTAssertEqual(view["placeholder"], ["label": "object-view: waits for who", "vacant": true])
+        let path = try XCTUnwrap(view["path"])
+        await designer.run(["design-select", .string(path.pathKey)])
+        await drawn()
+        XCTAssertEqual(designer.selected, path)
+        XCTAssertEqual(designer.properties?["title"], "object-view")
+        // (under a long list: brought into view)
+        try await Task.sleep(for: .milliseconds(600))
+        try snapshot(controller, "designer-empty-view")
+
+        func size(_ pane: JSON, designed: Bool) throws -> CGSize {
+            var ctx = PaneContext(session: designer.session, manager: .standard())
+            ctx.saysPlaces = designed
+            return NSHostingController(rootView: ctx.draw(pane)).sizeThatFits(in: CGSize(width: 300, height: 1000))
+        }
+        XCTAssertEqual(try size(view, designed: true), CGSize(width: 300, height: 28))
+        XCTAssertEqual(try size(view, designed: false).height, 0)
+        // one the core could not tell of: measured as it is drawn
+        let unseen: JSON = [
+            "tag": "stack", "kind": "container", "path": [9], "children": [], "placeholder": ["label": "x", "vacant": false],
+        ]
+        XCTAssertEqual(try size(unseen, designed: true).height, 28)
+        XCTAssertEqual(try size(unseen, designed: false).height, 0)
+        // and one that is drawn is as it was
+        let text = try XCTUnwrap(children.first { $0.tag == "heading" })
+        XCTAssertEqual(try size(text, designed: true), try size(text, designed: false))
     }
 
     func testItAsksAsADocumentDoes() throws {

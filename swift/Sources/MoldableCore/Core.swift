@@ -383,6 +383,12 @@ extension Core {
                 .compactMap(\.string))
     }
 
+    /// Why each command this session was not given the operations for may not be run, by
+    /// name (`co.fwoar.moldable-native.loop/withheld`): said where it is drawn disabled.
+    public func withheld(table: JSON) throws -> [String: String] {
+        (try json("withheld", [written(table)]).object ?? [:]).compactMapValues(\.string)
+    }
+
     /// Whether a command as it is written (`command`: [name, arg …]) may be run now: as
     /// `disabled` says of its name, except that one whose `:when` is about an object it
     /// is given is answered for the object it is written with — a gadget's own command,

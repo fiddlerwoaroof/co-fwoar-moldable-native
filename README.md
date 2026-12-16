@@ -42,6 +42,7 @@ moldableCore.answers(table, tested, state, context, labels, presentations, comma
 moldableCore.run(table, command, given, state)              // what running a command does
 moldableCore.applicable(source, objects, state)             // tested translators — and, given the state, the commands that say :when — answered here
 moldableCore.disabled(table, tested)                        // the commands that may not be run now, by name
+moldableCore.withheld(table)                                // why, for those the session was not given the operations for
 moldableCore.address(table, frame, path)                    // what an address runs, by the frame's routes
 moldableCore.executed(table, frame, command, given)         // where a command that ran is shown ({path history})
 ```
@@ -169,7 +170,7 @@ that does not, and on iOS, the server's own designer is shown in a sheet. To see
 running the app:
 
 ```sh
-MOLDABLE_SNAPSHOTS=/some/directory swift/swift.sh test --filter DesignerWindowTests   # designer.png, designer-edited.png
+MOLDABLE_SNAPSHOTS=/some/directory swift/swift.sh test --filter DesignerWindowTests   # designer.png, designer-edited.png, designer-empty-view.png
 ```
 
 To come: the AppKit port.
