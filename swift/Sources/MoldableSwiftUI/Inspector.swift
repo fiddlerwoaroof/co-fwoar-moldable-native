@@ -28,6 +28,12 @@ struct InspectedObject: View {
             })
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
+                // the view shown can be molded where it is: the designer over this UI
+                // (only for a session that may design: a command not enabled is not offered)
+                let design = (views.indices.contains(tab) ? views[tab]["design"].map(Gadget.init) : nil)
+                    .flatMap { ctx.enabled($0) ? $0 : nil }
+                // … and a new view made of this kind of thing, on this object
+                let new = inspecting["new-view"].map(Gadget.init).flatMap { ctx.enabled($0) ? $0 : nil }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if let object = inspecting["object"], object.isPresentation {
                         PresentationView(object, ctx: ctx).font(.title3.weight(.semibold)).lineLimit(2)
@@ -41,32 +47,11 @@ struct InspectedObject: View {
                         Text("nothing called \(inspecting["ref"]?.string ?? "")").foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
+                    if let design { DismissGadget(gadget: design, ctx: ctx, symbol: "pencil").foregroundStyle(.secondary) }
+                    if let new { DismissGadget(gadget: new, ctx: ctx, symbol: "plus").foregroundStyle(.secondary) }
                     if let close { DismissGadget(gadget: Gadget(close), ctx: ctx, symbol: "xmark.circle.fill").foregroundStyle(.secondary) }
                 }
-                // the view shown can be molded where it is: the designer over this UI
-                // (only for a session that may design: a command not enabled is not offered)
-                let design = (views.indices.contains(tab) ? views[tab]["design"].map(Gadget.init) : nil)
-                    .flatMap { ctx.enabled($0) ? $0 : nil }
-                // … and a new view made of this kind of thing, on this object
-                let new = inspecting["new-view"].map(Gadget.init).flatMap { ctx.enabled($0) ? $0 : nil }
-                if views.count > 1 || design != nil || new != nil {
-                    HStack(spacing: 8) {
-                        if views.count > 1 {
-                            Picker("View", selection: selection) {
-                                ForEach(Array(views.enumerated()), id: \.offset) { i, v in Text(v["title"]?.string ?? "").tag(i) }
-                            }
-                            .pickerStyle(.segmented).labelsHidden()
-                        } else {
-                            Spacer(minLength: 0)
-                        }
-                        if let design {
-                            DismissGadget(gadget: design, ctx: ctx, symbol: "pencil").foregroundStyle(.secondary)
-                        }
-                        if let new {
-                            DismissGadget(gadget: new, ctx: ctx, symbol: "plus").foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                if views.count > 1 { chooser(of: views, selection) }
             }
             .padding(scrolls ? 12 : 0)
             if scrolls { Divider() }
@@ -86,6 +71,19 @@ struct InspectedObject: View {
 }
 
 extension InspectedObject {
+    /// The views to choose from: segments where they all fit, else a pop-up menu — never
+    /// wider than where it stands, which would push the rest out of its column.
+    private func chooser(of views: [JSON], _ selection: Binding<Int>) -> some View {
+        let choice = Picker("View", selection: selection) {
+            ForEach(Array(views.enumerated()), id: \.offset) { i, v in Text(v["title"]?.string ?? "").tag(i) }
+        }
+        .labelsHidden()
+        return ViewThatFits(in: .horizontal) {
+            choice.pickerStyle(.segmented).fixedSize()
+            choice.pickerStyle(.menu)
+        }
+    }
+
     /// A view: the pane it came with, or the one asked for now that it is chosen.
     @ViewBuilder fileprivate func view(_ entry: JSON) -> some View {
         if let pane = entry["pane"] {

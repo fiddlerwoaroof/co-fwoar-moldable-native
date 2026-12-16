@@ -69,6 +69,24 @@ final class PendingViewTests: XCTestCase {
         try XCTUnwrap(s.tree?.root?["inspecting"]?["views"]?.array)
     }
 
+    /// The heading keeps to the column it is in, with both ways to mold a view in it: what
+    /// was wider was drawn centred, its first letters cut off. Segments where there is
+    /// room, a menu where there is not.
+    func testAnInspectorIsNoWiderThanItsColumn() async throws {
+        let (s, _) = try await session()
+        var inspecting = try XCTUnwrap(s.tree?.root?["inspecting"]?.object)
+        let gadget: JSON = ["class": "push-button", "activate": ["no-such-command"], "label": "molds it"]
+        for titles in [["Works", "Circle", "Links", "Facts", "Similar"], (1...12).map { "A longer title \($0)" }] {
+            inspecting["views"] = .array(
+                titles.map { ["title": .string($0), "design": gadget, "pane": ["class": "text", "text": "x"]] })
+            inspecting["new-view"] = gadget
+            let view = InspectedObject(
+                inspecting: .object(inspecting), ctx: PaneContext(session: s, manager: .standard()), scrolls: true, close: gadget)
+            let fitted = NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 340, height: 600))
+            XCTAssertLessThanOrEqual(fitted.width, 340, "\(titles.count) views")
+        }
+    }
+
     func testAViewIsAskedForWhenItIsChosenAndThenKept() async throws {
         let (s, server) = try await session()
         let views = try views(s)
