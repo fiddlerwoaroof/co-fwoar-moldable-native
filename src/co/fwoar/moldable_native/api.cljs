@@ -332,7 +332,8 @@
 (defn- out [x] (js/JSON.stringify (clj->js x)))
 
 (defonce ^{:private true
-           :doc "The command tables read lately, the newest last: [[text table] ...]."}
+           :doc "The command tables read lately, and the tested answers with them, the newest
+           last: [[text table] ...]."}
   tables-read
   (atom []))
 
@@ -382,10 +383,10 @@
   slots hold."
   [table tested state context labels presentations commands]
   (let [table  (in-table table)
-        tested (in (or tested "{}"))
+        tested (in-table (or tested "{}")) ; the same for every batch of a page's
         state  (in (or state "{}"))
         labels (some-> labels in)]
-    (out {"presentations" (mapv #(loop/answers table tested % context labels) (in presentations))
+    (out {"presentations" (loop/all-answers table tested (in presentations) context labels)
           "commands"      (mapv #(loop/enabled? table tested % {} state) (in commands))})))
 
 (defn ^:export accept-prompt

@@ -57,7 +57,19 @@
                       "line"     (loop/pointer-doc t {} p context labels)
                       "drops"    (loop/drop-target? t p)})
                (loop/answers t {} p context labels))))
-      (is (= {} (loop/answers t {} year nil nil)) "nothing said of what is not sensitive"))
+      (is (= {} (loop/answers t {} year nil nil)) "nothing said of what is not sensitive")
+      (testing "of many at once, each as it is answered alone: what is said of one object is said of no other of its kind"
+        (let [about  (-> t
+                         (assoc-in ["commands" "only-her"] {"args" [["who" "person"]] "about" "who" "tested" true "doc" "Only her"})
+                         (update "translators" conj
+                                 {"id" 900 "from" "person" "to" "command" "gesture" "menu" "command" ["only-her" "object"] "doc" "Only her"}
+                                 {"id" 901 "from" "person" "to" "command" "gesture" "menu" "command" ["greet" "object"] "doc" "Tested" "tested" true}))
+              tested {"commands" {"only-her" {"grace" true}} "901" {"ada" true}}
+              ada    {"object" "ada" "type" "person"}
+              many   [grace ada london year grace (assoc ada "views" ["v"]) {"object" "edith" "type" "person"}]]
+          (is (= (map #(loop/answers about tested % nil nil) many) (loop/all-answers about tested many nil nil)))
+          (is (= (map #(loop/answers about tested % "person" nil) many) (loop/all-answers about tested many "person" nil)))
+          (is (apply distinct? (map #(get (loop/answers about tested % nil nil) "menu") [grace ada {"object" "edith" "type" "person"}]))))))
     (testing "while an argument is accepted, a presentation of the wanted type answers it"
       (is (= {"command" nil "translator" -1 "doc" "Choose this"
               "result" grace}
