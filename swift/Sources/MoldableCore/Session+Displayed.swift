@@ -43,9 +43,10 @@ public struct DescribedObject: Identifiable, Sendable {
 }
 
 /// What is being molded in place, in the server's designer: a view (the framework's
-/// `design`: the view and the object in hand — the address the web's "✎ design this
-/// view" link has), or a UI document by its name (`design-ui`: one there is, or a new
-/// one of that name).
+/// `design`: the view — one there is, or a new one of the object's kind — and the object
+/// in hand, at the address the web's "✎ design this view" and "+ view" links have, which
+/// the core says), or a UI document by its name (`design-ui`: one there is, or a new one
+/// of that name).
 public struct MoldedView: Identifiable, Sendable, Equatable {
     public let view: String
     public let object: String
@@ -53,23 +54,22 @@ public struct MoldedView: Identifiable, Sendable, Equatable {
     public let address: String
     public var id: String { address }
 
-    /// `/ui/view:<tag>?design=1&object=<ref>`.
-    public init(view: String, object: String) {
+    public init(view: String, object: String, address: String) {
         self.view = view
         self.object = object
-        self.address = "/ui/view:" + Self.enc(view) + "?design=1&object=" + Self.enc(object)
+        self.address = address
     }
 
     /// `/ui/<name>?design=1`: the designer on a UI document (a view's is `view:<tag>`).
     public init(document name: String) {
         self.view = name
         self.object = ""
-        self.address = "/ui/" + Self.enc(name, keeping: ":") + "?design=1"
+        self.address = "/ui/" + Self.enc(name) + "?design=1"
     }
 
-    private static func enc(_ text: String, keeping more: String = "") -> String {
+    private static func enc(_ text: String) -> String {
         var unreserved = CharacterSet.alphanumerics
-        unreserved.insert(charactersIn: "-._~" + more)
+        unreserved.insert(charactersIn: "-._~:")
         return text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? text
     }
 }

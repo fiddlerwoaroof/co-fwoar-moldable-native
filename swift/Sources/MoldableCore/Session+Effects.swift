@@ -47,11 +47,12 @@ extension Session {
         case "design":
             // molding in place: the designer is the server's, shown by the port over
             // what is shown (`molding`); nothing here is drawn again until it closes
-            if args.count >= 2, !args[0].text.isEmpty {
+            // (a view there is, or a new one: the address is the core's to say)
+            if args.count >= 3, !args[0].text.isEmpty {
                 if offline {
                     notice = "The designer is the server's: it can't be opened offline."
                 } else {
-                    molding = MoldedView(view: args[0].text, object: args[1].text)
+                    molding = MoldedView(view: args[0].text, object: args[1].text, address: args[2].text)
                     notice = nil
                 }
                 return false

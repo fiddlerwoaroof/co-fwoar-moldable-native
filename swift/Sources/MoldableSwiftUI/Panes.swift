@@ -380,7 +380,9 @@ struct InspectedObject: View {
                 // (only for a session that may design: a command not enabled is not offered)
                 let design = (views.indices.contains(tab) ? views[tab]["design"].map(Gadget.init) : nil)
                     .flatMap { ctx.enabled($0) ? $0 : nil }
-                if views.count > 1 || design != nil {
+                // … and a new view made of this kind of thing, on this object
+                let new = inspecting["new-view"].map(Gadget.init).flatMap { ctx.enabled($0) ? $0 : nil }
+                if views.count > 1 || design != nil || new != nil {
                     HStack(spacing: 8) {
                         if views.count > 1 {
                             Picker("View", selection: selection) {
@@ -392,6 +394,9 @@ struct InspectedObject: View {
                         }
                         if let design {
                             DismissGadget(gadget: design, ctx: ctx, symbol: "pencil").foregroundStyle(.secondary)
+                        }
+                        if let new {
+                            DismissGadget(gadget: new, ctx: ctx, symbol: "plus").foregroundStyle(.secondary)
                         }
                     }
                 }

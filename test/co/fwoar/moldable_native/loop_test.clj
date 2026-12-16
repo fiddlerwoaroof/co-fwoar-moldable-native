@@ -89,7 +89,17 @@
       (is (= "browse" (loop/document ["show-ui" {"value" "browse"}])))
       (is (nil? (loop/document ["show-page" "x"])))
       (is (= [["inspect" {"type" "entity" "object" "grace"}]]
-             (get (loop/run t ["inspect" "grace"] {} {}) "effects"))))
+             (get (loop/run t ["inspect" "grace"] {} {}) "effects")))
+      ;; ticket:27b7c3fc: the designer's address is the core's to say, on a view there
+      ;; is and on a new one of a type (which begins with its prompt)
+      (is (= [["design" {"value" "wine-card"} {"value" "source:A b/c.txt"}
+               {"value" "/ui/view:wine-card?design=1&object=source%3AA%20b%2Fc.txt"}]]
+             (get (loop/run t ["design-view" "=wine-card" "=source:A b/c.txt"] {} {}) "effects")))
+      (is (= {"value" "/ui/view:person-view?design=1&object=%3DGrace&presents=person&first=prompt"}
+             (last (first (get (loop/run t ["new-view" "=person-view" "==Grace" "=person"] {} {}) "effects"))))
+          "a plain value in hand keeps its mark")
+      (is (= "new-view" (get-in (loop/run (assoc t "ops" ["read"]) ["new-view" "=v" "=ada" "=person"] {} {}) ["disabled" "command"]))
+          "not for a session that may not design"))
     (testing "a missing argument is asked for, not guessed: a value in a sheet of all of
               them, holding what the command has; an object pointed at"
       (is (= {"asking" {"command" "set-slot" "doc" "Put a value in a slot"

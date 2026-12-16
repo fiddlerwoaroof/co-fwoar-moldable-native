@@ -178,12 +178,21 @@
   value presentation as `{\"object\" \"type\" ...}`, a plain value as
   `{\"value\" text}`, and an unbound literal in `:do` as itself. A `show-ui`
   that names no UI is given the document that lists them (`list-document`): a
-  host shows it as it shows any."
+  host shows it as it shows any. A `design` is given the designer's address as
+  its last argument, in place of the type a new view is of (`[\"design\" view
+  object address]`): a host shows what is there, and makes no address itself."
   [[effect & xs]]
   (let [bound (into [effect] (map host-arg) xs)]
-    (if (and (= "show-ui" effect) (= "" (ui-named bound)))
+    (cond
+      (and (= "show-ui" effect) (= "" (ui-named bound)))
       ["show-ui" {"value" list-document}]
-      bound)))
+
+      (= "design" effect)
+      (let [[view object presents] (map plain xs)]
+        [effect (nth bound 1 nil) (nth bound 2 nil)
+         {"value" (routes/design-address view object presents)}])
+
+      :else bound)))
 
 (def accepted-key
   "The key of `given` saying a command's sheet was answered: it is not asked again."
