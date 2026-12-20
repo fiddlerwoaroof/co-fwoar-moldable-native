@@ -124,8 +124,9 @@ extension Session {
     private func tested(fromCopy objects: [String], drawing mine: Int) async {
         guard mine == generation, !objects.isEmpty, let source = tree?.source, let ui = drawnUI, let graph = await core(drawing: ui)
         else { return }
-        let state = state
-        guard mine == generation, let said = try? await graph.ask({ try $0.applicable(source: source, objects: objects, state: state) }),
+        let (state, frame) = (state, frame)
+        guard mine == generation,
+            let said = try? await graph.ask({ try $0.applicable(source: source, objects: objects, state: state, frame: frame) }),
             mine == generation
         else { return }
         await tested(said, drawing: mine)
@@ -177,7 +178,8 @@ extension Session {
             return
         }
         do {
-            var tree = try await graph.ask { try $0.panes(source: source, state: state) }
+            let frame = frame
+            var tree = try await graph.ask { try $0.panes(source: source, state: state, frame: frame) }
             guard mine == generation else { return }
             tree.source = source
             let asked = await shown(name: name, tree, from: graph, scroll: scroll, arriving: arriving, drawing: mine)

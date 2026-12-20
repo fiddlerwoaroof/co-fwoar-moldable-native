@@ -90,7 +90,8 @@ extension Session {
         var said = ui.offline ? nil : try? await transport.applicable(name: ui.name, objects: objects, state: ui.state)
         guard mine == drawing else { return }
         if said?.object == nil, let graph = await core(drawing: ui), let source = ui.source {
-            said = try? await graph.ask { try $0.applicable(source: source, objects: objects, state: ui.state) }
+            let frame = frame
+            said = try? await graph.ask { try $0.applicable(source: source, objects: objects, state: ui.state, frame: frame) }
             guard mine == drawing else { return }
         }
         guard let said, said.object != nil, case .document(let now) = displayed, now.viewsTested.answers(with: said) != now.viewsTested

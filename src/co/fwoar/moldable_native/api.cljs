@@ -156,13 +156,28 @@
   (swap! loaded assoc :library (sent/load-library sources) :cache (ui/make-output-cache))
   nil)
 
-(defn- tree [source state]
+(defonce ^:private framed (atom nil)) ; [text document]
+
+(defn- framing
+  "A document as the frame (its EDN text, or nil) shows it: with the tables of the
+  panes it is put in (co.fwoar.moldable.ui/in-frame), as the server reads it."
+  [source frame]
+  (let [doc (ui/parse source)
+        f   (when (and (string? frame) (seq frame))
+              (if (= frame (first @framed))
+                (second @framed)
+                (let [d (try (ui/parse frame) (catch :default _ nil))]
+                  (reset! framed [frame d])
+                  d)))]
+    (if f (ui/in-frame doc f) doc)))
+
+(defn- tree [source state frame]
   (let [{:keys [snapshot library cache] :or {cache (ui/make-output-cache)}} @loaded
         {:keys [given around]} @application]
     (when-not (:cache @loaded)
       (swap! loaded assoc :cache cache))
     (around
-     #(ui/panes snapshot (ui/parse source)
+     #(ui/panes snapshot (framing source frame)
                 (merge (given snapshot)
                        {:library     library
                         :cache       cache
@@ -174,9 +189,10 @@
                         :state       (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})))))
 
 (defn ^:export panes
-  "A UI document (its EDN text) in a state -> its pane tree, as an object."
-  [source state]
-  (clj->js (tree source state)))
+  "A UI document (its EDN text) in a state -> its pane tree, as an object; with the
+  frame's EDN text, as the frame shows it."
+  ([source state] (panes source state nil))
+  ([source state frame] (clj->js (tree source state frame))))
 
 (defn- slots [state] (into {} (for [[k v] state] [(keyword k) v])))
 
@@ -343,8 +359,8 @@
 
 (defn ^:export panes-json
   "A UI document (its EDN text) in a state -> its pane tree, as a JSON string."
-  [source state]
-  (js/JSON.stringify (object-of (tree source state) (volatile! 0))))
+  ([source state] (panes-json source state nil))
+  ([source state frame] (js/JSON.stringify (object-of (tree source state frame) (volatile! 0)))))
 
 (defn- in [s] (js->clj (js/JSON.parse s)))
 (defn- out [x] (js/JSON.stringify (clj->js x)))
@@ -597,8 +613,9 @@
   answers, asked of the graph loaded here. Given the state the UI is in (JSON),
   also which of its commands that say :when apply (\"commands\")."
   ([source objects] (applicable source objects nil))
-  ([source objects state]
-   (out (ui/applicable (:snapshot @loaded) (ui/parse source) (vec (in objects)) (:library @loaded)
+  ([source objects state] (applicable source objects state nil))
+  ([source objects state frame]
+   (out (ui/applicable (:snapshot @loaded) (framing source frame) (vec (in objects)) (:library @loaded)
                        (when (seq state) (in state))))))
 
 (defn ^:export inherit

@@ -51,7 +51,8 @@ extension Session {
             return tree
         } catch {
             guard let graph = await readied(), let source = await kept(source: name) else { throw error }
-            var tree = try await graph.ask { try $0.panes(source: source, state: state) }
+            let frame = frame
+            var tree = try await graph.ask { try $0.panes(source: source, state: state, frame: frame) }
             tree.source = source
             await ready(tree.root)
             return tree

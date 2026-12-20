@@ -156,9 +156,10 @@ public final class Core {
         _ = try string("setLibrary", [JSON.object(sources.mapValues(JSON.string)).serialized])
     }
 
-    /// A UI document (its EDN text) in a state -> its pane tree.
-    public func panes(source: String, state: JSON = [:]) throws -> PaneTree {
-        PaneTree(try json("panesJSON", [source, state.serialized]))
+    /// A UI document (its EDN text) in a state -> its pane tree; with the frame's EDN
+    /// text, as the frame shows it (with the command tables of the panes it is put in).
+    public func panes(source: String, state: JSON = [:], frame: String? = nil) throws -> PaneTree {
+        PaneTree(try json("panesJSON", [source, state.serialized, frame ?? ""]))
     }
 
     // A view an inspector left pending (`"pending"` in its entry, and no `"pane"`): what
@@ -313,8 +314,10 @@ extension Core {
 
     /// The same, given the state the UI is in ({slot value}): the answer also says which
     /// of the document's commands that have a `:when` apply in it ("commands": {name true}).
-    public func applicable(source: String, objects: [String], state: JSON) throws -> JSON {
-        try json("applicable", [source, JSON.array(objects.map(JSON.string)).serialized, JSON.object(state.object ?? [:]).serialized])
+    public func applicable(source: String, objects: [String], state: JSON, frame: String? = nil) throws -> JSON {
+        try json(
+            "applicable",
+            [source, JSON.array(objects.map(JSON.string)).serialized, JSON.object(state.object ?? [:]).serialized, frame ?? ""])
     }
 
     /// A command table that inherits from another: the child's (a view's) over the
