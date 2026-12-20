@@ -82,6 +82,11 @@
       {"state" (cond-> left (and answer (= "saved" (first command))) (update "saves" (fnil inc 0)))
        "effects" (into [] (keep for-the-port) effects)})))
 
+(def offered
+  "The panes of the properties' side a port shows (co.fwoar.moldable.designing/panes):
+  all but Dig, which is not drawn natively yet."
+  ["node" "sources" "state" "edn"])
+
 (defn- named
   "What is designed, as a window is titled: the component's name, or the UI's."
   [state]
@@ -106,13 +111,24 @@
     \"saves\"       how many times it has been saved
     \"status\" \"amiss\"  how the copy stands, and whether that is an error
     \"outline\" \"palette\" \"properties\" \"problems\"  panes
-                  (co.fwoar.moldable.designing); no \"properties\" where nothing is selected
+                  (co.fwoar.moldable.designing); no \"properties\" where nothing is selected.
+                  While something is dragged (`step` [\"drag\" what], what a row or a
+                  palette's item says it holds, until [\"drag-end\"]) the outline's gadget
+                  says where it can be let go (\"drops\"), each with the command of the
+                  designer's table that letting go there runs: design-edit, the browser's
+    \"pane\" \"tabs\"  the pane the properties' side shows (one of `offered`), and the
+                  gadget that chooses another (design-pane)
+    \"sources\" \"state\" \"edn\"  the panes of the document's sources, its state and
+                  interaction, and its text (co.fwoar.moldable.designing)
     \"right\"       whether the properties are shown
     \"selected\"    the path of the node selected (its indexes), or nil"
   [state]
   (let [draft    (get state "draft")
         selected (copy/selected state)
-        node     (when selected (designing/node-at (get draft "outline") selected))]
+        node     (when selected (designing/node-at (get draft "outline") selected))
+        rel      (designing/relations draft (get state "vocab") selected (get state "given") {:source (get state "source")})
+        pane     (get-in state ["frame" "pane"])
+        pane     (if (some #{pane} offered) pane "node")]
     {"mode"       {"commands" commands "state" (get state "frame") "holds" (apply dissoc (copy/holds state) elsewhere)}
      "title"      (named state)
      "subtitle"   (standing state)
@@ -120,11 +136,17 @@
      "saves"      (get state "saves" 0)
      "status"     (str (get-in state ["frame" "status"]))
      "amiss"      (true? (get-in state ["frame" "bad"]))
-     "outline"    (designing/outline-pane (get draft "outline") selected)
+     "outline"    (designing/outline-pane (get draft "outline") selected
+                                          (some->> (copy/drops state) (mapv #(update % "command" (fn [c] ["design-edit" c])))))
      "palette"    (designing/palette-pane (:components (designing/relations nil (get state "vocab") nil)) (when node selected))
      "properties" (when node
                     (designing/node-pane draft node (designing/spec-of (get state "vocab") (get node "tag"))))
-     "problems"   (designing/problems-pane (:problems (designing/relations (select-keys draft ["problems"]) nil nil)))
+     "problems"   (designing/problems-pane (:problems rel))
+     "pane"       pane
+     "tabs"       (designing/tabs-pane pane offered)
+     "sources"    (designing/sources-pane (:sources rel) (get-in state ["frame" "shown"]))
+     "state"      (designing/state-pane (:slots rel) (:keys rel) (map first (:types rel)))
+     "edn"        (designing/edn-pane (:text rel))
      "right"      (copy/side-open? state "right")
      "selected"   (when node selected)}))
 

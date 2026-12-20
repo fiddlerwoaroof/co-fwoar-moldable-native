@@ -56,8 +56,11 @@ final class DesignerWindow: NSWindowController {
         bar.splitView = split.splitView
         window.toolbar = bar.toolbar
         sidebar.run = { [weak designer] command in Task { await designer?.run(command) } }
+        sidebar.drag = { [weak designer] held in Task { await designer?.drag(held) } }
+        sidebar.dragEnded = { [weak designer] in Task { await designer?.dragEnded() } }
+        sidebar.drop = { [weak designer] command in Task { await designer?.drop(command) } }
         canvas.setRootView(AnyView(DesignerCanvas(designer: designer, manager: manager)))
-        inspector.setRootView(AnyView(DesignerProperties(designer: designer, manager: manager)))
+        inspector.setRootView(AnyView(DesignerInspector(designer: designer, manager: manager)))
         follow()
     }
 
@@ -192,11 +195,20 @@ private final class DesignerUndo: UndoManager {
 
 // MARK: - The sidebar
 
-/// The outline, and under it the buttons that place a component and take one away.
+/// The outline, and under it the buttons that place a component and take one away: + shows
+/// the library of components, as Xcode's is shown — a popover to drag one from into the
+/// outline, or to double-click one in to place it where a click would.
 @MainActor
 final class DesignerSidebar: NSViewController {
     let outline = OutlineGadgetController()
+    let library = OutlineGadgetController()
+    let libraryPopover = NSPopover()
     var run: (JSON) -> Void = { _ in }
+    /// Something taken hold of, with what it holds; let go of anywhere; let go of in the
+    /// outline at a place it takes it, with the command that does it.
+    var drag: (JSON) -> Void = { _ in }
+    var dragEnded: () -> Void = {}
+    var drop: (JSON) -> Void = { _ in }
     private let add = NSButton()
     private let remove = NSButton()
     private var spec: JSON = .null
@@ -205,7 +217,7 @@ final class DesignerSidebar: NSViewController {
     override func loadView() {
         addChild(outline)
         for (button, symbol, label, action) in [
-            (add, "plus", "Add a component", #selector(choosePlaced(_:))),
+            (add, "plus", "Show the components", #selector(showLibrary(_:))),
             (remove, "minus", "Remove the component", #selector(removeChosen)),
         ] {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
@@ -235,6 +247,25 @@ final class DesignerSidebar: NSViewController {
             guard let self, let command = self.spec["value-changed"]?.array else { return }
             self.run(.array(command + [.string(id)]))
         }
+        outline.began = { [weak self] in self?.drag($0) }
+        outline.ended = { [weak self] in self?.dragEnded() }
+        outline.dropped = { [weak self] in self?.drop($0) }
+        outline.label = "Outline"
+
+        library.label = "Components"
+        library.loadViewIfNeeded()
+        library.preferredContentSize = NSSize(width: 300, height: 400)
+        library.activated = { [weak self] command in
+            self?.libraryPopover.performClose(nil)
+            self?.run(command)
+        }
+        library.began = { [weak self] in self?.drag($0) }
+        library.ended = { [weak self] in
+            self?.libraryPopover.performClose(nil)
+            self?.dragEnded()
+        }
+        libraryPopover.contentViewController = library
+        libraryPopover.behavior = .transient
         view = all
     }
 
@@ -243,36 +274,14 @@ final class DesignerSidebar: NSViewController {
         self.spec = spec
         self.palette = palette
         outline.apply(spec)
-        add.isEnabled = !(palette["menus"]?.array ?? []).isEmpty
+        library.apply(palette["library"] ?? [:])
+        add.isEnabled = !(palette["library"]?["rows"]?.array ?? []).isEmpty
         remove.isEnabled = palette["remove"]?["enabled"]?.bool == true
     }
 
-    /// The components there are, a menu for each kind.
-    func menu() -> NSMenu {
-        let menu = NSMenu()
-        for kind in palette["menus"]?.array ?? [] {
-            let title = (kind["label"]?.string ?? "").capitalized
-            let under = NSMenu(title: title)
-            for gadget in kind["items"]?.array ?? [] {
-                let item = NSMenuItem(title: gadget["label"]?.string ?? "", action: #selector(place(_:)), keyEquivalent: "")
-                item.toolTip = gadget["title"]?.string
-                item.target = self
-                item.representedObject = gadget["activate"]
-                under.addItem(item)
-            }
-            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.submenu = under
-            menu.addItem(item)
-        }
-        return menu
-    }
-
-    @objc private func choosePlaced(_ sender: NSButton) {
-        menu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
-    }
-
-    @objc private func place(_ sender: NSMenuItem) {
-        if let command = sender.representedObject as? JSON { run(command) }
+    @objc private func showLibrary(_ sender: NSButton) {
+        guard !libraryPopover.isShown else { return libraryPopover.performClose(nil) }
+        libraryPopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
     }
 
     @objc private func removeChosen() {

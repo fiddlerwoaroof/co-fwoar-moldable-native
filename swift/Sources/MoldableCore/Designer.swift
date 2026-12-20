@@ -30,6 +30,8 @@ public final class Designer {
     /// How many times the copy has been drawn.
     public private(set) var drawings = 0
     @ObservationIgnored private var giving: [String: String] = [:]
+    /// Whether something is held, dragged.
+    @ObservationIgnored private var holding = false
 
     /// A designer at `address`, beside the session it was asked for in.
     public init(_ address: String, beside opener: Session) {
@@ -49,6 +51,15 @@ public final class Designer {
     /// How many times it has been saved.
     public var saves: Int { shown["saves"]?.number.map { Int($0) } ?? 0 }
     public var showsProperties: Bool { shown["right"]?.bool ?? true }
+    /// The pane the properties' side shows ("node", "sources", "state", "edn"), and the
+    /// gadget that chooses another.
+    public var pane: String { shown["pane"]?.string ?? "node" }
+    public var tabs: JSON { shown["tabs"]?["gadget"] ?? [:] }
+    /// The panes of the document's sources, its state and interaction, and its text
+    /// (`co.fwoar.moldable.designing`).
+    public var sources: JSON { shown["sources"] ?? [:] }
+    public var state: JSON { shown["state"] ?? [:] }
+    public var text: JSON { shown["edn"] ?? [:] }
 
     /// Whether it holds changes that are not saved: made, or typed and not yet given.
     public var isEdited: Bool { shown["edited"]?.bool == true || !typed.isEmpty }
@@ -62,6 +73,22 @@ public final class Designer {
     /// The live names of the properties whose value is typed and not yet given.
     private var typed: [String] {
         Self.edits(in: shown).compactMap { $0["edits"]?.string }.filter { session.uncommitted(live: $0) }
+    }
+
+    /// What each gadget of the sources, state and text panes that holds what is typed under
+    /// a live name was drawn with, by that name.
+    private static func drawnLive(in shown: JSON) -> [String: JSON] {
+        var out: [String: JSON] = [:]
+        func walk(_ json: JSON) {
+            if let object = json.object {
+                if let live = object["live"]?.string, object["class"] != nil { out[live] = object["value"] ?? .null }
+                for value in object.values { walk(value) }
+            } else if let array = json.array {
+                for value in array { walk(value) }
+            }
+        }
+        for pane in ["sources", "state", "edn"] { walk(shown[pane] ?? .null) }
+        return out
     }
 
     /// The panes the selected node's properties are edited in.
@@ -105,6 +132,32 @@ extension Designer {
         await giveTyped()
         await session.run(command)
     }
+
+    /// Something taken hold of: what a row of the outline or a component of the palette says
+    /// it holds ("drag"). While it is held the outline says where it can be let go
+    /// (`drops`), each place with the command letting go there runs.
+    public func drag(_ what: JSON) async {
+        holding = true
+        await session.inTurn { await step(["drag", what]) }
+    }
+
+    /// What was held let go of, wherever that was.
+    public func dragEnded() async {
+        guard holding else { return }
+        holding = false
+        await session.inTurn { await step(["drag-end"]) }
+    }
+
+    /// What was held let go of at a place of the outline's: its command run (the browser's
+    /// designer's, `design-edit`), which Undo takes back as any edit.
+    public func drop(_ command: JSON) async {
+        await dragEnded()
+        await run(command)
+    }
+
+    /// The places what is held can be let go in the outline, each {"parent" "index"
+    /// "command"}; none while nothing is held.
+    public var drops: [JSON] { shown["outline"]?["gadget"]?["drops"]?.array ?? [] }
 
     /// Save the copy -> whether nothing is left unsaved.
     public func save() async -> Bool {
@@ -159,8 +212,12 @@ extension Designer {
                 session.displayed = canvas
                 drawings += 1
             }
-            // (what was typed for another node is not this one's)
-            if next["selected"] != shown["selected"] { session.release { $0.hasPrefix("property") } }
+            // (what was typed for another node is not this one's, and what was typed in a pane
+            // of what is now drawn otherwise — another source, the text changed — is not)
+            let before = Self.drawnLive(in: shown)
+            let now = Self.drawnLive(in: next)
+            let selection = next["selected"] != shown["selected"]
+            session.release { ($0.hasPrefix("property") && selection) || (before[$0] != nil && before[$0] != now[$0]) }
             shown = next
         }
         for effect in out["effects"]?.array ?? [] { await perform(effect) }

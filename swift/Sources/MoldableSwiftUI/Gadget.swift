@@ -27,7 +27,8 @@ import SwiftUI
 /// under that name (`Session.setLive`, a live source of one row) and read when the sheet it is in is accepted —
 /// the fields and menus of a view that :accepts a command, and a form's fields. A
 /// push-button that says `accept` is a view's own for the command it accepts: its
-/// command with each argument it lacks read under the live name the view holds it by. A
+/// command with each argument it lacks read under the live name the view holds it by
+/// (else the "value" the read says it was drawn with). A
 /// push-button that says `form` sends a form (as the browser's data-form-command): its
 /// command with `{field value}` last, as JSON, a plain value — each field's value what
 /// the session holds under its live name, else what it was drawn with.
@@ -63,7 +64,8 @@ public struct Gadget {
             var args = base
             for read in reads {
                 guard let live = read["live"]?.string else { break }
-                args.append(.value(held(live) ?? ""))
+                // (what was not typed is given as the view was drawn with it)
+                args.append(.value(held(live) ?? read["value"]?.string ?? ""))
             }
             return .array(args)
         }

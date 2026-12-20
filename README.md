@@ -170,7 +170,7 @@ that does not, and on iOS, the server's own designer is shown in a sheet. To see
 running the app:
 
 ```sh
-MOLDABLE_SNAPSHOTS=/some/directory swift/swift.sh test --filter DesignerWindowTests   # designer.png, designer-edited.png, designer-empty-view.png
+MOLDABLE_SNAPSHOTS=/some/directory swift/swift.sh test --filter DesignerWindowTests   # designer.png, designer-edited.png, designer-empty-view.png, designer-library.png, designer-sources.png, designer-state.png, designer-edn.png
 ```
 
 To come: the AppKit port.
