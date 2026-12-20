@@ -388,8 +388,10 @@ extension Core {
 
     /// Why each command this session was not given the operations for may not be run, by
     /// name (`co.fwoar.moldable-native.loop/withheld`): said where it is drawn disabled.
-    public func withheld(table: JSON) throws -> [String: String] {
-        (try json("withheld", [written(table)]).object ?? [:]).compactMapValues(\.string)
+    /// Given the answers and the state, why each disabled command is: what would enable it.
+    public func withheld(table: JSON, tested: JSON? = nil, state: JSON = [:]) throws -> [String: String] {
+        let args: [Any] = tested.map { [written(table), $0.serialized, state.serialized] } ?? [written(table)]
+        return (try json("withheld", args).object ?? [:]).compactMapValues(\.string)
     }
 
     /// Whether a command as it is written (`command`: [name, arg …]) may be run now: as

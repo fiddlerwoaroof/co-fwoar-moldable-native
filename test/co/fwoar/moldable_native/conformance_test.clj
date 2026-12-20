@@ -234,7 +234,8 @@
                  ;; who knows somebody is called on
                  :call {:doc "Call on them" :args [[:who :person]] :do [[:describe :who]]
                         :when {:query [:find ?k . :in $ ?p :where [?p :object/links ?k]]
-                               :inputs [[:arg :who]]}}}
+                               :inputs [[:arg :who]]
+                               :enabled-by "Choose someone who knows somebody."}}}
       :translators [{:from :entity :gesture :select :command [:wave :object]}
                     ;; tested: only someone born in a year we know
                     {:from :person :gesture :menu :command [:inspect :object]

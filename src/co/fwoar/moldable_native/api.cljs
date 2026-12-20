@@ -484,9 +484,10 @@
 
 (defn ^:export withheld
   "The command table (JSON) -> why each command this session was not given the
-  operations for may not be run, by name, as JSON (loop/withheld)."
-  [table]
-  (out (loop/withheld (in-table table))))
+  operations for may not be run, by name, as JSON (loop/withheld); given the answers
+  and the state (JSON) too, why each disabled command is (what would enable it)."
+  ([table] (out (loop/withheld (in-table table))))
+  ([table tested state] (out (loop/withheld (in-table table) (in (or tested "{}")) (in (or state "{}"))))))
 
 (defn ^:export enabled-command
   "JSON strings in -> whether a command as it is written (`command`: [name arg

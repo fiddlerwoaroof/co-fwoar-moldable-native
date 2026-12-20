@@ -170,10 +170,13 @@
   ([table tested state] (interact/disabled (assoc (env table tested) :state state))))
 
 (defn withheld
-  "Why each command this session was not given the operations for may not be run, by
-  name (interact/withheld): said where it is drawn disabled, as a menu's entry is."
-  [table]
-  (interact/withheld (env table nil)))
+  "Why each command may not be run now, by name: said where it is drawn disabled, as a
+  menu's entry is, and when it is run all the same. Given the table alone, those this
+  session was not given the operations for (interact/withheld); with the answers
+  (`tested`) and the `state`, every disabled one — its :when's :enabled-by where that
+  is what does not hold (interact/hints: facts#1c19c138)."
+  ([table] (interact/withheld (env table nil)))
+  ([table tested state] (interact/hints (assoc (env table tested) :state state))))
 
 (defn accept-prompt
   "What to say while an argument is wanted: pointed at (an object of `type`)."

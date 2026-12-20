@@ -148,9 +148,11 @@ extension CoreRoom {
                 if !sameTable { core.inherit(into: &out) }
                 core.tested(into: &out)
                 core.disabled(into: &out)
+                // why each disabled one is, what would enable it (facts#1c19c138)
+                out.withheld =
+                    out.table.flatMap { try? core.withheld(table: $0, tested: out.tested, state: basis.state) } ?? [:]
                 if !sameTable {
                     out.toolbar = out.table.flatMap { try? core.toolbar(table: $0) }
-                    out.withheld = out.table.flatMap { try? core.withheld(table: $0) } ?? [:]
                 }
                 core.current(into: &out)
                 return out
