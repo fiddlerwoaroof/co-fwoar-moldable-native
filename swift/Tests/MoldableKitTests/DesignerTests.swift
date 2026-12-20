@@ -160,6 +160,53 @@ final class DesignerTests: XCTestCase {
         XCTAssertEqual(titles().first, "text")
     }
 
+    /// What a pane's own button sends: its command with what its fields hold, as a gadget
+    /// that says `accept` is activated.
+    private func activate(_ designer: Designer, _ spec: JSON?) async throws {
+        let gadget = Gadget(try XCTUnwrap(spec))
+        let command = try XCTUnwrap(gadget.sending { designer.session.held($0) })
+        await designer.session.run(command, acceptedAt: gadget.reads, clears: gadget.clears)
+    }
+
+    /// The sources, the state and the text: panes chosen by the tabs, each edited by the
+    /// browser's designer's commands, named by the gadgets the core put in them.
+    func testItsSourcesStateAndTextAreEditedByTheBrowsersCommands() async throws {
+        let (designer, server, _) = try await opened()
+        XCTAssertEqual(designer.pane, "node")
+        let tabs = Gadget(designer.tabs)
+        XCTAssertEqual((tabs.spec["options"]?.array ?? []).map { $0["text"]?.text ?? "" }, ["Component", "Sources", "State", "EDN"])
+        await designer.run(try XCTUnwrap(tabs.changed(to: "sources")))
+        XCTAssertEqual(designer.pane, "sources")
+
+        // a source shown, its query changed: what is not typed is given as drawn
+        await designer.run(try XCTUnwrap(Gadget(designer.sources["list"] ?? [:]).changed(to: "all")))
+        XCTAssertEqual(designer.sources["shown"], "all")
+        designer.session.setLive("design-source/query", "[:find ?e :where [?e :object/ident]]")
+        try await activate(designer, designer.sources["apply"])
+        XCTAssertEqual(server.posts.last?.body["commands"], [["set-source", "all", "[:find ?e :where [?e :object/ident]]", ""]])
+        XCTAssertNil(designer.session.held("design-source/query"), "once applied, what was typed is let go of")
+        XCTAssertTrue(designer.isEdited)
+
+        // a slot added in the State pane
+        await designer.run(try XCTUnwrap(tabs.changed(to: "state")))
+        XCTAssertEqual((designer.state["slots"]?.array ?? []).map { $0["slot"]?.text ?? "" }, ["who"])
+        designer.session.setLive("design-slot/new", "where")
+        try await activate(designer, designer.state["add"]?["button"])
+        XCTAssertEqual(server.posts.last?.body["commands"], [["set-slot", "where", ""]])
+
+        // the text replaced; text that is no document is said, and changes nothing
+        await designer.run(try XCTUnwrap(tabs.changed(to: "edn")))
+        XCTAssertTrue(designer.text["gadget"]?["value"]?.text.contains(":ui/title") == true, "the working text, whole")
+        designer.session.setLive("design-edn/document", "{:ui/title")
+        try await activate(designer, designer.text["apply"])
+        XCTAssertEqual(server.posts.last?.body["commands"], [["replace", "{:ui/title"]])
+        XCTAssertTrue(designer.complaint?.contains("not readable") == true, designer.complaint ?? "nothing said")
+        designer.session.setLive("design-edn/document", "{:ui/title \"Q\" :ui/layout [:stack [:text \"q\"]]}")
+        try await activate(designer, designer.text["apply"])
+        XCTAssertEqual(designer.session.tree?.title, "Q")
+        XCTAssertEqual(designer.pane, "edn", "and the pane stays shown")
+    }
+
     func testAnOlderServersDesignerIsShownElsewhere() async throws {
         let server = try Designed(LocalTransport(core: try Fixtures.core(), documents: [:]))
         server.isOld = true
@@ -329,6 +376,21 @@ final class DesignerWindowTests: XCTestCase {
             controller.sidebar.libraryPopover.close()
             window.orderOut(nil)
         }
+    }
+
+    /// The inspector's panes, chosen at its head: each drawn in the platform's controls.
+    func testTheInspectorsPanesAreChosenAtItsHead() async throws {
+        let (controller, _) = try await window()
+        let designer = controller.designer
+        for (pane, picture) in [("sources", "designer-sources"), ("state", "designer-state"), ("edn", "designer-edn")] {
+            await designer.run(try XCTUnwrap(Gadget(designer.tabs).changed(to: pane)))
+            if pane == "sources" { await designer.run(try XCTUnwrap(Gadget(designer.sources["list"] ?? [:]).changed(to: "all"))) }
+            await drawn()
+            XCTAssertEqual(designer.pane, pane)
+            try snapshot(controller, picture)
+        }
+        await designer.run(["design-select", "0"])
+        XCTAssertEqual(designer.pane, "node", "a node selected shows its properties")
     }
 
     func testItAsksAsADocumentDoes() throws {

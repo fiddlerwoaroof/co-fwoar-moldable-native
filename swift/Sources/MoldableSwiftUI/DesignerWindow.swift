@@ -60,7 +60,7 @@ final class DesignerWindow: NSWindowController {
         sidebar.dragEnded = { [weak designer] in Task { await designer?.dragEnded() } }
         sidebar.drop = { [weak designer] command in Task { await designer?.drop(command) } }
         canvas.setRootView(AnyView(DesignerCanvas(designer: designer, manager: manager)))
-        inspector.setRootView(AnyView(DesignerProperties(designer: designer, manager: manager)))
+        inspector.setRootView(AnyView(DesignerInspector(designer: designer, manager: manager)))
         follow()
     }
 

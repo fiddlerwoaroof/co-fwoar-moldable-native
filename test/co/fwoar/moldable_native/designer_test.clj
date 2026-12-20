@@ -55,7 +55,8 @@
 (defn recorded
   "What a designer asked of a server and was answered, for the Swift package's tests
   (Fixtures/designer.json): opened on a document, the heading's level set, saved; the
-  heading dragged to after the row, and a text dragged from the palette to the top ->
+  heading dragged to after the row, and a text dragged from the palette to the top; a
+  source changed, a slot added, the text replaced, and text that is no document ->
   {\"reads\" {path answer} \"posts\" [[path commands answer] ...]}."
   []
   (let [{:keys [ask]} (server)
@@ -81,6 +82,11 @@
             drop (some #(when (= [parent index] [(get % "parent") (get % "index")]) (get % "command"))
                        (get-in (designer/shown held) ["outline" "gadget" "drops"]))]
         (run its (step its held ["drag-end"]) drop)))
+    (run its (run its state ["design-source" "all"])
+         ["design-source-apply" {"value" "all"} {"value" "[:find ?e :where [?e :object/ident]]"} {"value" ""}])
+    (run its state ["design-slot-add" {"value" "where"}])
+    (run its state ["design-edn-apply" {"value" "{:ui/title \"Q\" :ui/layout [:stack [:text \"q\"]]}"}])
+    (run its state ["design-edn-apply" {"value" "{:ui/title"}])
     @said))
 
 (deftest opened-from-its-address
@@ -182,6 +188,60 @@
         (let [folded (run server on ["designer-hide-properties"])]
           (is (false? (get (designer/shown folded) "right")))
           (is (get-in (designer/shown folded) ["mode" "holds" "designer-show-properties"])))))))
+
+(deftest its-sources-state-and-text-are-panes-edited-by-the-browsers-commands
+  (let [{:keys [ask] :as server} (server)
+        _      (ask :post "/api/ui-save" {"name" "page" "source" "{:ui/title \"P\" :ui/state {:who nil} :ui/sources {:all {:query [:find ?e :where [?e :object/id]]}} :ui/layout [:stack [:list {:source :all}]]}"})
+        state  (open server "/ui/page?design=1")
+        shown  (designer/shown state)
+        accept (fn [gadget] (into (vec (get gadget "activate"))
+                                  (for [{:strs [value]} (get gadget "accept")] {"value" value})))]
+    (testing "the tabs: the panes a port shows, one chosen by design-pane"
+      (is (= ["node" ["node" "sources" "state" "edn"] ["design-pane"]]
+             [(get shown "pane") (map #(get % "value") (get-in shown ["tabs" "gadget" "options"]))
+              (get-in shown ["tabs" "gadget" "value-changed"])]))
+      (is (= "sources" (get (designer/shown (run server state ["design-pane" "sources"])) "pane"))))
+    (testing "the sources: one shown, changed by Apply with what its fields hold, another added, one removed"
+      (is (= [{"id" "all" "title" "all" "symbol" "tablecells"}] (get-in shown ["sources" "list" "rows"])))
+      (is (= ["design-source"] (get-in shown ["sources" "list" "value-changed"])))
+      (let [on      (run server state ["design-source" "all"])
+            sources (get (designer/shown on) "sources")]
+        (is (= ["all" ["query" "inputs"] "Apply"] [(get sources "shown") (map #(get % "name") (get sources "fields"))
+                                                   (get-in sources ["apply" "label"])]))
+        (is (= ["design-source-apply" {"value" "all"} {"value" (get-in sources ["fields" 0 "gadget" "value"])} {"value" ""}]
+               (accept (get sources "apply")))
+            "what is not typed is given as it was drawn")
+        (let [changed (run server on ["design-source-apply" {"value" "all"} {"value" "[:find ?e :where [?e :object/ident]]"} {"value" ""}])]
+          (is (re-find #":object/ident" (get changed "source")))
+          (is (true? (get (designer/shown changed) "edited"))))
+        (let [fresh (get (designer/shown (run server on ["design-source" ""])) "sources")
+              added (run server state ["design-source-apply" {"value" "two"} {"value" "[:find ?e :where [?e :object/id]]"} {"value" ""}])]
+          (is (= ["Add" ["name" "query" "inputs"]] [(get-in fresh ["apply" "label"]) (map #(get % "name") (get fresh "fields"))]))
+          (is (= ["all" "two"] (map #(get % "id") (get-in (designer/shown added) ["sources" "list" "rows"]))))
+          (is (= ["all"] (map #(get % "id") (get-in (designer/shown (run server added (get-in (designer/shown added) ["sources" "remove" "activate"])))
+                                                    ["sources" "list" "rows"])))))))
+    (testing "the state: a slot's start and type set, one added and taken away, the interaction's parts as EDN"
+      (let [{:strs [slots add keys]} (get shown "state")
+            who (first slots)]
+        (is (= ["who" ["design-slot-value" "who"] ["design-slot-type" "who"] "="]
+               [(get who "slot") (get-in who ["value" "value-changed"]) (get-in who ["type" "value-changed"]) (get-in who ["type" "value"])]))
+        (is (= ["commands" "translators" "types"] (map #(get % "key") keys)))
+        (is (re-find #":who \"p:1\"" (get (run server state (conj (get-in who ["value" "value-changed"]) {"value" "\"p:1\""})) "source")))
+        (let [more (run server state (conj (vec (get-in add ["button" "activate"])) {"value" "where"}))]
+          (is (= ["who" "where"] (map #(get % "slot") (get-in (designer/shown more) ["state" "slots"]))))
+          (is (= ["who"] (map #(get % "slot") (get-in (designer/shown (run server more (get-in (designer/shown more) ["state" "slots" 1 "remove" "activate"])))
+                                                      ["state" "slots"])))))
+        (is (re-find #":ui/commands" (get (run server state ["design-key" "commands" {"value" "{\"pick\" {:args [] :do []}}"}]) "source")))))
+    (testing "the text: shown whole, taken as the document by Apply; text that is no document is said, and changes nothing"
+      (let [edn (get shown "edn")]
+        (is (= (get state "source") (get-in edn ["gadget" "value"])))
+        (is (= ["design-edn-apply" {"value" (get state "source")}] (accept (get edn "apply"))))
+        (let [taken (run server state ["design-edn-apply" {"value" "{:ui/title \"Q\" :ui/layout [:stack]}"}])]
+          (is (re-find #"\"Q\"" (get taken "source")))
+          (is (= (get state "source") (get (run server taken ["designer-undo"]) "source"))))
+        (let [bad (run server state ["design-edn-apply" {"value" "{:ui/title"}])]
+          (is (= (get state "source") (get bad "source")))
+          (is (true? (get (designer/shown bad) "amiss")) (get (designer/shown bad) "status")))))))
 
 (deftest what-draws-nothing-can-be-seen-on-the-canvas
   (let [{:keys [ask] :as server} (server)

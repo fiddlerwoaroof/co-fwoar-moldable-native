@@ -51,6 +51,15 @@ public final class Designer {
     /// How many times it has been saved.
     public var saves: Int { shown["saves"]?.number.map { Int($0) } ?? 0 }
     public var showsProperties: Bool { shown["right"]?.bool ?? true }
+    /// The pane the properties' side shows ("node", "sources", "state", "edn"), and the
+    /// gadget that chooses another.
+    public var pane: String { shown["pane"]?.string ?? "node" }
+    public var tabs: JSON { shown["tabs"]?["gadget"] ?? [:] }
+    /// The panes of the document's sources, its state and interaction, and its text
+    /// (`co.fwoar.moldable.designing`).
+    public var sources: JSON { shown["sources"] ?? [:] }
+    public var state: JSON { shown["state"] ?? [:] }
+    public var text: JSON { shown["edn"] ?? [:] }
 
     /// Whether it holds changes that are not saved: made, or typed and not yet given.
     public var isEdited: Bool { shown["edited"]?.bool == true || !typed.isEmpty }
@@ -64,6 +73,22 @@ public final class Designer {
     /// The live names of the properties whose value is typed and not yet given.
     private var typed: [String] {
         Self.edits(in: shown).compactMap { $0["edits"]?.string }.filter { session.uncommitted(live: $0) }
+    }
+
+    /// What each gadget of the sources, state and text panes that holds what is typed under
+    /// a live name was drawn with, by that name.
+    private static func drawnLive(in shown: JSON) -> [String: JSON] {
+        var out: [String: JSON] = [:]
+        func walk(_ json: JSON) {
+            if let object = json.object {
+                if let live = object["live"]?.string, object["class"] != nil { out[live] = object["value"] ?? .null }
+                for value in object.values { walk(value) }
+            } else if let array = json.array {
+                for value in array { walk(value) }
+            }
+        }
+        for pane in ["sources", "state", "edn"] { walk(shown[pane] ?? .null) }
+        return out
     }
 
     /// The panes the selected node's properties are edited in.
@@ -187,8 +212,12 @@ extension Designer {
                 session.displayed = canvas
                 drawings += 1
             }
-            // (what was typed for another node is not this one's)
-            if next["selected"] != shown["selected"] { session.release { $0.hasPrefix("property") } }
+            // (what was typed for another node is not this one's, and what was typed in a pane
+            // of what is now drawn otherwise — another source, the text changed — is not)
+            let before = Self.drawnLive(in: shown)
+            let now = Self.drawnLive(in: next)
+            let selection = next["selected"] != shown["selected"]
+            session.release { ($0.hasPrefix("property") && selection) || (before[$0] != nil && before[$0] != now[$0]) }
             shown = next
         }
         for effect in out["effects"]?.array ?? [] { await perform(effect) }

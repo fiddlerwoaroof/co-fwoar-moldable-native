@@ -296,3 +296,200 @@ private struct PropertyRow: View {
 
     private func give(_ live: String) { Task { await designer.give(live) } }
 }
+
+/// The properties' side: the pane chosen at its head, as an inspector's tabs are — the node
+/// selected, the document's sources, its state and interaction, its text. Each pane is the
+/// core's (`Designer.sources`, `state`, `text`); what a control does is the command its
+/// gadget names.
+struct DesignerInspector: View {
+    let designer: Designer
+    let manager: FrameManager
+
+    var body: some View {
+        let ctx = PaneContext(session: designer.session, manager: manager)
+        VStack(spacing: 0) {
+            DesignerTabs(designer: designer).padding(.horizontal, 12).padding(.vertical, 8)
+            Divider()
+            Group {
+                switch designer.pane {
+                case "sources": DesignerSources(designer: designer, ctx: ctx)
+                case "state": DesignerState(designer: designer, ctx: ctx)
+                case "edn": DesignerText(designer: designer, ctx: ctx)
+                default: DesignerProperties(designer: designer, manager: manager)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// The choice of pane, a segmented control: choosing one runs the command the tabs' gadget
+/// names.
+private struct DesignerTabs: View {
+    let designer: Designer
+
+    var body: some View {
+        let gadget = Gadget(designer.tabs)
+        let options = gadget.spec["options"]?.array ?? []
+        Picker(
+            "Pane",
+            selection: Binding(
+                get: { designer.pane },
+                set: { chosen in
+                    if let command = gadget.changed(to: chosen) { Task { await designer.run(command) } }
+                })
+        ) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let title = option["text"]?.text ?? ""
+                // (an inspector's tabs are its symbols, as Xcode's are; the name is said and shown on hover)
+                Label(title, systemImage: option["symbol"]?.string ?? "square").labelStyle(.iconOnly)
+                    .help(title).accessibilityLabel(title)
+                    .tag(option["value"]?.text ?? "")
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// The document's sources: the one shown chosen in a menu (or a new one begun), its fields,
+/// and Apply (Add) and Remove.
+private struct DesignerSources: View {
+    let designer: Designer
+    let ctx: PaneContext
+
+    var body: some View {
+        let pane = designer.sources
+        let list = pane["list"] ?? [:]
+        let shown = pane["shown"]?.string
+        Form {
+            Section {
+                Picker(
+                    "Source",
+                    selection: Binding(
+                        get: { shown ?? "" },
+                        set: { chosen in
+                            let command = chosen.isEmpty ? pane["new"]?["activate"] : Gadget(list).changed(to: chosen)
+                            if let command { Task { await designer.run(command) } }
+                        })
+                ) {
+                    ForEach(Array((list["rows"]?.array ?? []).enumerated()), id: \.offset) { _, row in
+                        Text(row["title"]?.text ?? "").tag(row["id"]?.text ?? "")
+                    }
+                    Divider()
+                    Text("New Source").tag("")
+                }
+            } footer: {
+                Text(pane["doc"]?.text ?? "").font(.footnote).foregroundStyle(.secondary)
+            }
+            Section(shown == nil ? "New Source" : "“\(shown ?? "")”") {
+                ForEach(Array((pane["fields"]?.array ?? []).enumerated()), id: \.offset) { _, field in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(field["name"]?.text ?? "").font(.callout)
+                        GadgetView(field["gadget"] ?? [:], ctx: ctx).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                        if let doc = field["doc"]?.string, !doc.isEmpty {
+                            Text(doc).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            Section {
+                HStack {
+                    if let remove = pane["remove"] { GadgetView(remove, ctx: ctx) }
+                    Spacer()
+                    if let apply = pane["apply"] {
+                        GadgetView(apply, ctx: ctx).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        // (another source's fields are other fields)
+        .id(shown ?? "")
+    }
+}
+
+/// The document's state: each slot, what it starts with, what it holds, and a new one; then
+/// the parts of its interaction, each as EDN.
+private struct DesignerState: View {
+    let designer: Designer
+    let ctx: PaneContext
+
+    var body: some View {
+        let pane = designer.state
+        Form {
+            Section {
+                ForEach(Array((pane["slots"]?.array ?? []).enumerated()), id: \.offset) { _, slot in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(slot["slot"]?.text ?? "").font(.body.monospaced())
+                            Spacer()
+                            if let remove = slot["remove"] { DismissGadget(gadget: Gadget(remove), ctx: ctx, symbol: "minus.circle") }
+                        }
+                        LabeledContent("Starts with") {
+                            GadgetView(slot["value"] ?? [:], ctx: ctx).labelsHidden().frame(maxWidth: .infinity)
+                        }
+                        if let type = slot["type"] {
+                            GadgetView(type, label: "Holds", ctx: ctx)
+                        } else if let holds = slot["holds"]?.string {
+                            LabeledContent("Holds", value: holds.isEmpty ? "what the view presents" : holds)
+                        }
+                        if let given = slot["given"] {
+                            HStack {
+                                Text("Drawn here on \(given["object"]?.text ?? ""), the object it was opened on")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                Spacer()
+                                if let keep = given["keep"] { GadgetView(keep, ctx: ctx) }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                HStack {
+                    GadgetView(pane["add"]?["field"] ?? [:], ctx: ctx).labelsHidden()
+                    GadgetView(pane["add"]?["button"] ?? [:], ctx: ctx)
+                }
+            } header: {
+                Text("Slots")
+            } footer: {
+                Text(pane["doc"]?.text ?? "").font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(Array((pane["keys"]?.array ?? []).enumerated()), id: \.offset) { _, part in
+                Section {
+                    GadgetView(part["gadget"] ?? [:], ctx: ctx).labelsHidden()
+                } header: {
+                    Text((part["key"]?.text ?? "").capitalized)
+                } footer: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(part["doc"]?.text ?? "")
+                        Text(part["hint"]?.text ?? "").font(.footnote.monospaced())
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// The document's text, whole, to edit and apply: what the store finds wrong with it is said
+/// under the canvas, and changes nothing.
+private struct DesignerText: View {
+    let designer: Designer
+    let ctx: PaneContext
+
+    var body: some View {
+        let pane = designer.text
+        ScrollView {
+            VStack(alignment: .trailing, spacing: 10) {
+                GadgetView(pane["gadget"] ?? [:], label: "The document, as EDN", ctx: ctx)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let apply = pane["apply"] {
+                    GadgetView(apply, ctx: ctx).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(14)
+        }
+    }
+}
