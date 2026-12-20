@@ -30,6 +30,8 @@ public final class Designer {
     /// How many times the copy has been drawn.
     public private(set) var drawings = 0
     @ObservationIgnored private var giving: [String: String] = [:]
+    /// Whether something is held, dragged.
+    @ObservationIgnored private var holding = false
 
     /// A designer at `address`, beside the session it was asked for in.
     public init(_ address: String, beside opener: Session) {
@@ -105,6 +107,32 @@ extension Designer {
         await giveTyped()
         await session.run(command)
     }
+
+    /// Something taken hold of: what a row of the outline or a component of the palette says
+    /// it holds ("drag"). While it is held the outline says where it can be let go
+    /// (`drops`), each place with the command letting go there runs.
+    public func drag(_ what: JSON) async {
+        holding = true
+        await session.inTurn { await step(["drag", what]) }
+    }
+
+    /// What was held let go of, wherever that was.
+    public func dragEnded() async {
+        guard holding else { return }
+        holding = false
+        await session.inTurn { await step(["drag-end"]) }
+    }
+
+    /// What was held let go of at a place of the outline's: its command run (the browser's
+    /// designer's, `design-edit`), which Undo takes back as any edit.
+    public func drop(_ command: JSON) async {
+        await dragEnded()
+        await run(command)
+    }
+
+    /// The places what is held can be let go in the outline, each {"parent" "index"
+    /// "command"}; none while nothing is held.
+    public var drops: [JSON] { shown["outline"]?["gadget"]?["drops"]?.array ?? [] }
 
     /// Save the copy -> whether nothing is left unsaved.
     public func save() async -> Bool {

@@ -106,7 +106,11 @@
     \"saves\"       how many times it has been saved
     \"status\" \"amiss\"  how the copy stands, and whether that is an error
     \"outline\" \"palette\" \"properties\" \"problems\"  panes
-                  (co.fwoar.moldable.designing); no \"properties\" where nothing is selected
+                  (co.fwoar.moldable.designing); no \"properties\" where nothing is selected.
+                  While something is dragged (`step` [\"drag\" what], what a row or a
+                  palette's item says it holds, until [\"drag-end\"]) the outline's gadget
+                  says where it can be let go (\"drops\"), each with the command of the
+                  designer's table that letting go there runs: design-edit, the browser's
     \"right\"       whether the properties are shown
     \"selected\"    the path of the node selected (its indexes), or nil"
   [state]
@@ -120,7 +124,8 @@
      "saves"      (get state "saves" 0)
      "status"     (str (get-in state ["frame" "status"]))
      "amiss"      (true? (get-in state ["frame" "bad"]))
-     "outline"    (designing/outline-pane (get draft "outline") selected)
+     "outline"    (designing/outline-pane (get draft "outline") selected
+                                          (some->> (copy/drops state) (mapv #(update % "command" (fn [c] ["design-edit" c])))))
      "palette"    (designing/palette-pane (:components (designing/relations nil (get state "vocab") nil)) (when node selected))
      "properties" (when node
                     (designing/node-pane draft node (designing/spec-of (get state "vocab") (get node "tag"))))

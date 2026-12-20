@@ -54,7 +54,8 @@
 
 (defn recorded
   "What a designer asked of a server and was answered, for the Swift package's tests
-  (Fixtures/designer.json): opened on a document, the heading's level set, saved ->
+  (Fixtures/designer.json): opened on a document, the heading's level set, saved; the
+  heading dragged to after the row, and a text dragged from the palette to the top ->
   {\"reads\" {path answer} \"posts\" [[path commands answer] ...]}."
   []
   (let [{:keys [ask]} (server)
@@ -75,6 +76,11 @@
         state (open its "/ui/page?design=1")
         on    (run its state ["design-select" "0"])]
     (run its (run its on ["design-set-prop" "level" {"value" "3"}]) ["designer-save"])
+    (doseq [[held parent index] [[{"move" "0"} "" 2] [{"add" "text"} "" 0]]]
+      (let [held (step its state ["drag" held])
+            drop (some #(when (= [parent index] [(get % "parent") (get % "index")]) (get % "command"))
+                       (get-in (designer/shown held) ["outline" "gadget" "drops"]))]
+        (run its (step its held ["drag-end"]) drop)))
     @said))
 
 (deftest opened-from-its-address
@@ -94,8 +100,8 @@
       (is (= ["page" "UI" false false nil] (map shown ["title" "subtitle" "edited" "amiss" "selected"])))
       (is (= {"class" "outline" "value-changed" ["design-select"]
               "rows" [{"id" "" "title" "stack" "symbol" "rectangle.split.2x1"
-                       "children" [{"id" "0" "title" "heading" "detail" "Hello" "symbol" "textformat"}
-                                   {"id" "1" "title" "text" "detail" "one" "symbol" "textformat"}]}]}
+                       "children" [{"id" "0" "title" "heading" "detail" "Hello" "symbol" "textformat" "drag" {"move" "0"}}
+                                   {"id" "1" "title" "text" "detail" "one" "symbol" "textformat" "drag" {"move" "1"}}]}]}
              (get-in shown ["outline" "gadget"])))
       (is (= [nil []] [(get shown "properties") (get-in shown ["problems" "problems"])]))
       (is (= ["designer-undo" "designer-redo" "designer-hide-properties" "designer-show-properties" "designer-save"]
@@ -113,6 +119,25 @@
           (is (= [2] (get (designer/shown more) "selected")) "what was placed is selected")
           (is (true? (get-in (designer/shown more) ["palette" "remove" "enabled"])))
           (is (= (tags state) (tags (run server more (get-in (designer/shown more) ["palette" "remove" "activate"]))))))))
+    (testing "dragged in the outline, and from the palette: let go, the browser's command, undone as any edit"
+      (let [held   (step server state ["drag" {"move" "1"}])
+            drops  (get-in (designer/shown held) ["outline" "gadget" "drops"])
+            first' (some #(when (= ["" 0] [(get % "parent") (get % "index")]) (get % "command")) drops)
+            tags   (fn [state] (map #(get % "title") (get-in (designer/shown state) ["outline" "gadget" "rows" 0 "children"])))]
+        (is (= ["design-edit" ["move-node" [1] [] 0]] first'))
+        (is (not-any? #(= ["" 1] [(get % "parent") (get % "index")]) drops) "where it is already is no place")
+        (let [moved (run server (step server held ["drag-end"]) first')]
+          (is (nil? (get-in (designer/shown moved) ["outline" "gadget" "drops"])) "let go: nothing is held")
+          (is (= ["text" "heading"] (tags moved)))
+          (is (true? (get (designer/shown moved) "edited")))
+          (is (= ["heading" "text"] (tags (run server moved ["designer-undo"])))))
+        (let [item  (first (mapcat #(get % "items") (get-in (designer/shown state) ["palette" "menus"])))
+              held  (step server state ["drag" (get item "drag")])
+              into' (some #(when (= ["" 1] [(get % "parent") (get % "index")]) (get % "command"))
+                          (get-in (designer/shown held) ["outline" "gadget" "drops"]))
+              added (run server (step server held ["drag-end"]) into')]
+          (is (= {"add" (get-in item ["activate" 1])} (get item "drag")))
+          (is (= ["heading" (get-in item ["activate" 1]) "text"] (tags added)) "placed where it was let go"))))
     (testing "the canvas: a tree whose nodes say where they are, and no command of it in force"
       (let [c (designer/canvas state)]
         (is (= [{} ["heading" [0]]] [(get c "table") ((juxt #(get % "tag") #(get % "path")) (get-in c ["root" "children" 0]))]))))
