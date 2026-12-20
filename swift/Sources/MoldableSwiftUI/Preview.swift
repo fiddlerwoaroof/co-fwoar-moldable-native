@@ -174,11 +174,15 @@ struct LinkHandle: View {
         let handle = Color.clear
             .contentShape(Rectangle())
             .onTapGesture {
-                if PresentationView.clickGesture == "select" {
-                    _ = pane.open(url)
-                } else {
+                // What a click does is the table's in force where the link is (an
+                // inspector's column drills into it); only a link that no translator
+                // answers is followed as an address.
+                let gesture = PresentationView.clickGesture
+                if session.answer(for: presentation).hit(gesture) != nil {
                     let given = pane.given
-                    Task { await session.gesture("describe", on: presentation, given: given) }
+                    Task { await session.gesture(gesture, on: presentation, given: given) }
+                } else if gesture == "select" {
+                    _ = pane.open(url)
                 }
             }
             .draggable(dragged()) {
