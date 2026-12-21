@@ -115,7 +115,7 @@
       ;; ticket:27b7c3fc: the designer's address is the core's to say, on a view there
       ;; is and on a new one of a type (which begins with its prompt)
       (is (= [["design" {"value" "wine-card"} {"value" "source:A b/c.txt"}
-               {"value" "/ui/view:wine-card?design=1&object=source%3AA%20b%2Fc.txt"}]]
+               {"value" "/ui/view:wine-card?design=1&object=source:A%20b%2Fc.txt"}]]
              (get (loop/run t ["design-view" "=wine-card" "=source:A b/c.txt"] {} {}) "effects")))
       (is (= {"value" "/ui/view:person-view?design=1&object=%3DGrace&presents=person&first=prompt"}
              (last (first (get (loop/run t ["new-view" "=person-view" "==Grace" "=person"] {} {}) "effects"))))
