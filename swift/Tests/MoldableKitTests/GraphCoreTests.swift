@@ -184,8 +184,11 @@ final class GraphCoreTests: XCTestCase {
         XCTAssertTrue(says(s, "Ada Byron"))
     }
 
+    /// Where the session does not draw from its copy first (`drawsFirst` off), online the
+    /// server draws and the graph is loaded only when something reads it.
     func testTheGraphIsLoadedOnlyWhenSomethingReadsIt() async throws {
         let (s, server) = try session()
+        s.drawsFirst = false
         await s.sync()
         XCTAssertTrue(s.hasGraph)
         await s.show("own")

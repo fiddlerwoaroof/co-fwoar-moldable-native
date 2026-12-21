@@ -47,6 +47,28 @@ public final class Session {
     /// Fetching ahead what the shown tree reaches (`Ahead`): the application gives it
     /// the candidates; with none, nothing is fetched ahead.
     @ObservationIgnored public let ahead = Ahead()
+    /// Whether a UI is drawn first by the core from the copy kept, the server asked
+    /// meanwhile (facts#642deea1): what is shown is the device's drawing at once, and the
+    /// server's tree takes its place only where it differs (`Session+Drawing`). Without a
+    /// copy, or where the copy lacks what the drawing needs (`copyHolds`), the server's
+    /// is waited for — `patience` at most, and then the copy's drawing is shown anyway.
+    @ObservationIgnored public var drawsFirst = true
+    /// Whether the copy holds all a UI in a state needs to be drawn as the server would
+    /// draw it (the wiki's: the page's text): the application's. With none, it does.
+    @ObservationIgnored public var copyHolds: (@MainActor @Sendable (String, JSON) async -> Bool)?
+    /// How long a drawing the copy cannot make whole waits on the server before the
+    /// copy's is shown anyway (nothing waits on the server longer: facts#6191e5bc).
+    @ObservationIgnored public var patience: Duration = .milliseconds(800)
+    /// The server being asked for the tree shown, drawn first from the copy or fetched
+    /// ahead: its answer takes the tree's place where it differs (nothing waits on it).
+    @ObservationIgnored public internal(set) var reconciling: Task<Void, Never>?
+    /// The server's tree for the UI shown, where it was the same drawing as the one shown
+    /// from the copy: what a redraw names the panes held by (`held`).
+    @ObservationIgnored var served: (name: String, tree: PaneTree)?
+    /// When the copy was last asked for again because a drawing of it differed from the
+    /// server's, and how often that may be (`copyDiffered`).
+    @ObservationIgnored var copyRenewedAt: ContinuousClock.Instant?
+    @ObservationIgnored public var copyRenewal: Duration = .seconds(600)
 
     public internal(set) var uis: [UIEntry] = []
     public internal(set) var displayed: DisplayedScreen = .empty(DisplayedScreen.Empty()) { didSet { settle() } }
@@ -358,6 +380,23 @@ extension Session {
         return await drawFrame(name, kept: nil)
     }
 
+    /// A task's answer if it comes within `wait`, else nil (the task goes on).
+    static func within<T: Sendable>(_ wait: Duration, _ task: Task<T, Never>) async -> T? {
+        let (answers, answer) = AsyncStream.makeStream(of: T?.self)
+        let waiting = Task { answer.yield(await task.value) }
+        let timer = Task {
+            try? await Task.sleep(for: wait)
+            answer.yield(nil)
+        }
+        defer {
+            waiting.cancel()
+            timer.cancel()
+            answer.finish()
+        }
+        for await first in answers { return first }
+        return nil
+    }
+
     private func showFrame(_ made: PaneTree) async {
         await once {
             ($0.frame, $0.frameTree) = (made.source, made)
@@ -369,14 +408,35 @@ extension Session {
     /// The frame from the server, else — the server out of reach — from the copy: the
     /// tree `kept` where it was drawn over the graph the copy still holds, else the
     /// core's own drawing of it. What is drawn is kept for the next launch.
+    ///
+    /// With no tree kept, the server is waited for `patience` at most where the copy can
+    /// draw the frame: then the copy's is shown, and the server's takes its place when it
+    /// comes (facts#6191e5bc: a launch does not wait on the server).
     private func drawFrame(_ name: String, kept: OfflineCache.KeptFrame?) async -> Bool {
         func show(_ made: PaneTree) async {
             // (the same tree again changes nothing: nothing is drawn again for it)
-            if frameTree != made { await showFrame(made) }
+            if frameTree.map({ !$0.sameDrawing(as: made) || $0.source != made.source }) ?? true { await showFrame(made) }
             if made != kept?.tree { cache?.later { try? $0.saveFrame(name, made) } }
         }
+        let transport = transport
+        let asked = Task { () -> Answered in
+            do { return .success(try await transport.panes(name: name, state: [:])) } catch { return .failure(error) }
+        }
+        if kept == nil, drawsFirst, hasGraph, await Self.within(patience, asked) == nil,
+            let graph = await readied(), let source = await self.kept(source: name),
+            var made = try? await graph.ask({ try $0.panes(source: source) })
+        {
+            made.source = source
+            await show(made)
+            Task { [weak self] in
+                guard case .success(let served) = await asked.value, let self else { return }
+                self.keep(name, served)
+                await show(served)
+            }
+            return true
+        }
         do {
-            let made = try await transport.panes(name: name, state: [:])
+            let made = try await asked.value.get()
             keep(name, made)
             await show(made)
             return true

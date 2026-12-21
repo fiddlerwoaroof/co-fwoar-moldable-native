@@ -15,7 +15,9 @@ func makeSession() -> Session {
     let env = ProcessInfo.processInfo.environment
     let address = CommandLine.arguments.dropFirst().first ?? env["MOLDABLE_SERVER"] ?? "http://127.0.0.1:8799"
     let base = URL(string: address)!
-    let transport = HTTPTransport(base: base, token: env["MOLDABLE_TOKEN"])
+    // (whether the server answers is learnt from the requests made: a read is not sent
+    // while it was found out of reach a moment ago, and the copy draws)
+    let transport = HTTPTransport(base: base, token: env["MOLDABLE_TOKEN"], exchange: BackoffExchange(inner: URLSessionExchange()))
     // what is copied to read offline is kept per server, under Application Support
     return Session(transport: transport, core: Core(), cache: OfflineCache.forServer(base))
 }

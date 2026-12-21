@@ -95,7 +95,7 @@ public struct PaneTree: Hashable, Sendable {
 public extension PaneTree {
     /// Under these keys of a pane there is no pane: what it was written with, a text's
     /// tree (as the server's walk has it: `co.fwoar.moldable.ui/panes`).
-    private static let neverPanes: Set<String> = ["props", "doc", "table", "html"]
+    internal static let neverPanes: Set<String> = ["props", "doc", "table", "html"]
 
     /// Every pane of the tree that says its token (a tree asked for with them), by its
     /// uid: what a redraw tells the server it holds ({uid token}).

@@ -35,8 +35,18 @@ extension Session {
         let shown = drawn == nil ? drawing : nil
         if asked["view"] != nil { return await took(asked, of: ui, drawing: shown) }
         guard let request = asked["request"] else { return await took(try await fromCopy(entry, in: ui), of: ui, drawing: shown) }
+        // (the server waited on `patience` at most where the copy can make the view: then it is
+        // the copy's — facts#6191e5bc)
+        let transport = transport
+        let asking = Task { () -> Result<JSON, Error> in
+            do { return .success(try await transport.view(request)) } catch { return .failure(error) }
+        }
+        let copyMakes = drawsFirst && hasGraph && ui.source != nil
+        guard let answered = copyMakes ? await Self.within(patience, asking) : await asking.value else {
+            return await took(try await fromCopy(entry, in: ui), of: ui, drawing: shown)
+        }
         do {
-            let answer = try await transport.view(request)
+            let answer = try answered.get()
             // what came with it for the copy (the wiki's texts), as with a tree
             keep(ui.name, PaneTree(.object((answer.object ?? [:]).filter { ["texts", "like"].contains($0.key) })))
             return await took(try await drawer.ask { try $0.viewAnswered(in: told, entry, answer) }, of: ui, drawing: shown)
