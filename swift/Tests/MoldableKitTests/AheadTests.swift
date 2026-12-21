@@ -63,6 +63,7 @@ final class AheadTests: XCTestCase {
         XCTAssertEqual(session.name, b)
         XCTAssertFalse(session.loading)
         // the server was still asked for it (its answer the same: nothing drawn again)
+        await session.reconciling?.value
         XCTAssertEqual(Array(server.asked.prefix(3)), [a, b, b])
     }
 

@@ -88,9 +88,11 @@ extension Session {
     }
 
     /// Copy what it takes to read without the server: the graph, the components,
-    /// the listing, and every UI's source. -> how many UIs were kept.
+    /// the listing, and every UI's source. -> how many UIs were kept. `quietly`: asked
+    /// for behind what is shown (a drawing from the copy was not the server's), so
+    /// nothing is said of it, done or failed.
     @discardableResult
-    public func sync() async -> Int {
+    public func sync(quietly: Bool = false) async -> Int {
         guard let cache else { return 0 }
         do {
             // asked for by the version kept: unchanged, it is not sent again
@@ -109,6 +111,10 @@ extension Session {
             uis = listing
             markOnline()
             let kept = try await keepSources(of: listing, in: cache)
+            if quietly {
+                await renew()
+                return kept
+            }
             notice = nil
             await renew()
             // (what went wrong taking it up is not said over)
@@ -122,6 +128,7 @@ extension Session {
             }
             return kept
         } catch {
+            if quietly { return 0 }
             notice = "Couldn't copy for offline reading. \(plainly(error))"
             retry = { [weak self] in await self?.sync() }
             return 0
