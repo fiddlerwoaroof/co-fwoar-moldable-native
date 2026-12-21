@@ -729,3 +729,22 @@
         "its commands set its state")
     (is (= {"state" {"who" "y"} "changed" true "effects" []} (run ["pick" "y"] mode tested))
         "any other is the UI's, on the UI's")))
+
+(deftest a-menu-of-commands-runs-the-one-chosen
+  ;; ticket:761c71d4: the :moves gadget drawn as a menu — each option the command it
+  ;; stands for, as JSON, chosen through run-chosen: that command is run in its place
+  (g/adapt! objects/adapter)
+  (let [t      (-> (table)
+                   (assoc-in ["commands" "tell"] {"doc" "Tell" "args" [["who" "any"] ["what" "any"]]
+                                                  "do" [["copy" "what"]]}))
+        chosen (fn [& c] ["run-chosen" (json/write-str (vec c))])]
+    (testing "the menu's command is the framework's"
+      (is (= "command" (get-in t ["commands" "run-chosen" "runs"]))))
+    (testing "a choice that asks for nothing is run at once"
+      (is (= [["copy" {"value" "hi"}]] (get (loop/run t (chosen "tell" "ada" "=hi") {} {}) "effects"))))
+    (testing "one that lacks a value asks in the sheet of the command chosen, and what the sheet gave runs that command"
+      (let [asking (get (loop/run t (chosen "tell" "ada") {} {}) "asking")]
+        (is (= "tell" (get asking "command")))
+        (is (= ["tell" "ada" {"value" "hello"}] (loop/accepted t (chosen "tell" "ada") {"what" "hello"})))))
+    (testing "the option that stands for what is held runs nothing"
+      (is (= {"state" {"x" 1} "changed" false "effects" []} (loop/run t ["run-chosen" ""] {} {"x" 1}))))))

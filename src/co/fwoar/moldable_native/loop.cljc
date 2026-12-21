@@ -366,6 +366,12 @@
   ([table command given state] (run table command given state nil))
   ([table [name & supplied] given state tested]
   (if-let [cmd (get-in table ["commands" name])]
+   (if (interact/runs? cmd)
+    ;; a menu of commands' choice: the command it stands for is run in its place
+    ;; (interact/chosen), and an option that names none runs nothing
+    (if-let [chosen (interact/chosen cmd supplied)]
+      (run table chosen given state tested)
+      {"state" state "changed" false "effects" []})
     (let [specs   (vec (get cmd "args"))
           ;; an argument it lacks that says a slot is what the slot holds
           supplied (interact/slot-args specs supplied state)
@@ -418,7 +424,7 @@
                             [s (conj out (host-effect e))])))
                       [state []]
                       (get cmd "do"))]
-          {"state" state' "changed" (not= state state') "effects" effects})))
+          {"state" state' "changed" (not= state state') "effects" effects}))))
     {"unknown" name})))
 
 (defn said-as
@@ -442,9 +448,12 @@
 
 (defn accepted
   "What a command's sheet gave (`values`: {argument text}, what each of its fields
-  holds) -> the command to run again, with `accepted-key` in what it is given."
-  [table [name & supplied] values]
-  (interact/accepted-command (vec (get-in table ["commands" name "args"])) name supplied values))
+  holds) -> the command to run again, with `accepted-key` in what it is given. Of a
+  menu of commands' choice it is the command chosen that asked (`run`), and is run."
+  [table command values]
+  (let [cmd (get-in table ["commands" (first command)])
+        [name & supplied] (or (interact/chosen cmd (rest command)) command)]
+    (interact/accepted-command (vec (get-in table ["commands" name "args"])) name supplied values)))
 
 (defn accepted-clears
   "What of a view that accepted its command where it stands is cleared, by what became
