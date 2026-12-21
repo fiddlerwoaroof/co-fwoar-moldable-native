@@ -199,7 +199,12 @@ public struct GadgetView: View {
     @ViewBuilder private var control: some View {
         switch gadget.kind {
         case "push-button":
-            Button(gadget.label ?? "") { ctx.activate(gadget) }
+            // the action its group is for: as the platform draws a principal action
+            if gadget.spec["primary"]?.bool == true {
+                Button(gadget.label ?? "") { ctx.activate(gadget) }.buttonStyle(.borderedProminent)
+            } else {
+                Button(gadget.label ?? "") { ctx.activate(gadget) }
+            }
         case "text-field", "text-area":
             // a field that accepts only what it offers (an object of a type, in a
             // command's sheet) is a menu of them: nothing else can be chosen — and of

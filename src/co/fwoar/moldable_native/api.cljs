@@ -105,6 +105,7 @@
             [co.fwoar.moldable.cut :as cut]
             [co.fwoar.moldable.db :as d]
             [co.fwoar.moldable.files]
+            [co.fwoar.moldable.layout]
             [co.fwoar.moldable.kept :as kept]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.snapshot :as sent]

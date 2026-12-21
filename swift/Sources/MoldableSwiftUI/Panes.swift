@@ -74,6 +74,7 @@ extension FrameManager {
         register("columns") { p, c in AnyView(ColumnsPane(pane: p, ctx: c)) }
         registerFramePanes()
         registerLayoutPanes()
+        registerSemanticPanes()
     }
 }
 
