@@ -217,6 +217,7 @@ public struct FollowingScroll<Content: View>: View {
                     places.go(to: id, by: proxy, animation: reduceMotion ? nil : .snappy(duration: 0.3))
                 }
                 .environment(\.pagePlaces, places)
+                .mainScroll(session)
             }
             .modifier(LetsGo(places: places))
             .onChange(of: session.pointings) { _, _ in

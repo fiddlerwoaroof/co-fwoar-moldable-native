@@ -9,6 +9,8 @@ public final class Can {
     public fileprivate(set) var table: JSON?
     public fileprivate(set) var disabled: Set<String> = []
     public fileprivate(set) var withheld: [String: String] = [:]
+    public fileprivate(set) var keys: [String: String] = [:]
+    public fileprivate(set) var choices: [String: Choices] = [:]
     public fileprivate(set) var toolbar: [[JSON]]?
     public fileprivate(set) var current: [[JSON]] = []
     fileprivate(set) var answers: [JSON: Interaction.Answer] = [:]
@@ -22,6 +24,8 @@ public final class Can {
         if table != next.table { table = next.table }
         if disabled != next.disabled { disabled = next.disabled }
         if withheld != next.withheld { withheld = next.withheld }
+        if keys != next.keys { keys = next.keys }
+        if choices != next.choices { choices = next.choices }
         if toolbar != next.toolbar { toolbar = next.toolbar }
         if current != next.current { current = next.current }
         if answers != next.answers { answers = next.answers }
@@ -212,6 +216,33 @@ extension Session {
     /// this connection was not given: the core's words, for a control that stays though it is
     /// disabled (a menu's entry). Nil for one that may be, or that only does not apply now.
     public func withheld(_ name: String) -> String? { can.withheld[name] }
+
+    /// The command a press of `key` with no modifier runs now, while nothing is typed
+    /// into, by name — a character, or a key the framework names ("Home", "End",
+    /// "PageUp", "PageDown") — or nil where it runs none and the press is the platform's.
+    /// The core's to say (`co.fwoar.moldable-native.loop/bare-keys`), worked out with the
+    /// table in force: a port's key monitor names the key and reads this.
+    public func command(forKey key: String) -> String? { can.keys[key] }
+
+    /// Press a key with no modifier, while nothing is typed into -> whether it ran a
+    /// command (`command(forKey:)`): a key that runs none is left to the platform.
+    @discardableResult
+    public func press(_ key: String) -> Bool {
+        guard let name = command(forKey: key) else { return false }
+        Task { await run([.string(name)]) }
+        return true
+    }
+
+    /// What the command called `name` offers where the toolbar presents it as "choices"
+    /// (`Core.choices`): the values its argument may take and the one it stands at, or nil
+    /// where it offers none — it is then a button, and asks in its sheet.
+    public func choices(_ name: String) -> Choices? { can.choices[name] }
+
+    /// Run the command called `name` with `value` as its one argument: what choosing one of
+    /// its `choices` does.
+    public func choose(_ name: String, _ value: String) {
+        Task { await run([.string(name), .string(value)]) }
+    }
 
     /// Whether the command called `name` may be run now (`disabledCommands`).
     public func enabled(_ name: String) -> Bool { !can.disabled.contains(name) }

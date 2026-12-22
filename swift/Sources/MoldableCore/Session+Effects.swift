@@ -12,6 +12,13 @@ extension Session {
         case "reload":
             // what is shown, as it now is (facts#8d71877c)
             return await reload()
+        case "scroll":
+            // the main part of the window's scroll, moved by its view (`mainScroll`)
+            if let target = args.first?.text, !target.isEmpty {
+                scrollAsked = target
+                scrollings += 1
+                return false
+            }
         case "copy-link":
             // the address shown, at that place on the page
             if let id = args.first?.text {

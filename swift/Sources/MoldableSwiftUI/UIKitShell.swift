@@ -106,18 +106,40 @@ final class UIKitSplitController: UISplitViewController, UISplitViewControllerDe
         if let config = lastConfig { syncColumns(config) }
     }
 
+    /// The keys the framework names (co.fwoar.moldable.interact's `named-keys`) as UIKit
+    /// calls them: a press of one runs what the table in force binds it to
+    /// (`Session.press`) — on an iPad with a keyboard, Home, End, Page Up and Page Down
+    /// move the page. A field typed into keeps them (the system's behaviour comes first).
+    private static let namedKeys: [(name: String, input: String)] = [
+        ("Home", UIKeyCommand.inputHome), ("End", UIKeyCommand.inputEnd),
+        ("PageUp", UIKeyCommand.inputPageUp), ("PageDown", UIKeyCommand.inputPageDown),
+    ]
+
     override var keyCommands: [UIKeyCommand]? {
-        detailController.activeShortcuts.map { bound in
-            let command = UIKeyCommand(
-                title: bound.title,
-                action: #selector(runKeyCommand(_:)),
-                input: String(bound.shortcut.key),
-                modifierFlags: bound.shortcut.uiFlags,
-                propertyList: bound.title
-            )
-            command.wantsPriorityOverSystemBehavior = true
-            return command
+        let session = lastConfig?.session
+        let keyed = Self.namedKeys.compactMap { key -> UIKeyCommand? in
+            guard let name = session?.command(forKey: key.name) else { return nil }
+            let doc = session?.commandTable?["commands"]?[name]?["doc"]?.string ?? name
+            return UIKeyCommand(
+                title: doc, action: #selector(pressKey(_:)), input: key.input, modifierFlags: [], propertyList: key.name)
         }
+        return keyed
+            + detailController.activeShortcuts.map { bound in
+                let command = UIKeyCommand(
+                    title: bound.title,
+                    action: #selector(runKeyCommand(_:)),
+                    input: String(bound.shortcut.key),
+                    modifierFlags: bound.shortcut.uiFlags,
+                    propertyList: bound.title
+                )
+                command.wantsPriorityOverSystemBehavior = true
+                return command
+            }
+    }
+
+    @objc private func pressKey(_ sender: UIKeyCommand) {
+        guard let key = sender.propertyList as? String else { return }
+        lastConfig?.session.press(key)
     }
 
     @objc private func runKeyCommand(_ sender: UIKeyCommand) {

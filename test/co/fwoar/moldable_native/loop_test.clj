@@ -775,3 +775,47 @@
         (is (= ["tell" "ada" {"value" "hello"}] (loop/accepted t (chosen "tell" "ada") {"what" "hello"})))))
     (testing "the option that stands for what is held runs nothing"
       (is (= {"state" {"x" 1} "changed" false "effects" []} (loop/run t ["run-chosen" ""] {} {"x" 1}))))))
+
+(deftest a-key-pressed-runs-what-the-table-binds-it-to
+  ;; facts#cfa487f0: Home, End, Page Up and Page Down are commands of a table (the
+  ;; wiki's frame's :main), each bound to its key; a port's key monitor reads which
+  ;; key runs what, and writes none of it
+  (let [t {"commands" {"scroll-top"       {"doc" "Scroll to the top" "args" [] "do" [["scroll" "top"]] "key" "Home"}
+                       "scroll-bottom"    {"doc" "Scroll to the bottom" "args" [] "do" [["scroll" "bottom"]] "key" "End"}
+                       "scroll-page-up"   {"doc" "Scroll up a page" "args" [] "do" [["scroll" "page-up"]] "key" "PageUp"}
+                       "scroll-page-down" {"doc" "Scroll down a page" "args" [] "do" [["scroll" "page-down"]] "key" "PageDown"
+                                           "ops" ["read"]}
+                       "refresh"          {"doc" "Refresh" "args" [] "do" [["clear" "who"]] "key" "r"}
+                       "find"             {"doc" "Find" "args" [] "do" [["clear" "who"]] "keys" "cmd+f"}
+                       "not-a-key"        {"doc" "Nothing" "args" [] "do" [["clear" "who"]] "key" "Insert"}}}]
+    (testing "the keys pressed with no modifier, each with the command it runs: named keys and characters, never a chord"
+      (is (= {"Home" "scroll-top" "End" "scroll-bottom" "PageUp" "scroll-page-up" "PageDown" "scroll-page-down" "r" "refresh"}
+             (loop/bare-keys t {}))))
+    (testing "a command that may not be run now has no key"
+      (is (nil? (get (loop/bare-keys (assoc t "ops" ["edit"]) {}) "PageDown")))
+      (is (= "scroll-page-down" (get (loop/bare-keys (assoc t "ops" ["read"]) {}) "PageDown"))))
+    (testing "running one hands its scroll to the host, as the browser's loop does"
+      (is (= [["scroll" "page-down"]] (get (loop/run t ["scroll-page-down"] {} {}) "effects"))))))
+
+(deftest a-command-of-one-value-is-a-menu-of-the-values-it-may-take
+  ;; facts#cfa487f0: a journal's Month is a command whose argument is a month, presented in
+  ;; the toolbar as "choices": the port is told which commands those are and what each one's
+  ;; argument stands at, and draws the menu the view that edits its kind holds
+  (let [t {"commands" {"go-to-month" {"toolbar" "journal" "views" {"toolbar" "choices"}
+                                      "args" [["page" "any" "log-month"]] "do" [["show-page" "page"]]}
+                       "newer-month" {"toolbar" "journal" "views" {"toolbar" "segment"} "do" [["journal-step" "log" "newer"]]}
+                       "two"         {"views" {"toolbar" "choices"} "args" [["a" "any" "k"] ["b" "any" "k"]]}}}]
+    (testing "only a command of one valued argument, at what the state's slot of its name holds"
+      (is (= [["go-to-month" "log-month" "log:2026-11"]] (loop/choosing t {"page" "log:2026-11"})))
+      (is (= [["go-to-month" "log-month" "log"]] (loop/choosing t {"page" {"object" "log" "type" "log"}})))
+      (is (= [["go-to-month" "log-month" nil]] (loop/choosing t {}))))
+    (testing "what it offers is the first menu of the view's pane tree"
+      (let [tree {"root" {"tag" "stack"
+                          "children" [{"tag" "menu" "gadget" {"class" "option-pane" "value" "log:2026-12"
+                                                              "options" [{"value" "log:2026-11" "text" "2026-11"}
+                                                                         {"value" "log:2026-12" "text" "2026-12"}]}}]}}]
+        (is (= {"options" [{"value" "log:2026-11" "text" "2026-11"} {"value" "log:2026-12" "text" "2026-12"}]
+                "value" "log:2026-12"}
+               (loop/choice-of tree))))
+      (is (nil? (loop/choice-of {"root" {"tag" "field" "gadget" {"class" "text-field"}}}))
+          "a field that completes is no menu: the value is asked in a sheet"))))
