@@ -462,6 +462,16 @@
   [outcome clears held]
   (interact/accepted-clears outcome clears held))
 
+(defn underneath
+  "A newer drawing of what is shown has come that nobody asked for (the server's
+  after the device's own; after a rebuild of the graph): `said` {\"shown\" \"whole\"
+  \"same\"} -> {\"do\" \"keep\"|\"draw\"|\"note\"}, and for a note what it says and
+  the command its gadget names (interact/underneath, interact/changed-note:
+  facts#8d71877c) — the framework's decision, the browser's too."
+  [said]
+  (let [what (interact/underneath said)]
+    (cond-> {"do" what} (= "note" what) (merge interact/changed-note))))
+
 (defn named
   "What the sheet that names a wanted object gave (`naming`: what `run` said to
   ask; `values`: {argument text}, what its field holds) -> the object, as a

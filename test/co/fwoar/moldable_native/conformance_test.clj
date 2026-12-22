@@ -749,3 +749,37 @@
     (is (= [{"release" {} "clear" []} {"release" {} "clear" []}] (subvec here 2 4)) "not done: nothing")
     (is (= {"release" {} "clear" ["name/value"]} (peek here)) "only the view's own, once each")
     (is (= here (clears-in-the-core cases)) "the core says what the framework says")))
+
+(defn- underneath-in-the-core
+  "What the core says a port does with a newer drawing of what it shows, for each case."
+  [cases]
+  (let [inputs (java.io.File/createTempFile "underneath" ".json")
+        script (java.io.File/createTempFile "underneath" ".mjs")]
+    (try
+      (spit inputs (json/write-str cases))
+      (spit script (str "import fs from 'node:fs'; import vm from 'node:vm';\n"
+                        "vm.runInThisContext(fs.readFileSync(process.argv[2], 'utf8'));\n"
+                        "const cases = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));\n"
+                        "process.stdout.write(JSON.stringify(cases.map((c) => JSON.parse(moldableCore.underneath(JSON.stringify(c))))));\n"))
+      (let [p   (.start (ProcessBuilder. ["node" (str script) "resources/co/fwoar/moldable_native/moldable-core.js" (str inputs)]))
+            out (slurp (.getInputStream p))]
+        (.waitFor p)
+        (json/read-str out))
+      (finally (.delete inputs) (.delete script)))))
+
+(deftest what-a-drawing-come-underneath-does-is-the-cores-decision-as-the-browsers
+  ;; facts#8d71877c: what is shown is kept, and said to have changed, with a reload
+  (let [cases [{"shown" true "whole" true "same" true}
+               {"shown" true "whole" true "same" false}
+               {"shown" true "whole" true}
+               {"shown" false "whole" true "same" false}
+               {"shown" true "whole" false "same" false}]
+        here  (mapv interact/underneath cases)
+        core  (underneath-in-the-core cases)]
+    (is (= ["keep" "note" "note" "draw" "draw"] here)
+        "the same drawing kept; another noted, not drawn; nothing whole shown yet drawn")
+    (is (= here (mapv #(get % "do") core)) "the core says what the framework says")
+    (is (= (merge {"do" "note"} interact/changed-note) (second core)) "a note says what and names the command")
+    (is (= "reload" (get interact/changed-note "command")))
+    (is (contains? (get (ui/table {:ui/title "t" :ui/layout [:stack]}) "commands") "reload")
+        "the command the note names is in every table")))

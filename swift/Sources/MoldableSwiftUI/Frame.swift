@@ -420,8 +420,34 @@ private struct PageMainColumn: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .loadingVeil(session, hasContent: hasContent)
+            if let changed = session.changed { ChangedBar(session: session, changed: changed) }
             if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }
+    }
+}
+
+/// What is shown has changed underneath it, and is kept (facts#8d71877c): said quietly
+/// under it, in the flow and over nothing, beside a gadget naming the command that shows
+/// it as it now is (the core's words and command: `Session.changed`). Nothing is drawn
+/// again until it is run, so what is being typed or has been selected stays.
+struct ChangedBar: View {
+    let session: Session
+    let changed: Changed
+    var body: some View {
+        Divider()
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Label(changed.text, systemImage: "arrow.clockwise")
+                .labelStyle(.titleAndIcon)
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(changed.label) { Task { await session.run(.array([.string(changed.command)])) } }
+                .font(.footnote)
+                .buttonStyle(.borderless)
+                .fingerSized()
+                .accessibilityHint("Shows this page as it now is")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
     }
 }
 

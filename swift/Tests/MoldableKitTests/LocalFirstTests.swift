@@ -98,7 +98,7 @@ final class LocalFirstTests: XCTestCase {
         await s.reconciling?.value
     }
 
-    func testTheServersSameTreeDrawsNothingAgainAndAnotherTakesItsPlace() async throws {
+    func testTheServersSameTreeDrawsNothingAgainAndAnotherIsOfferedNotDrawn() async throws {
         let (s, server, _) = try await copied()
         // (a server further away than the copy: the copy's drawing is the first)
         server.delay = .milliseconds(600)
@@ -113,17 +113,33 @@ final class LocalFirstTests: XCTestCase {
         XCTAssertEqual(after.drawing, drawn.drawing, "the server's tree was the same: nothing was drawn again")
         XCTAssertEqual(s.served?.name, "own")
 
-        // the server's graph moved on: its tree takes the copy's place, and the copy is asked for again
+        // the server's graph moved on: what is shown stays, said to have changed
+        // (facts#8d71877c), and the copy is asked for again
         let before = server.snapshots
         server.changed = "Own, as the server has it now"
         await s.redraw()
         XCTAssertNotEqual(s.tree?.title, server.changed, "the copy's first")
+        guard case .document(let copied) = s.displayed else { return XCTFail("nothing shown") }
         await s.reconciling?.value
-        XCTAssertEqual(s.tree?.title, server.changed, "then the server's")
+        guard case .document(let kept) = s.displayed else { return XCTFail("nothing shown") }
+        XCTAssertNotEqual(s.tree?.title, server.changed, "not drawn over what is shown")
+        XCTAssertEqual(kept.drawing, copied.drawing, "nothing drawn again")
+        XCTAssertEqual(s.changed?.text, "This page has changed.", "said, in the core's words")
+        XCTAssertEqual(s.changed?.command, "reload")
+        XCTAssertEqual(s.changed?.label, "Reload")
         XCTAssertFalse(s.offline)
         for _ in 0..<100 where server.snapshots == before { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(server.snapshots, before + 1, "the copy asked for again, behind what is shown")
         XCTAssertNil(s.notice, "and nothing said of it")
+        // the note's gadget: its command, through the one loop, shows what came — at once
+        let asked = server.asked
+        server.hold()
+        await s.run(["reload"])
+        XCTAssertEqual(s.tree?.title, server.changed, "the server's, shown on the reader's word")
+        XCTAssertNil(s.changed, "and the note gone")
+        XCTAssertEqual(server.asked, asked, "what came is shown: nothing asked again")
+        server.release()
+        await s.reconciling?.value
         await s.redraw()
         await s.reconciling?.value
         XCTAssertEqual(server.snapshots, before + 1, "once in a while at most")
@@ -152,6 +168,59 @@ final class LocalFirstTests: XCTestCase {
         server.release()
         await s.reconciling?.value
         holds = true
+    }
+
+    func testADrawingWaitingOnTheServerIsDrawnWhenItComesAndAReloadAsksTheServerAlone() async throws {
+        let (s, server, _) = try await copied()
+        s.copyHolds = { _, _ in false }
+        s.patience = .milliseconds(100)
+        server.hold()
+        server.changed = "Own, as the server has it now"
+        await s.show("own", state: ["who": "grace"])
+        guard case .document(let late) = s.displayed else { return XCTFail("nothing shown") }
+        XCTAssertNotNil(late.graph, "the copy's, drawn without what it needed")
+        server.release()
+        await s.reconciling?.value
+        XCTAssertEqual(s.tree?.title, server.changed, "what was waiting on the server is drawn: no reload")
+        XCTAssertNil(s.changed)
+
+        // nothing waiting: a reload asks the server, and draws its tree (not the copy's first)
+        server.changed = "Own, later still"
+        let asked = server.asked
+        await s.run(["reload"])
+        XCTAssertEqual(server.asked, asked + 1)
+        XCTAssertEqual(s.tree?.title, server.changed)
+        XCTAssertNil(s.changed)
+    }
+
+    /// A rebuild of the server's graph ended (the application was told): what is shown is
+    /// asked for again, and where it changed it is offered, not drawn (facts#8d71877c).
+    func testWhatIsShownAskedForAgainUnderneathIsOfferedOnlyWhereItChanged() async throws {
+        let (s, server, _) = try await copied()
+        await s.show("own")
+        await s.reconciling?.value
+        guard case .document(let first) = s.displayed else { return XCTFail("nothing shown") }
+        await s.askUnderneath()
+        XCTAssertNil(s.changed, "the same drawing: nothing said")
+        guard case .document(let same) = s.displayed else { return XCTFail("nothing shown") }
+        XCTAssertEqual(same.drawing, first.drawing, "and nothing drawn again")
+
+        server.changed = "Own, rebuilt"
+        await s.askUnderneath()
+        XCTAssertNotNil(s.changed, "another: said to have changed")
+        XCTAssertNotEqual(s.tree?.title, server.changed, "and not drawn")
+        await s.run(["reload"])
+        XCTAssertEqual(s.tree?.title, server.changed)
+        XCTAssertNil(s.changed)
+
+        // what came is not another screen's
+        server.changed = "Own, rebuilt again"
+        await s.askUnderneath()
+        XCTAssertNotNil(s.changed)
+        server.changed = nil
+        await s.show("browse")
+        await s.reconciling?.value
+        XCTAssertNil(s.changed, "gone with the screen it was of")
     }
 
     func testTheServerFailingLeavesTheCopysDrawingSaidToBeOffline() async throws {
