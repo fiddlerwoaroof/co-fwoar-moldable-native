@@ -49,8 +49,8 @@ public final class Session {
     @ObservationIgnored public let ahead = Ahead()
     /// Whether a UI is drawn first by the core from the copy kept, the server asked
     /// meanwhile (facts#642deea1): what is shown is the device's drawing at once, and the
-    /// server's tree takes its place only where it differs (`Session+Drawing`). Without a
-    /// copy, or where the copy lacks what the drawing needs (`copyHolds`), the server's
+    /// server's tree, where it differs, is offered and not drawn over it (`Session+Drawing`,
+    /// `changed`). Without a copy, or where the copy lacks what the drawing needs (`copyHolds`), the server's
     /// is waited for — `patience` at most, and then the copy's drawing is shown anyway.
     @ObservationIgnored public var drawsFirst = true
     /// Whether the copy holds all a UI in a state needs to be drawn as the server would
@@ -60,7 +60,7 @@ public final class Session {
     /// copy's is shown anyway (nothing waits on the server longer: facts#6191e5bc).
     @ObservationIgnored public var patience: Duration = .milliseconds(800)
     /// The server being asked for the tree shown, drawn first from the copy or fetched
-    /// ahead: its answer takes the tree's place where it differs (nothing waits on it).
+    /// ahead: its answer, where it differs, is offered (`changed`; nothing waits on it).
     @ObservationIgnored public internal(set) var reconciling: Task<Void, Never>?
     /// The server's tree for the UI shown, where it was the same drawing as the one shown
     /// from the copy: what a redraw names the panes held by (`held`).
@@ -71,7 +71,20 @@ public final class Session {
     @ObservationIgnored public var copyRenewal: Duration = .seconds(600)
 
     public internal(set) var uis: [UIEntry] = []
-    public internal(set) var displayed: DisplayedScreen = .empty(DisplayedScreen.Empty()) { didSet { settle() } }
+    public internal(set) var displayed: DisplayedScreen = .empty(DisplayedScreen.Empty()) {
+        didSet {
+            // (what came underneath another screen is not this one's)
+            if let changed, changed.name != name { self.changed = nil }
+            settle()
+        }
+    }
+    /// What is shown has changed underneath it (facts#8d71877c): a drawing of it came that
+    /// nobody asked for — the server's after the device's own, or after a rebuild of its
+    /// graph — and differs. What is drawn stays, and with it what is being typed or has been
+    /// selected; a port says so discreetly, beside a gadget naming its command (`reload`,
+    /// which shows it). Nil where nothing is waiting. What to do with such a drawing is
+    /// the core's to say (`underneath`).
+    public internal(set) var changed: Changed?
 
     /// What can be done where the session is, as a view reads it while it is drawn: worked
     /// out by the core before what it is about is shown, and published with it (`once`).

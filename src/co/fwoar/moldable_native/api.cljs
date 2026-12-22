@@ -544,6 +544,13 @@
   [outcome clears held]
   (out (loop/accepted-clears (str outcome) (in clears) (in held))))
 
+(defn ^:export underneath
+  "A JSON string in, JSON out: a newer drawing of what is shown has come that nobody
+  asked for — {\"shown\" \"whole\" \"same\"} -> {\"do\" \"keep\"|\"draw\"|\"note\"
+  [\"text\" \"command\" \"label\"]} (loop/underneath)."
+  [said]
+  (out (loop/underneath (in said))))
+
 (defn ^:export named
   "JSON strings in, JSON out: what the sheet naming a wanted object gave
   ({argument text}) -> the object to give the command, or null where it was left
@@ -797,6 +804,7 @@
              :enabledCommand enabled-command
              :accepted     accepted
              :acceptedClears accepted-clears
+             :underneath   underneath
              :named        named
              :prepareSheet prepare-sheet
              :give         give

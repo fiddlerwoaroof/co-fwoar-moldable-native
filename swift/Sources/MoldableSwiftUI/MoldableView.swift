@@ -30,6 +30,7 @@ public struct MoldableView: View {
                 }
             }
             .loadingVeil(session, hasContent: session.tree != nil)
+            if let changed = session.changed { ChangedBar(session: session, changed: changed) }
             if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }
         .inputContext(session, manager: manager)

@@ -458,6 +458,17 @@ extension Core {
             ])
     }
 
+    /// A newer drawing of what is shown has come that nobody asked for (the server's after
+    /// the device's own, after a rebuild of its graph) -> {"do": "keep" | "draw" | "note"},
+    /// and for a note its words, the command its gadget names and that gadget's label:
+    /// the framework's decision (interact/underneath, facts#8d71877c), the browser's too.
+    /// `same` nil: not known.
+    public func underneath(shown: Bool, whole: Bool, same: Bool?) throws -> JSON {
+        var said: [String: JSON] = ["shown": .bool(shown), "whole": .bool(whole)]
+        if let same { said["same"] = .bool(same) }
+        return try json("underneath", [JSON.object(said).serialized])
+    }
+
     /// What the sheet naming a wanted object gave ({argument text}; `naming` is what
     /// the command loop said to ask) -> the object to give the command, or nil where
     /// its field was left empty: it is still to be pointed at.

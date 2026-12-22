@@ -7,19 +7,43 @@ import Foundation
 // the copy kept; whichever is ready first is shown:
 //
 // - the core's, where the copy holds what it needs (`copyHolds`): shown at once, and the
-//   server's, when it comes, takes its place only where it is another drawing
-//   (`PaneTree.sameDrawing`: the trees compared as values, but for what came with them
-//   and the panes' tokens) — so nothing is drawn again, nor flickers, where they are the
-//   same; where it differs the copy is asked for again (`copyDiffered`);
+//   server's, when it comes, is compared with it (`PaneTree.sameDrawing`: the trees
+//   compared as values, but for what came with them and the panes' tokens) — nothing is
+//   drawn again, nor flickers, where they are the same; where it differs what is drawn
+//   stays and a note says the page has changed (`changed`; facts#8d71877c: what is shown
+//   is never drawn again by itself), and the copy is asked for again (`copyDiffered`);
 // - the server's, where it comes first (the copy's graph not loaded yet, a long page);
 // - a tree fetched ahead (`Ahead`), shown at once and reconciled the same way;
 // - where the copy cannot draw it whole, the server's is waited for `patience` at most,
 //   and the copy's drawing is shown then anyway (a page drawn without its text), the
-//   server's still reconciling;
+//   server's still reconciling — and drawn when it comes: what was shown was waiting on
+//   it, and that is no reload;
 // - the server failing, the copy's drawing is what is shown, said to be offline.
 //
 // What reconciles is `reconciling`, behind what is shown: `show` and `redraw` end when a
 // tree is shown, so an address followed is written then and the next tap is not held.
+// Which of keeping, drawing and noting a drawing come underneath is the core's to say
+// (`underneath`, interact/underneath); `reload` shows what was noted.
+
+/// What is shown has changed underneath it, and is kept (`Session.changed`): what the note
+/// says, the command its gadget names and that gadget's label — the core's words
+/// (interact/changed-note) — and the drawing that came, which `reload` shows.
+public struct Changed: Sendable, Equatable {
+    public let text: String
+    public let label: String
+    /// The command the note's gadget runs: the global table's `reload`.
+    public let command: String
+    let name: String
+    let state: JSON
+    let tree: PaneTree
+
+    init(_ said: JSON, name: String, state: JSON, tree: PaneTree) {
+        text = said["text"]?.string ?? "This page has changed."
+        label = said["label"]?.string ?? "Reload"
+        command = said["command"]?.string ?? "reload"
+        (self.name, self.state, self.tree) = (name, state, tree)
+    }
+}
 
 extension Session {
     func fetchDocument(
@@ -27,10 +51,13 @@ extension Session {
         state: JSON,
         scroll: ScreenScrollState,
         arriving: Bool = false,
+        fromServer: Bool = false,
         onRetry: @escaping @MainActor @Sendable () async -> Void
     ) async {
         generation += 1
         let mine = generation
+        // (a drawing asked for now is later than what came underneath the one shown)
+        changed = nil
         loading = true
         self.arriving = arriving
         // a UI arrived at afresh — not the one shown, shown again (as the browser's drawing
@@ -43,7 +70,8 @@ extension Session {
             }
         }
         let start = ContinuousClock.now
-        let asking = TreeAsked(name: name, state: state, scroll: scroll, start: start, arriving: arriving, fresh: fresh)
+        let asking = TreeAsked(
+            name: name, state: state, scroll: scroll, start: start, arriving: arriving, fresh: fresh, fromServer: fromServer)
         let atHand = arriving ? await showAtHand(name: name, state: state, scroll: scroll, since: start, fresh: fresh) : nil
         guard mine == generation else { return }
         // the server asked now, whatever is shown meanwhile
@@ -88,6 +116,8 @@ extension Session {
         let start: ContinuousClock.Instant
         let arriving: Bool
         let fresh: Bool
+        /// Asked of the server alone, the copy not drawn first (a reload).
+        var fromServer = false
     }
 
     /// A tree the server drew, as it came.
@@ -128,7 +158,7 @@ extension Session {
     /// first. The copy's, where it cannot draw the tree whole, only once `patience` has
     /// passed with no answer.
     private func first(_ asking: TreeAsked, _ server: Task<Answered, Never>, drawing mine: Int) async -> First {
-        guard drawsFirst, hasGraph, cache != nil else { return .server(await server.value) }
+        guard !asking.fromServer, drawsFirst, hasGraph, cache != nil else { return .server(await server.value) }
         let (arrivals, arrived) = AsyncStream.makeStream(of: Arrival.self)
         let waiting = Task {
             _ = await server.value
@@ -194,8 +224,8 @@ extension Session {
     }
 
     /// The server asked behind a tree shown before its answer (`early`), in `reconciling`:
-    /// its answer takes the tree's place only where it differs; its failure leaves it, said
-    /// to be offline.
+    /// its answer is compared with the tree, and where it differs it is offered (`came`),
+    /// not drawn over it; its failure leaves it, said to be offline.
     private func reconcile(
         _ asking: TreeAsked, _ server: Task<Answered, Never>, over early: Early, drawing mine: Int,
         onRetry: @escaping @MainActor @Sendable () async -> Void
@@ -209,15 +239,11 @@ extension Session {
             case .success(let tree):
                 let fetched = RequestLog.since(asking.start)
                 self.keep(asking.name, tree)
-                var asked = asked
                 let same = shown.sameDrawing(as: tree)
-                if same {
-                    // the same drawing: nothing is drawn again; what a redraw names the panes
-                    // held by is the server's
-                    self.served = (asking.name, tree)
-                } else if case .document(let now) = self.displayed, now.name == asking.name {
-                    asked = await self.shown(name: asking.name, tree, scroll: now.scroll, drawing: mine)
-                }
+                // the same drawing: nothing is drawn again; what a redraw names the panes held
+                // by is the server's
+                if same { self.served = (asking.name, tree) }
+                let asked = same ? asked : await self.came(tree, of: asking.name, whole: whole, asked, drawing: mine)
                 guard mine == self.generation else { return }
                 if graph != nil {
                     if asking.arriving { self.ahead.drewFirst(asking.name, replaced: !same) }
@@ -237,6 +263,77 @@ extension Session {
                 await self.tested(fromCopy: asked, drawing: mine)
             }
         }
+    }
+
+    /// The server's tree of what is shown came, and is another drawing: kept and said to have
+    /// changed, or — nothing whole of it shown yet — drawn, as the core says (facts#8d71877c)
+    /// -> the objects whose tested translators are still to be answered.
+    private func came(_ tree: PaneTree, of name: String, whole: Bool, _ asked: [String], drawing mine: Int) async -> [String] {
+        guard case .document(let now) = displayed, now.name == name else { return asked }
+        let said = await underneath(shown: true, whole: whole, same: false)
+        guard mine == generation else { return asked }
+        if said["do"]?.string == "note" {
+            changed = Changed(said, name: now.name, state: now.state, tree: tree)
+            return asked
+        }
+        return await shown(name: name, tree, scroll: now.scroll, drawing: mine)
+    }
+
+    /// What a port does with a drawing of what it shows that nobody asked for, as the core
+    /// says (`Core.underneath`) -> {"do": "keep" | "draw" | "note", …}. The core failing,
+    /// what is drawn is kept and said to have changed: nothing being typed is drawn over.
+    func underneath(shown: Bool, whole: Bool, same: Bool?) async -> JSON {
+        if let said = try? await room.ask({ try $0.underneath(shown: shown, whole: whole, same: same) }) { return said }
+        return same == true ? ["do": "keep"] : ["do": "note", "text": "This page has changed.", "command": "reload", "label": "Reload"]
+    }
+
+    /// What is shown may have changed underneath it — the application was told so (a
+    /// rebuild of the server's graph has ended) — so the server is asked for it again: where
+    /// its drawing is another, what is drawn stays and `changed` says so (facts#8d71877c),
+    /// as the core says. Nothing is asked while a drawing is under way (its answer is newer).
+    public func askUnderneath() async {
+        guard case .document(let now) = displayed, let drawn = now.tree, !loading else { return }
+        let mine = generation
+        guard let fresh = try? await transport.panes(name: now.name, state: now.state),
+            mine == generation, !loading, case .document(let still) = displayed,
+            still.name == now.name, still.state == now.state, still.tree == drawn
+        else { return }
+        keep(now.name, fresh)
+        let same = drawn.sameDrawing(as: fresh)
+        let said = await underneath(shown: true, whole: true, same: same)
+        guard mine == generation, case .document(let current) = displayed, current.tree == drawn else { return }
+        switch said["do"]?.string {
+        case "note": changed = Changed(said, name: now.name, state: now.state, tree: fresh)
+        case "draw":
+            let asked = await shown(name: now.name, fresh, scroll: current.scroll, drawing: mine)
+            answering = Task { [weak self] in await self?.answer(name: now.name, asked, drawing: mine) }
+        default: break
+        }
+    }
+
+    /// The `reload` effect: what is shown, as it now is — the drawing that came underneath
+    /// it (`changed`), shown in its place at once; where none is waiting, the server's,
+    /// asked for (not the copy's first: that is what it is to be told from) -> whether a
+    /// tree was drawn.
+    func reload() async -> Bool {
+        guard case .document(let now) = displayed else {
+            changed = nil
+            return false
+        }
+        let waiting = changed
+        changed = nil
+        if let waiting, waiting.name == now.name, waiting.state == now.state {
+            generation += 1
+            let mine = generation
+            let asked = await shown(name: now.name, waiting.tree, scroll: now.scroll, drawing: mine)
+            guard mine == generation else { return true }
+            answering = Task { [weak self] in await self?.answer(name: now.name, asked, drawing: mine) }
+            return true
+        }
+        await fetchDocument(name: now.name, state: now.state, scroll: now.scroll, fromServer: true) { [weak self] in
+            await self?.redraw()
+        }
+        return true
     }
 
     private static func reconciled(_ asking: TreeAsked, same: Bool, fetch: Double, drawnFromCopy: Bool) {
@@ -344,7 +441,7 @@ extension Session {
 
     /// Another screen gone to: what was fetched ahead of the one being left is dropped —
     /// but for this one's tree, if it is there. It is shown at once (the server is still
-    /// asked: its answer takes the tree's place only where it differs) -> the tree, or nil.
+    /// asked: where its answer differs it is offered, not drawn over it) -> the tree, or nil.
     private func showAtHand(
         name: String, state: JSON, scroll: ScreenScrollState, since start: ContinuousClock.Instant, fresh: Bool
     ) async -> PaneTree? {

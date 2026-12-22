@@ -9,6 +9,9 @@ extension Session {
     /// nil where `what` is none of them, or lacks what it needs (it is then said, not done).
     func frameworkEffect(_ what: String, _ args: [BoundArg]) async -> Bool? {
         switch what {
+        case "reload":
+            // what is shown, as it now is (facts#8d71877c)
+            return await reload()
         case "copy-link":
             // the address shown, at that place on the page
             if let id = args.first?.text {
