@@ -394,6 +394,33 @@
     (is (nil? (loop/executed table rows ["inspect" "x"] {})) "no route is for it")
     (is (nil? (loop/executed table rows ["show-page"] {})) "an argument missing")))
 
+(deftest every-screen-has-its-address-and-the-address-its-screen
+  ;; facts#65006850: UIs, then Tickets, marked UIs — the screen reached by a link was
+  ;; shown at the address any UI has, not at its own
+  (let [table {"commands" {"show-page" {"args" [["page" "any"]]}
+                           "show-ui"   {"args" [["name" "any"]]}
+                           "show-home" {"args" []}
+                           "show-annotation" {"args" [["id" "any"]]}}}
+        rows  [["/" "show-home"] ["/graph" "show-ui" {:name "graph"}] ["/ui" "show-ui" {:name ""}]
+               ["/ui/{name*}" "show-ui"] ["/ann:{id}" "show-annotation"]
+               ["/m/ingest" "show-ui" {:name "ingest"}] ["/m/tickets" "show-ui" {:name "tickets"}]
+               ["/{page*}" "show-page"]]
+        app   (fn [[command page]]
+                (case command
+                  "show-home" {"part" "index"}
+                  "show-page" {"ref" page "part" "page"}
+                  "show-annotation" {"part" "page"}
+                  nil))]
+    (testing "for each route: the command its address runs is shown at that address, and what is shown there is called by it"
+      (doseq [address ["/" "/graph" "/ui" "/ui/browse" "/ann:x" "/m/ingest" "/m/tickets" "/usury"]]
+        (let [command (loop/address table rows address)]
+          (is (some? command) address)
+          (is (= address (get (loop/executed table rows command {}) "path")) address)
+          (is (seq (loop/current table rows address app)) address))))
+    (testing "the tickets UI, reached from the list of UIs, is at /m/tickets, and marks Tickets first"
+      (is (= "/m/tickets" (get (loop/executed table rows ["show-ui" "tickets"] {}) "path")))
+      (is (= "route:tickets" (ffirst (loop/current table rows "/m/tickets" app)))))))
+
 ;; What can be done inside a view is the view's: a presentation of a pane says the
 ;; views it is drawn inside ("views"), and a gesture on it is resolved against their
 ;; translators over the document's, over the frame's.
