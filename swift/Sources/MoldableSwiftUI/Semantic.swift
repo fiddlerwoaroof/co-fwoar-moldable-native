@@ -9,8 +9,6 @@ import SwiftUI
 extension FrameManager {
     func registerSemanticPanes() {
         register("actions") { p, c in AnyView(ActionsPane(pane: p, ctx: c)) }
-        // an object's moves are a group of actions too
-        register("moves") { p, c in AnyView(ActionsPane(pane: p, ctx: c)) }
         register("summary") { p, c in AnyView(SummaryPane(pane: p, ctx: c)) }
         register("together") { p, c in AnyView(TogetherPane(pane: p, ctx: c)) }
         register("list-detail") { p, c in AnyView(ListDetailPane(pane: p, ctx: c)) }
@@ -253,16 +251,44 @@ enum DetailLevelStep: Equatable {
 }
 
 /// Values asked for together, one after another, at a width a form is read at.
+/// Values asked for together, drawn as both platforms draw a form's section: one grouped
+/// box, a row for each value with a separator between, and the form's actions — a group of
+/// them among its parts — at its foot, below the box. Not SwiftUI's `Form`, which scrolls of
+/// itself (a page scrolls already) and draws its rows as a list.
 struct FormPane: View {
     let pane: JSON
     let ctx: PaneContext
     @ScaledMetric(relativeTo: .body) private var em: CGFloat = 16
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
+        let parts = FormLayout(pane: pane)
+        VStack(alignment: .leading, spacing: 10) {
+            if !parts.rows.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(parts.rows.enumerated()), id: \.offset) { i, row in
+                        if i > 0 { Divider() }
+                        ctx.draw(row)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 9)
+                            .padding(.horizontal, 12)
+                    }
+                }
+                .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            ForEach(Array(parts.actions.enumerated()), id: \.offset) { _, actions in ctx.draw(actions) }
         }
         .frame(maxWidth: 36 * em, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(pane["label"]?.string ?? "")
+    }
+}
+
+/// A form's parts as a section draws them (portable, so the Mac's tests hold it): the values
+/// asked for, a row each, and the groups of actions that act on them, at the foot.
+struct FormLayout {
+    let rows: [JSON]
+    let actions: [JSON]
+    init(pane: JSON) {
+        rows = pane.children.filter { $0.tag != "actions" }
+        actions = pane.children.filter { $0.tag == "actions" }
     }
 }
