@@ -98,6 +98,73 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(LinksPane.activeAddress(in: linksPane, session: s), "/index")
     }
 
+    /// UIs, then Tickets (facts#65006850): the screen a link or a command from the list of
+    /// UIs brings is shown at its own address — the route table read from command to
+    /// address takes the row that fixes the most, `/m/tickets`, not the first that fits,
+    /// `/ui/{name*}` — so the sidebar marks Tickets, and Back and Forward mark what they
+    /// bring, all from the session's address.
+    func testTheSidebarMarksTheScreenALinkBroughtAndWhatBackBrings() async throws {
+        let s = try await routedSession()
+        // (each UI is drawn by one document of the fixtures': what is at stake is the address)
+        s.handle("show-ui") { s, _ in
+            await s.show("live")
+            return true
+        }
+        await s.show("live")
+        let m = FrameManager.standard()
+        let aside: JSON = [
+            "tag": "sidebar",
+            "children": [
+                [
+                    "tag": "links", "follows": "route/current",
+                    "props": [
+                        "items": [
+                            ["UIs", "/ui", "route:ui"], ["Ingest", "/m/ingest", "route:ingest"],
+                            ["Tickets", "/m/tickets", "route:tickets"],
+                        ]
+                    ],
+                ]
+            ],
+        ]
+        let frame = """
+            {:ui/title "Frame"
+             :ui/layout [:stack {}
+                         [:router {:as :route
+                                   :routes [["/ui" "show-ui" {:name ""}]
+                                            ["/ui/{name*}" "show-ui"]
+                                            ["/m/ingest" "show-ui" {:name "ingest"}]
+                                            ["/m/tickets" "show-ui" {:name "tickets"}]
+                                            ["/{page*}" "show-page"]]}]]}
+            """
+        s.frame = frame
+        s.frameTree = try await s.room.ask { try $0.panes(source: frame) }
+        await s.settled()
+        func marked() -> String? { FrameParts.shownAddress(in: aside, session: s, manager: m) }
+
+        await s.follow("/ui")
+        XCTAssertEqual(marked(), "/ui")
+        await s.run(["show-ui", .value("tickets")])
+        await s.settled()
+        XCTAssertEqual(s.address, "/m/tickets", "the screen is shown at its own address")
+        XCTAssertEqual(s.followed("route/current").first, "route:tickets")
+        XCTAssertEqual(marked(), "/m/tickets", "the sidebar marks Tickets, not UIs")
+        XCTAssertEqual(s.backList, ["/ui"])
+
+        await s.goBack()
+        XCTAssertEqual(s.address, "/ui")
+        XCTAssertEqual(marked(), "/ui", "Back marks what it brings")
+        await s.goForward()
+        XCTAssertEqual(s.address, "/m/tickets")
+        XCTAssertEqual(marked(), "/m/tickets", "and so does Forward")
+
+        await s.run(["show-ui", .value("browse")])
+        await s.settled()
+        XCTAssertEqual(s.address, "/ui/browse", "a UI with no address of its own is at the one every UI has")
+        XCTAssertEqual(marked(), "/ui")
+        await s.goBack()
+        XCTAssertEqual(marked(), "/m/tickets")
+    }
+
     /// The other live sources the framework has: the heading being read (a
     /// `:scroll-observer`'s `:reading`) and the commands that take a place in a toolbar
     /// (a `:commands`' `:toolbar`), each asked of the pane that says the name.

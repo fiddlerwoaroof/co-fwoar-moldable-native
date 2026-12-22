@@ -180,9 +180,9 @@ extension Session {
             let currentPath = String(address.prefix { $0 != "?" && $0 != "#" })
             let (shown, state, frame) = (d.name, d.state, frame)
             let query: String? = try? await room.ask { core in
+                // what the address shows is the route table's to say, nothing else's
                 let shows =
-                    currentPath == "/ui/\(shown)"
-                    || (frame.flatMap { try? core.address(table: table, frame: $0, path: currentPath) }
+                    (frame.flatMap { try? core.address(table: table, frame: $0, path: currentPath) }
                         // (the address of no UI in particular shows the document that lists them)
                         .flatMap { try? core.document(shownBy: $0) }) == shown
                 return shows ? try core.stateQuery(state) : nil
