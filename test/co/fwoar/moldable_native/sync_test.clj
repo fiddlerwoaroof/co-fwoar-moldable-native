@@ -68,3 +68,20 @@
     (testing "what it asks first"
       (is (= {"path" "/api/sync" "query" {"chunking" merkle/chunking "root" (:root (:tree was)) "meta" (:meta-hash was) "commit" "c1"}}
              (get (in-the-core was now []) "ask"))))))
+
+(defn recorded
+  "What the Swift tests catch a copy up from (Fixtures/sync.json): the copy and its
+  version, the server's answers to it by the fast path and by a walk (each with the mark
+  it says), every node of the server's tree, and the root the copy must come to."
+  []
+  (let [was (served (graph 300) "c1")
+        now (served (changed (graph 300)) "c2")
+        version (sync/mark (:root (:tree was)) (:meta-hash was) "c1")
+        asked {:root (:root (:tree was)) :meta (:meta-hash was) :chunking merkle/chunking}]
+    {"copy"       (json/write-str (sync/snapshot-data was))
+     "version"    version
+     "difference" (:body (sync/answer now [(:tree was)] asked))
+     "walk"       (:body (sync/answer now [] asked))
+     "mark"       (sync/mark (:root (:tree now)) (:meta-hash now) "c2")
+     "nodes"      (into (sorted-map) (for [[h n] (:nodes (:tree now))] [h (merkle/node-data n)]))
+     "root"       (:root (:tree now))}))

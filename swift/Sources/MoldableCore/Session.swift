@@ -41,6 +41,8 @@ public final class Session {
     /// core takes it up when it is first asked something of it.
     public internal(set) var hasGraph = false
     @ObservationIgnored var takingUp: Task<Void, Never>?
+    /// The copy's graph being brought to the server's (`caughtUp`): one at a time.
+    @ObservationIgnored var catchingUp: Task<CaughtUp?, Error>?
     /// Told each tree the server sends (a UI's name, its tree): where an application
     /// keeps what came with it (`PaneTree.extras`), to draw it again offline.
     @ObservationIgnored public var received: (@Sendable (String, PaneTree) -> Void)?

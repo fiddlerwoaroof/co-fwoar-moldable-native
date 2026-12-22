@@ -14,13 +14,13 @@ const core = globalThis.moldableCore;
 const { snapshot, version, first, nodes } = JSON.parse(fs.readFileSync(inputs, "utf8"));
 core.load(JSON.stringify(snapshot));
 const ask = JSON.parse(core.syncAsk(version));
-let said = JSON.parse(core.syncTake(JSON.stringify(first)));
+let said = JSON.parse(core.syncTake(JSON.stringify(first), version));
 let rounds = 0;
 while (said.ask && rounds < 20) {
   const { root, want } = said.ask.body;
   const sent = {};
   for (const h of want) if (nodes[h]) sent[h] = nodes[h];
-  said = JSON.parse(core.syncTake(JSON.stringify({ root, nodes: sent })));
+  said = JSON.parse(core.syncTake(JSON.stringify({ root, nodes: sent }), version));
   rounds++;
 }
 process.stdout.write(JSON.stringify({ ask, rounds, said, snapshot: said.done ? core.syncSnapshot() : null }));

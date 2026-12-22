@@ -88,10 +88,11 @@
   string:
 
     syncAsk(version)                               what the copy asks the server first
-    syncTake(answer)                               an answer taken over the graph loaded:
+    syncTake(answer, version)                      an answer taken over the graph loaded:
                                                    {done}, {same}, {ask} (a walk's next
                                                    request) or {whole}
     syncSnapshot()                                 the graph loaded, as a snapshot's text
+    syncRoot()                                     the root of the tree of its facts
 
   What an object is, this does not say: an application's core is a namespace that
   tells the framework (co.fwoar.moldable.graph/adapt!), may `configure!` what its
@@ -116,6 +117,7 @@
             [co.fwoar.moldable.files]
             [co.fwoar.moldable.layout]
             [co.fwoar.moldable.kept :as kept]
+            [co.fwoar.moldable.merkle :as merkle]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.snapshot :as sent]
             [co.fwoar.moldable.sync :as sync]
@@ -586,17 +588,20 @@
 
 (defn ^:export sync-take
   "An answer of the server's to the copy (its JSON text: GET /api/sync's, or POST
-  /api/sync-nodes's) taken over the graph loaded -> a JSON string, one of
+  /api/sync-nodes's) taken over the graph loaded, whose version is `version` (a
+  difference from another copy is not laid over it) -> a JSON string, one of
   {\"done\" {\"version\"}} — the graph loaded is now the server's, its version that
   mark; {\"same\" {\"version\"}}; {\"ask\" {\"method\" \"path\" \"body\"}}, the next
   request of a walk; {\"whole\" why}, the copy cannot follow and asks for the whole.
   What a walk has been sent is kept here between its steps, and the tree of the copy once
   it is made (co.fwoar.moldable.sync/take-answer)."
-  [answer]
+  [answer version]
   (let [{:keys [snapshot tree walking]} @loaded
         said (if (nil? snapshot)
                {:whole "no graph is loaded"}
-               (sync/take-answer {:snapshot snapshot :mine tree :walking walking} (in answer)))]
+               (sync/take-answer {:snapshot snapshot :mine tree :walking walking
+                                  :version (when (string? version) version)}
+                                 (in answer)))]
     (cond
       (:ask said)
       (do (swap! loaded assoc :walking (:walking said) :tree (:mine (:walking said)))
@@ -606,6 +611,15 @@
           (out {"done" {"version" (:mark said)}}))
       (:same said) (do (swap! loaded assoc :walking nil) (out {"same" {"version" (:mark said)}}))
       :else (do (swap! loaded assoc :walking nil) (out {"whole" (:whole said)})))))
+
+(defn ^:export sync-root
+  "The root of the tree of the facts of the graph loaded (co.fwoar.moldable.merkle), made
+  here where it was not: what the copy holds, said in one hash. Null with no graph."
+  []
+  (when-let [s (:snapshot @loaded)]
+    (let [t (or (:tree @loaded) (merkle/tree (:db s)))]
+      (swap! loaded assoc :tree t)
+      (:root t))))
 
 (defn ^:export sync-snapshot
   "The graph loaded, as the server writes a snapshot (GET /graph.json's JSON text): what
@@ -882,6 +896,7 @@
              :syncAsk      sync-ask
              :syncTake     sync-take
              :syncSnapshot sync-snapshot
+             :syncRoot     sync-root
              :named        named
              :prepareSheet prepare-sheet
              :give         give
