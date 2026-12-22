@@ -351,8 +351,9 @@
       (is (= [["route:ingest" "ui" nil] ["ui:ingest" "ui" nil] ["route:ui" "ui" nil]]
              (loop/current table rows "/m/ingest" app))
           "a UI at an address of its own: the route, then the UI, then the part")
-      (is (= [["ui:ingest" "ui" nil] ["route:ui" "ui" nil]] (loop/current table rows "/ui/ingest" app))
-          "the same UI at the address every UI has is of the UIs' part alone")
+      (is (= [["route:ingest" "ui" nil] ["ui:ingest" "ui" nil] ["route:ui" "ui" nil]] (loop/current table rows "/ui/ingest" app))
+          "the same UI at the address every UI has shows the same screen, and is called by its row first: the most specific row of what the address runs (facts#71a7880d, facts#e641ca8b)")
+      (is (= ["show-ui" "ingest"] (loop/address table rows "/ui/ingest")) "and runs what it always ran")
       (is (= [["route:index" "index" "index.md"]] (loop/current table rows "/" app))
           "the root has no segment to be called by: what the application says, and no more")
       (is (= [] (loop/current table rows "/")) "and nothing, where no application says"))
@@ -372,6 +373,7 @@
           "a route called what its part is: one row")
       (is (= "route:ingest" (routes/own (routes/compile-routes rows) "/m/ingest")))
       (is (nil? (routes/own (routes/compile-routes rows) "/ui/browse")) "a pattern that catches something")
+      (is (= "route:ingest" (routes/own (routes/compile-routes rows) "/ui/ingest")) "what the address runs is shown at /m/ingest")
       (is (nil? (routes/own (routes/compile-routes rows) "/")) "no segment to be called by")
       (is (nil? (routes/own (routes/compile-routes rows) "/usury")))
       (is (= [] (routes/current-rows {}))))))
@@ -419,7 +421,11 @@
           (is (seq (loop/current table rows address app)) address))))
     (testing "the tickets UI, reached from the list of UIs, is at /m/tickets, and marks Tickets first"
       (is (= "/m/tickets" (get (loop/executed table rows ["show-ui" "tickets"] {}) "path")))
-      (is (= "route:tickets" (ffirst (loop/current table rows "/m/tickets" app)))))))
+      (is (= "route:tickets" (ffirst (loop/current table rows "/m/tickets" app)))))
+    (testing "a typed or old /ui/tickets shows Tickets and marks Tickets: the least surprising route (facts#71a7880d, facts#e641ca8b)"
+      (is (= ["show-ui" "tickets"] (loop/address table rows "/ui/tickets")))
+      (is (= [["route:tickets" "ui" nil] ["ui:tickets" "ui" nil] ["route:ui" "ui" nil]]
+             (loop/current table rows "/ui/tickets" app))))))
 
 ;; What can be done inside a view is the view's: a presentation of a pane says the
 ;; views it is drawn inside ("views"), and a gesture on it is resolved against their
