@@ -10,6 +10,7 @@ public final class Can {
     public fileprivate(set) var disabled: Set<String> = []
     public fileprivate(set) var withheld: [String: String] = [:]
     public fileprivate(set) var keys: [String: String] = [:]
+    public fileprivate(set) var choices: [String: Choices] = [:]
     public fileprivate(set) var toolbar: [[JSON]]?
     public fileprivate(set) var current: [[JSON]] = []
     fileprivate(set) var answers: [JSON: Interaction.Answer] = [:]
@@ -24,6 +25,7 @@ public final class Can {
         if disabled != next.disabled { disabled = next.disabled }
         if withheld != next.withheld { withheld = next.withheld }
         if keys != next.keys { keys = next.keys }
+        if choices != next.choices { choices = next.choices }
         if toolbar != next.toolbar { toolbar = next.toolbar }
         if current != next.current { current = next.current }
         if answers != next.answers { answers = next.answers }
@@ -229,6 +231,17 @@ extension Session {
         guard let name = command(forKey: key) else { return false }
         Task { await run([.string(name)]) }
         return true
+    }
+
+    /// What the command called `name` offers where the toolbar presents it as "choices"
+    /// (`Core.choices`): the values its argument may take and the one it stands at, or nil
+    /// where it offers none — it is then a button, and asks in its sheet.
+    public func choices(_ name: String) -> Choices? { can.choices[name] }
+
+    /// Run the command called `name` with `value` as its one argument: what choosing one of
+    /// its `choices` does.
+    public func choose(_ name: String, _ value: String) {
+        Task { await run([.string(name), .string(value)]) }
     }
 
     /// Whether the command called `name` may be run now (`disabledCommands`).

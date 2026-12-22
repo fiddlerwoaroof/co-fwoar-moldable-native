@@ -96,6 +96,10 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
     /// "toggle"): drawn only where it applies, its twin standing in its place.
     public var isToggle: Bool { toolbarView == "toggle" }
 
+    /// Whether it is drawn in a toolbar as a menu of the values its one argument may take
+    /// (its toolbar view "choices"): what the core says it offers (`Session.choices`).
+    public var isChoices: Bool { toolbarView == "choices" }
+
     /// Title formatted with a trailing ellipsis when `asks` is true.
     public var menuTitle: String {
         asks && !title.hasSuffix("…") ? title + "…" : title
@@ -208,6 +212,32 @@ extension Session {
         toolbarCommands.filter { cmd in
             !without.contains { $0 == cmd.toolbar } && !(cmd.isToggle && !enabled(cmd.name))
         }
+    }
+
+    /// A command of the toolbar as a bar's item (`id` its identifier there), in the view it
+    /// names for the toolbar: "choices", a pull-down menu of the values its argument may
+    /// take, the one it stands at checked and named as the menu's title (`choices(_:)`),
+    /// each chosen running it with that value; any other, a button that runs it. Disabled
+    /// where it does not apply, saying what would enable it (`withheld`: facts#80164612).
+    public func barItem(_ cmd: TableCommand, id: String, placement: BarItem.Placement = .primary) -> BarItem {
+        let name = cmd.name
+        let on = enabled(name)
+        let help = on ? cmd.title : (withheld(name) ?? cmd.title)
+        if cmd.isChoices, let offered = choices(name) {
+            let entries: [BarMenuEntry] = offered.options.map { option in
+                .button(title: option.text, systemImage: option.value == offered.value ? "checkmark" : nil) { [weak self] in
+                    self?.choose(name, option.value)
+                }
+            }
+            let held = offered.options.first { $0.value == offered.value }?.text
+            return .menu(
+                id: id, title: held ?? cmd.shortTitle, systemImage: cmd.symbol ?? "list.bullet", help: help,
+                placement: placement, enabled: on, items: entries)
+        }
+        return .button(
+            id: id, title: cmd.title, systemImage: cmd.symbol ?? "circle", help: help, placement: placement,
+            enabled: on, key: cmd.toolbarShortcut
+        ) { [weak self] in Task { await self?.run([.string(name)]) } }
     }
 }
 

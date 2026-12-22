@@ -180,6 +180,40 @@
   ([table tested] (interact/bare-keys (env table tested)))
   ([table tested state] (interact/bare-keys (assoc (env table tested) :state state))))
 
+(defn choice-of
+  "What a view that :edits a kind of value offers as a menu, from its pane tree
+  (co.fwoar.moldable.ui/edit-panes) -> {\"options\" [{\"value\" \"text\"} ...]
+  \"value\" the one held}: those of the first option pane in it. Nil where it has
+  none, or one with no options — a field that completes, for more than a menu holds:
+  what is chosen there is asked in a sheet. A toolbar's \"choices\" view is drawn of
+  it (co.fwoar.moldable.command-views): a menu of the values its command's argument
+  may take."
+  [tree]
+  (letfn [(walk [x]
+            (cond (map? x)        (let [g (get x "gadget")]
+                                    (if (and (map? g) (= "option-pane" (get g "class")) (seq (get g "options")))
+                                      g
+                                      (some walk (vals (dissoc x "table")))))
+                  (sequential? x) (some walk x)
+                  :else           nil))]
+    (when-let [g (walk tree)]
+      (cond-> {"options" (vec (for [o (get g "options")] {"value" (str (get o "value")) "text" (str (get o "text"))}))}
+        (some? (get g "value")) (assoc "value" (str (get g "value")))))))
+
+(defn choosing
+  "The commands of `table` a toolbar presents as \"choices\" (`:views {:toolbar
+  \"choices\"}`), each with what its one argument is ([name kind]: `[name :any
+  kind]`) and the value it stands at — what the state's slot of the argument's name
+  holds — -> [[command kind value] ...], by name: what a port asks the view that
+  :edits each kind for (`choice-of`)."
+  [table state]
+  (vec (for [[n cmd] (sort-by (comp str key) (get table "commands"))
+             :when (and (map? cmd) (= "choices" (get-in cmd ["views" "toolbar"])))
+             :let [[arg _ kind] (first (get cmd "args"))]
+             :when (and (= 1 (count (get cmd "args"))) (string? kind) (seq kind))]
+         [(str n) kind (let [v (get state (str arg))]
+                         (some-> (if (map? v) (or (get v "object") (get v "value")) v) str not-empty))])))
+
 (defn withheld
   "Why each command may not be run now, by name: said where it is drawn disabled, as a
   menu's entry is, and when it is run all the same. Given the table alone, those this

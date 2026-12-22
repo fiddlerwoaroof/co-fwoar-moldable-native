@@ -394,6 +394,15 @@ extension Core {
         (try json("bareKeys", [written(table), tested.serialized, state.serialized]).object ?? [:]).compactMapValues(\.string)
     }
 
+    /// What each command the toolbar presents as "choices" offers, by name
+    /// (`co.fwoar.moldable-native.api/choices`): the menu of the view that :edits its one
+    /// argument's kind, drawn over the graph loaded here, beginning on the value the state's
+    /// slot of the argument's name holds. A command left out is drawn as a button, and asks
+    /// for its value in its sheet.
+    public func choices(table: JSON, state: JSON = [:]) throws -> [String: Choices] {
+        (try json("choices", [written(table), state.serialized]).object ?? [:]).compactMapValues(Choices.init(json:))
+    }
+
     /// Why each command this session was not given the operations for may not be run, by
     /// name (`co.fwoar.moldable-native.loop/withheld`): said where it is drawn disabled.
     /// Given the answers and the state, why each disabled command is: what would enable it.
@@ -565,4 +574,27 @@ extension Core {
 extension Session {
     /// Answer what the core asks of its port (`Core.provide`).
     public func provide(_ name: String, _ answer: @escaping Core.Host) { room.provide(name, answer) }
+}
+
+/// What a command presented as "choices" offers (`Core.choices`): the values its argument
+/// may take, each with what it is called, and the one it stands at.
+public struct Choices: Sendable, Equatable {
+    public struct Option: Sendable, Equatable {
+        public let value: String
+        public let text: String
+    }
+
+    public let options: [Option]
+    /// The value it stands at, where it is one of `options`.
+    public let value: String?
+
+    init?(json: JSON) {
+        let options = (json["options"]?.array ?? []).compactMap { o -> Option? in
+            guard let value = o["value"]?.string else { return nil }
+            return Option(value: value, text: o["text"]?.string ?? value)
+        }
+        guard !options.isEmpty else { return nil }
+        self.options = options
+        self.value = json["value"]?.string.flatMap { v in options.contains { $0.value == v } ? v : nil }
+    }
 }
