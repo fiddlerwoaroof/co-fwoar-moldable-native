@@ -133,9 +133,11 @@ struct RowPane: View {
     static func layout(_ pane: JSON, top: Bool, em: CGFloat = 16) -> RatioRow {
         RatioRow(
             weights: pane["ratio"]?.array.map { $0.compactMap(\.number) },
-            spacing: points(pane["gap"], em: em) ?? 14, top: top,
+            // (the gap the core's row-layout names when the row says none: 1.2rem)
+            spacing: points(pane["gap"], em: em) ?? 1.2 * em, top: top,
             least: points(pane["min"], em: em),
-            distribute: pane["distribute"]?.string.flatMap(RatioRow.Distribute.init(rawValue:)) ?? .start)
+            distribute: pane["distribute"]?.string.flatMap(RatioRow.Distribute.init(rawValue:)) ?? .start,
+            grows: true)
     }
 
     var body: some View {
@@ -202,9 +204,10 @@ struct ViewFigure<Content: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // the query, where there is one (a source still waiting has none yet)
+            // under a disclosure, as the browser's caption has it ("datalog · <source>"):
+            // what the view shows is not followed by the text of how it was found
             if let query = pane["source"]?["query"]?.string, !query.isEmpty, query != "nil" {
-                Text(query).font(.caption2.monospaced()).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.tail)
-                    .selectableText()
+                QueryDisclosure(name: pane["source"]?["name"]?.string, query: query)
             }
         }
         .padding(10)
@@ -224,6 +227,26 @@ struct ViewFigure<Content: View>: View {
             Spacer(minLength: 0)
         }
         .frame(minHeight: headingHeight)
+    }
+}
+
+/// A view's query, folded away under the name of its source until it is asked for.
+struct QueryDisclosure: View {
+    let name: String?
+    let query: String
+    @State private var open = false
+
+    /// What the disclosure is called: the browser's caption.
+    static func caption(_ name: String?) -> String { ["datalog", name].compactMap { $0 }.joined(separator: " · ") }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            Text(query).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .selectableText()
+        } label: {
+            Text(Self.caption(name)).font(.caption2.monospaced()).foregroundStyle(.tertiary)
+        }
     }
 }
 
@@ -280,17 +303,22 @@ struct ListPane: View {
         if items.isEmpty {
             Text("no results").foregroundStyle(.secondary)
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+            VStack(alignment: .leading, spacing: items.contains { $0["pane"] != nil } ? 0 : 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     // an item shown by a view of its type (the list's :view) is that
-                    // view's pane; its note is under it
+                    // view's pane, a row of its own set off from the next (its parts
+                    // close together, so what they say reads as one item's); its note
+                    // is under it
                     if let view = item["pane"] {
+                        if index > 0 { Divider() }
                         VStack(alignment: .leading, spacing: 2) {
                             ctx.draw(view).frame(maxWidth: .infinity, alignment: .leading)
                             if let note = item["note"]?.array {
                                 Text(note.map(\.text).joined(separator: " · ")).foregroundStyle(.secondary).font(.callout)
                             }
                         }
+                        .environment(\.stackSpacing, 3)
+                        .padding(.vertical, 7)
                     } else {
                         HStack(spacing: 6) {
                             Cell(cell: item["item"] ?? .null, ctx: ctx)

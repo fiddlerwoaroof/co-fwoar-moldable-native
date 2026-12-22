@@ -113,6 +113,21 @@ final class TurnsTests: XCTestCase {
         s.clear(Clearing(said: ["clear": ["a/value", "b/value"]], given: [:], typed: typed))
         XCTAssertEqual(s.held("a/value"), "")
         XCTAssertEqual(s.held("b/value"), "since")
+        // only a box text is typed in is emptied: a choice has no empty option — shown
+        // afresh a menu holds what it was drawn holding, done it keeps what was chosen
+        let menu: JSON = ["class": "option-pane", "live": "m/value", "value": "haiku", "options": [["value": "haiku", "text": "Haiku"]]]
+        let box: JSON = ["class": "text-field", "live": "t/value", "value": ""]
+        let drawn = Session.gadgets(in: [
+            ["tag": "stack", "children": [["tag": "menu", "gadget": menu], ["tag": "field", "gadget": box]]]
+        ])
+        XCTAssertEqual(drawn, ["m/value": menu, "t/value": box], "the gadgets drawn, by the name each holds its value under")
+        for outcome in ["shown", "done"] {
+            s.setLive("m/value", "opus")
+            s.setLive("t/value", "typed")
+            s.clear(Clearing(said: ["clear": ["m/value", "t/value"]], given: [:], typed: s.live, outcome: outcome, gadgets: drawn))
+            XCTAssertEqual(s.held("t/value"), "", outcome)
+            XCTAssertEqual(s.held("m/value"), outcome == "shown" ? nil : "opus", outcome)
+        }
         // a sheet made again from what its fields hold keeps what is typed while it is
         await s.run(["note"])
         let reads = try XCTUnwrap(s.asking?.reads)

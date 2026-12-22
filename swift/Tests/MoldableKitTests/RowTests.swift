@@ -69,7 +69,20 @@ final class RowTests: XCTestCase {
         let plain = RowPane.layout(["align": "top", "distribute": "start"], top: true)
         XCTAssertNil(plain.weights)
         XCTAssertNil(plain.least)
-        XCTAssertEqual(plain.spacing, 14)
+        XCTAssertEqual(plain.spacing, 19.2, "the core's gap where the row names none: 1.2rem")
+        XCTAssertTrue(row.grows)
+    }
+
+    /// A `:row` with a least width lays its children out as the web's flex cells: each
+    /// its least, and what is over shared by the shares — so a ticket's head (kind, id,
+    /// its Status menu: [1 1 4], 13rem) never squeezes the kind and id below their least.
+    func testARowsChildrenGrowFromTheirLeastAsTheWebsDo() {
+        let head = RatioRow(weights: [1, 1, 4], spacing: 10, top: true, least: 100, grows: true)
+        XCTAssertEqual(head.widths(380, liking: [0, 0, 0]), [110, 110, 140])
+        XCTAssertEqual(head.widths(250, liking: [0, 0, 0], line: 0..<2), [120, 120])
+        XCTAssertEqual(head.widths(250, liking: [0, 0, 0], line: 2..<3), [250])
+        let semantic = RatioRow(weights: [1, 1, 4], spacing: 10, top: true, least: 100)
+        XCTAssertEqual(semantic.widths(380, liking: [0, 0, 0]), [60, 60, 240], "a combinator shares the whole line")
     }
 
     func testTimelineGraphAndColumnsAdaptToPhoneBoxes() {

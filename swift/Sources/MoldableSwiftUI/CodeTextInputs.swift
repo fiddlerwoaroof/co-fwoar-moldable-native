@@ -132,7 +132,7 @@ private struct CodeUITextField: UIViewRepresentable {
         let field = UITextField()
         field.delegate = context.coordinator
         field.borderStyle = .roundedRect
-        field.placeholder = placeholder
+        field.attributedPlaceholder = Self.prompt(placeholder)
         field.font = .monospacedSystemFont(
             ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
         field.adjustsFontForContentSizeCategory = true
@@ -154,9 +154,20 @@ private struct CodeUITextField: UIViewRepresentable {
     func updateUIView(_ field: UITextField, context: Context) {
         context.coordinator.text = $text
         context.coordinator.onSubmit = onSubmit
-        field.placeholder = placeholder
+        if field.attributedPlaceholder?.string != placeholder { field.attributedPlaceholder = Self.prompt(placeholder) }
         field.accessibilityLabel = accessibilityLabel
         if field.text != text { field.text = text }
+    }
+
+    /// The placeholder as prose, in the system's face (what is typed is code; what the
+    /// field asks for is a sentence, and the monospaced face cut it short on a phone).
+    static func prompt(_ placeholder: String) -> NSAttributedString {
+        NSAttributedString(
+            string: placeholder,
+            attributes: [
+                .font: UIFont.preferredFont(forTextStyle: .callout),
+                .foregroundColor: UIColor.placeholderText,
+            ])
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? {
@@ -248,7 +259,9 @@ public struct CodeTextField: View {
     }
 
     public var body: some View {
-        TextField(placeholder, text: $text)
+        // the placeholder its prompt, its title only said (a form draws a title as a label)
+        TextField(accessibilityLabel, text: $text, prompt: placeholder.isEmpty ? nil : Text(placeholder))
+            .labelsHidden()
             .textFieldStyle(.roundedBorder)
             .font(.callout.monospaced())
             .autocorrectionDisabled(true)

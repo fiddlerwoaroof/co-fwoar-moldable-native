@@ -24,6 +24,10 @@ struct RatioRow: Layout {
     /// The least a child is given side by side, where the row says one.
     var least: CGFloat?
     var distribute: Distribute = .start
+    /// Whether the children of a line grow from their least by their shares (a `:row`'s
+    /// children, as the web's flex cells grow from their basis), rather than share the
+    /// whole line by them (the semantic combinators, laid out this port's own way).
+    var grows = false
 
     private func share(_ i: Int) -> Double {
         let given = weights ?? []
@@ -57,6 +61,11 @@ struct RatioRow: Layout {
         if weights != nil || least != nil {
             let w = line.map(share)
             let sum = w.reduce(0, +)
+            if grows, let least {
+                // each its least, and what is over shared by the shares
+                let over = max(0, room - least * CGFloat(line.count))
+                return w.map { least + over * CGFloat($0 / sum) }
+            }
             return w.map { room * CGFloat($0 / sum) }
         }
         let liked = Array(liking[line])

@@ -50,15 +50,41 @@ public extension Session {
             }
         }
         tree.root.map(walk)
-        return await clearing("shown", clears, given: heldFiles)
+        var clearing = await clearing("shown", clears, given: heldFiles)
+        clearing.gadgets = Self.gadgets(in: [tree.root])
+        return clearing
     }
 
     private func clearing(_ outcome: String, _ clears: [String], given: [String: [HeldFile]]) async -> Clearing {
         let held = given.mapValues { $0.map(\.name) }
         let typed = live
         let said = try? await room.ask { try $0.acceptedClears(outcome: outcome, clears: clears, held: held) }
-        return Clearing(said: said, given: given, typed: typed)
+        return Clearing(said: said, given: given, typed: typed, outcome: outcome)
     }
+
+    /// The gadgets drawn in `roots` that hold a value under a live name, by that name.
+    static func gadgets(in roots: [JSON?]) -> [String: JSON] {
+        var found: [String: JSON] = [:]
+        func walk(_ node: JSON) {
+            switch node {
+            case .array(let items): items.forEach(walk)
+            case .object(let o):
+                if o["class"]?.string != nil, let live = o["live"]?.string, found[live] == nil { found[live] = node }
+                o.values.forEach(walk)
+            default: break
+            }
+        }
+        roots.compactMap { $0 }.forEach(walk)
+        return found
+    }
+
+    /// The gadgets drawn now — what is shown, the sheet asking, the frame — by live name.
+    var drawnGadgets: [String: JSON] { Self.gadgets(in: [tree?.root, asking?.tree?.root, frameTree?.root]) }
+
+    /// What the gadget drawn under a live name was drawn holding (a menu its first or
+    /// remembered choice), where one is drawn: what it gives while nothing was chosen in
+    /// it, as a browser's control gives the value it shows.
+    public func drawnValue(_ live: String) -> String? { drawnGadgets[live]?["value"]?.string }
 
     /// Let go of what every files view holds.
     func forgetHeldFiles() {
@@ -89,12 +115,17 @@ public extension Session {
         let outcome = ran && !refused && asking == nil ? "done" : "not done"
         var clearing = await clearing(outcome, clears, given: given)
         clearing.typed = typed
+        clearing.gadgets = drawnGadgets
         clear(clearing)
     }
 
     /// Do what the core said to clear: let go of the files it names (of those given: what
     /// was chosen since stays), and empty the values of the rest (one a files view holds
     /// files under again is left to say them, and what was typed since it was sent stays).
+    /// Only a box text is typed in is emptied, as the browser empties only a text box: a
+    /// choice (a menu, a switch) has no empty value among its options — shown afresh it
+    /// holds what it was drawn holding again (let go of), and done it keeps what was
+    /// chosen (an ingest's model picker left empty, facts#cfa487f0).
     internal func clear(_ clearing: Clearing) {
         for (live, names) in clearing.said?["release"]?.object ?? [:] {
             let named = Set((names.array ?? []).compactMap(\.string))
@@ -102,7 +133,11 @@ public extension Session {
         }
         for live in (clearing.said?["clear"]?.array ?? []).compactMap(\.string)
         where heldFiles[live] == nil && held(live) == clearing.typed[live] {
-            setLive(live, "")
+            if let kind = clearing.gadgets[live]?["class"]?.string, !Clearing.typedIn.contains(kind) {
+                if clearing.outcome == "shown" { release { $0 == live } }
+            } else {
+                setLive(live, "")
+            }
         }
     }
 
@@ -126,4 +161,12 @@ struct Clearing {
     let said: JSON?
     let given: [String: [HeldFile]]
     var typed: [String: String]
+    /// Why: "shown" (drawn afresh) or "done" (its command was done), or another word.
+    var outcome = ""
+    /// The gadgets drawn where it is cleared, by the live name each holds its value
+    /// under: what kind of control a name is (none known: emptied, as a field is).
+    var gadgets: [String: JSON] = [:]
+
+    /// The gadgets text is typed in: what clearing empties.
+    static let typedIn: Set<String> = ["text-field", "text-area"]
 }
