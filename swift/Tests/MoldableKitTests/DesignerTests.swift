@@ -17,6 +17,10 @@ final class Designed: Transport, @unchecked Sendable {
     var refuses = false
     /// An older server's: its draft is HTML.
     var isOld = false
+    /// The models the server says may be asked, where not the application's.
+    var models: JSON?
+    /// What the session may do, where not what the application's might.
+    var session: JSON?
 
     init(_ inner: Transport) throws {
         self.inner = inner
@@ -29,6 +33,8 @@ final class Designed: Transport, @unchecked Sendable {
     func library() async throws -> [String: String] { try await inner.library() }
 
     func read(_ path: String, _ query: [URLQueryItem]) async throws -> JSON {
+        if path == "/api/models", let models { return models }
+        if path == "/api/session", let session { return session }
         guard let answer = said["reads"]?[path] else { throw HTTPTransport.Refused(status: 404, message: "no such UI") }
         return answer
     }
@@ -392,6 +398,19 @@ final class DesignerWindowTests: XCTestCase {
         }
         await designer.run(["design-select", "0"])
         XCTAssertEqual(designer.pane, "node", "a node selected shows its properties")
+    }
+
+    /// Showing and hiding the properties is the View menu's, as an inspector's is, from the
+    /// command table: the switch's state that applies, with the key a Mac app gives it.
+    func testTheViewMenuHoldsTheCommandTables() async throws {
+        let (controller, _) = try await window()
+        let designer = controller.designer
+        XCTAssertEqual(DesignerCommands.items(of: designer, in: "View").map(\.name), ["designer-hide-properties"])
+        XCTAssertEqual(
+            DesignerCommands.items(of: designer, in: "View").first?.shortcut, KeyboardShortcut("0", modifiers: [.command, .option]))
+        await designer.run(["designer-hide-properties"])
+        XCTAssertEqual(DesignerCommands.items(of: designer, in: "View").map(\.title), ["Show Properties"])
+        XCTAssertTrue(DesignerCommands.items(of: designer, in: "Edit").isEmpty, "Undo and Redo are the Edit menu's own")
     }
 
     func testItAsksAsADocumentDoes() throws {

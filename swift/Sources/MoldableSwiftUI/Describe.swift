@@ -38,18 +38,18 @@ struct Describing: ViewModifier {
 
 // A view or a UI molded — the framework's `design`, an inspector's "design this view", and
 // `design-ui`. On the Mac it is the designer's own window (DesignerWindow.swift), beside what
-// is shown, which is drawn again each time the copy is saved. Where there is no native
-// designer — on iOS, and for a server too old to draw a copy for one — it is the server's
-// own, the web's, in a sheet over what is shown, through the session's transport as the HTML
-// version is, at the address the web's link has; when the sheet closes what is shown is
-// drawn again (`Session.molded`). Either way nothing of it is left: its state, its address,
-// the history stay.
+// is shown, which is drawn again each time the copy is saved; on iOS and iPadOS it covers what
+// is shown (DesignerScreen.swift), which is drawn again when it is left. For a server too old
+// to draw a copy for a port, it is the server's own designer, the web's, in a sheet over what
+// is shown, through the session's transport as the HTML version is, at the address the web's
+// link has. Either way nothing of it is left: its state, its address, the history stay.
 
 struct Molding: ViewModifier {
     let session: Session
     var manager: FrameManager?
-    #if os(macOS)
     @State private var web: MoldedView?
+    #if os(iOS)
+    @State private var designing: Designing?
     #endif
 
     func body(content: Content) -> some View {
@@ -63,11 +63,37 @@ struct Molding: ViewModifier {
                 item: $web, onDismiss: { Task { await session.moldedBeside() } },
                 content: { HTMLVersion(session: session, address: $0.address) })
         #else
-        content.sheet(
-            item: Binding(get: { session.molding }, set: { if $0 == nil { Task { await session.molded() } } })
-        ) { molding in
-            HTMLVersion(session: session, address: molding.address)
-        }
+        content
+            .onChange(of: session.molding, initial: true) {
+                guard designing == nil, let molded = session.takeMolding() else { return }
+                let designer = Designer(molded.address, beside: session)
+                designing = Designing(molded: molded, designer: designer)
+                Task { await designer.open() }
+            }
+            .fullScreenCover(
+                item: $designing, onDismiss: { Task { await session.moldedBeside() } },
+                content: { item in
+                    DesignerScreen(designer: item.designer, manager: manager ?? .standard(), leave: { designing = nil })
+                        .onChange(of: item.designer.isElsewhere) { _, elsewhere in
+                            // (the server's own designer, where it draws no copy for a port)
+                            guard elsewhere else { return }
+                            designing = nil
+                            web = item.molded
+                        }
+                }
+            )
+            .sheet(
+                item: $web, onDismiss: { Task { await session.moldedBeside() } },
+                content: { HTMLVersion(session: session, address: $0.address) })
         #endif
     }
 }
+
+#if os(iOS)
+/// A designer open over what is shown.
+private struct Designing: Identifiable {
+    let molded: MoldedView
+    let designer: Designer
+    var id: String { molded.address }
+}
+#endif

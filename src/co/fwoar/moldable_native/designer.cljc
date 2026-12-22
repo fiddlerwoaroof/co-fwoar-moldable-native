@@ -22,9 +22,16 @@
   ["designer-hide-outline" "designer-show-outline" "designer-close"
    "designer-try" "designer-design" "designer-full" "designer-about"])
 
+(def ^:private in-menus
+  "Where a port's menu bar holds the designer's commands, beside those it has its own items
+  for (Undo and Redo are the Edit menu's, Save the File menu's): showing and hiding the
+  properties is the View menu's, as an inspector's is in a Mac app (facts#5bdaf0e4)."
+  {"designer-hide-properties" {"menu" "View" "keys" "cmd+opt+0"}
+   "designer-show-properties" {"menu" "View" "keys" "cmd+opt+0"}})
+
 (def commands
   "The designer's command table in a port."
-  (apply dissoc copy/commands elsewhere))
+  (merge-with merge (apply dissoc copy/commands elsewhere) in-menus))
 
 (defn opening
   "What is designed at a designer's address (/ui/<name>?design=1&…;
