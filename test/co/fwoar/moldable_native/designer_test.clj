@@ -275,3 +275,11 @@
           still (run off (run off state ["design-select" "0"]) ["design-set-prop" "title" {"value" "T"}])]
       (is (= ["View — no network" true] (map (designer/shown still) ["subtitle" "amiss"])))
       (is (= (get state "source") (get still "source")) "and nothing is lost"))))
+
+(deftest the-menu-bar-holds-what-a-platform-has-no-item-of-its-own-for
+  (testing "showing and hiding the properties is the View menu's, as an inspector's is"
+    (is (= ["View" "View"] (map #(get-in designer/commands [% "menu"]) ["designer-hide-properties" "designer-show-properties"])))
+    (is (= "cmd+opt+0" (get-in designer/commands ["designer-show-properties" "keys"])))
+    (is (= "Show Properties" (get-in designer/commands ["designer-show-properties" "label"])) "the rest is the browser's"))
+  (testing "Undo, Redo and Save are the platform's own items, so the table puts them in no menu"
+    (is (every? #(nil? (get-in designer/commands [% "menu"])) ["designer-undo" "designer-redo" "designer-save"]))))

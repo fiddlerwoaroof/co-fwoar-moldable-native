@@ -412,7 +412,7 @@ private final class UIKitBarBuilder {
             button.primaryAction = nil
             button.menu = makeMenu(title: "", entries: entries)
         case .status, .ask:
-            // (no designer is drawn on iOS: a request to a model has no place in its bar)
+            // (a request to a model is the designer's, whose bar is its own: DesignerScreen)
             button.menu = nil
             button.primaryAction = nil
             button.isEnabled = false

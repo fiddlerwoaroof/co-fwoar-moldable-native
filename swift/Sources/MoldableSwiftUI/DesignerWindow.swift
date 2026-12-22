@@ -82,7 +82,7 @@ final class DesignerWindow: NSWindowController {
         window.subtitle = designer.subtitle
         window.isDocumentEdited = designer.isEdited
         sidebar.apply(outline: designer.shown["outline"]?["gadget"] ?? [:], palette: designer.shown["palette"] ?? [:])
-        bar.update(items: barItems(), hasSidebar: true)
+        bar.update(items: designer.barItems(), hasSidebar: true)
         if inspectorItem.isCollapsed == designer.showsProperties {
             (window.isVisible ? inspectorItem.animator() : inspectorItem).isCollapsed = !designer.showsProperties
         }
@@ -99,54 +99,6 @@ final class DesignerWindow: NSWindowController {
             onElsewhere()
             close()
         }
-    }
-
-    /// The commands of the table in force that take a place in a bar, each presented in
-    /// the view it names for the toolbar (co.fwoar.moldable.command-views): a toggle — one
-    /// of the two states of a switch, Hide Properties and Show Properties — only where it
-    /// applies, its twin standing in its place; the request to a model (design-ask's
-    /// "design-ask") as the box, the model picker and Ask, in the window's toolbar as it
-    /// is in the browser's (facts#f8d3f2e8); every other a button, disabled where it does
-    /// not apply, saying why (facts#80164612).
-    private func barItems() -> [BarItem] {
-        designer.session.toolbarCommands.compactMap { command in
-            let enabled = designer.enabled(command.name)
-            if command.isToggle, !enabled { return nil }
-            if command.toolbarView == "design-ask" { return askItem(command) }
-            return .button(
-                id: command.name, title: command.title, systemImage: command.symbol ?? "circle",
-                help: enabled ? nil : whyNot(command.name), enabled: enabled
-            ) { [weak designer] in Task { await designer?.run([.string(command.name)]) } }
-        }
-    }
-
-    /// What would make a command apply: the operation the session lacks, else its hint.
-    private func whyNot(_ name: String) -> String? {
-        designer.session.withheld(name) ?? designer.session.commandTable?["commands"]?[name]?["hint"]?.string
-    }
-
-    /// The request to a model, as the designer says it may be made (its "ask"): sent, it
-    /// runs the command with what was typed and the model chosen.
-    private func askItem(_ command: TableCommand) -> BarItem {
-        let ask = designer.shown["ask"] ?? [:]
-        let models = (ask["models"]?.array ?? []).compactMap { m -> BarAsk.Model? in
-            guard let id = m["id"]?.string else { return nil }
-            return BarAsk.Model(id: id, label: m["label"]?.string ?? id)
-        }
-        let can = ask["can"]?.bool == true && !models.isEmpty
-        let spec = BarAsk(
-            placeholder: "Ask for a change (about the selected component)",
-            models: models,
-            chosen: ask["default"]?.string,
-            sending: ask["asking"]?.bool == true,
-            refusal: can ? nil : "This session may not ask a model (the 'ask' operation), or the server offers none."
-        ) { [weak designer] request, model in
-            Task { await designer?.run([.string(command.name), .string(request), .string(model)]) }
-        }
-        return BarItem(
-            id: command.name, title: command.title, systemImage: command.symbol ?? "sparkles",
-            help: spec.refusal, enabled: can, role: .ask(spec)
-        )
     }
 }
 
@@ -386,15 +338,36 @@ public final class MoldableAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// File > Save, for the designer in front.
+/// The designer in front's items of the menu bar: File > Save, and what its command table
+/// puts in the View menu (Show and Hide Properties, as an inspector is shown and hidden). Of a
+/// switch that is two commands, the one that applies is the item; another that does not
+/// apply is disabled, and says why.
 struct DesignerCommands: Commands {
     var body: some Commands {
+        let front = Designers.shared.front
         CommandGroup(before: .saveItem) {
-            let front = Designers.shared.front
             Button("Save") { Task { _ = await front?.save() } }
                 .keyboardShortcut("s")
                 .disabled(front?.enabled("designer-save") != true)
         }
+        CommandGroup(after: .sidebar) {
+            if let front {
+                ForEach(DesignerCommands.items(of: front, in: "View")) { c in
+                    Button(c.menuTitle) { Task { await front.run([.string(c.name)]) } }
+                        .keyboardShortcut(c.shortcut)
+                        .disabled(!front.enabled(c.name))
+                        .help(front.enabled(c.name) ? "" : front.whyNot(c.name) ?? "")
+                }
+            }
+        }
+    }
+
+    /// The commands of a designer's table in a menu, as drawn there: a toggle only where it
+    /// applies, its twin standing in its place.
+    @MainActor
+    static func items(of designer: Designer, in menu: String) -> [TableCommand] {
+        (TableCommand.menus(in: designer.session.commandTable).first { $0.menu == menu }?.items ?? [])
+            .filter { !$0.isToggle || designer.enabled($0.name) }
     }
 }
 #endif
