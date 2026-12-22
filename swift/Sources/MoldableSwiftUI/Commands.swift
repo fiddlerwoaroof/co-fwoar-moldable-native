@@ -8,6 +8,13 @@ import SwiftUI
 // through the session like any other command, and asks for what it lacks. One that
 // is not enabled now (`Session.enabled`: the command says when it applies) is drawn
 // disabled in the menu bar; an application's toolbar does the same with its items.
+//
+// A command is a presentation type: what stands for it is drawn in the view it names
+// for the place (`:views`, co.fwoar.moldable.command-views) — in a menu "item" (its title
+// and symbol) or "plain" (its title alone); in a toolbar "button", "icon", "segment",
+// "toggle" (drawn only where it applies: its twin stands in its place), or a view of
+// its own that a port draws natively where it has one (the designer's "design-ask")
+// and as a button where it has none.
 
 extension FocusedValues {
     /// The session of the window in front: what the menu bar's commands run in.
@@ -26,6 +33,10 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
     public let symbol: String?
     public let keys: String?
     public let order: Double
+    /// The view it is presented in in a toolbar ("button" where it names none).
+    public let toolbarView: String
+    /// The view it is presented in in a menu ("item" where it names none).
+    public let menuView: String
     /// Whether it asks for arguments or opens a sheet (its menu item title then ends in `…`).
     public let asks: Bool
     public var id: String { name }
@@ -40,7 +51,9 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
         symbol: String? = nil,
         keys: String? = nil,
         order: Double = 50,
-        asks: Bool = false
+        asks: Bool = false,
+        toolbarView: String = "button",
+        menuView: String = "item"
     ) {
         self.name = name
         self.title = title
@@ -52,6 +65,8 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
         self.keys = keys
         self.order = order
         self.asks = asks
+        self.toolbarView = toolbarView
+        self.menuView = menuView
     }
 
     init?(name: String, json c: JSON) {
@@ -71,9 +86,15 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
             // (of several chords the first: another is for a browser that keeps the first)
             keys: c["keys"]?.string ?? c["keys"]?.array?.first?.string ?? c["key"]?.string,
             order: c["order"]?.number ?? 50,
-            asks: !(c["args"]?.array ?? []).isEmpty || c["sheet"]?.bool == true
+            asks: !(c["args"]?.array ?? []).isEmpty || c["sheet"]?.bool == true,
+            toolbarView: c["views"]?["toolbar"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? "button",
+            menuView: c["views"]?["menu"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? "item"
         )
     }
+
+    /// Whether it is one state of a switch that is two commands (its toolbar view
+    /// "toggle"): drawn only where it applies, its twin standing in its place.
+    public var isToggle: Bool { toolbarView == "toggle" }
 
     /// Title formatted with a trailing ellipsis when `asks` is true.
     public var menuTitle: String {
@@ -110,7 +131,8 @@ public struct TableCommand: Identifiable, Equatable, Sendable {
             }
             let label = row.count > 2 ? row[2].string : nil
             let symbol = row.count > 4 ? row[4].string.flatMap { $0.isEmpty ? nil : $0 } : nil
-            return TableCommand(name: name, title: label ?? name, toolbar: group, symbol: symbol)
+            let view = row.count > 8 ? row[8].string.flatMap { $0.isEmpty ? nil : $0 } : nil
+            return TableCommand(name: name, title: label ?? name, toolbar: group, symbol: symbol, toolbarView: view ?? "button")
         }
     }
 
@@ -179,8 +201,13 @@ extension Session {
     /// The commands a bar holds that leaves out the groups `without` (those the
     /// application places elsewhere), in a bar's order (as
     /// the browser's bar keeps them: `co.fwoar.moldable.toolbar/kept`).
+    /// A toggle that does not apply is not among them: its twin stands in its place (as the
+    /// browser's command loop hides it: `co.fwoar.moldable.interact/hidden`); every other
+    /// is, drawn disabled where it does not apply.
     public func barCommands(without: [String] = []) -> [TableCommand] {
-        toolbarCommands.filter { cmd in !without.contains { $0 == cmd.toolbar } }
+        toolbarCommands.filter { cmd in
+            !without.contains { $0 == cmd.toolbar } && !(cmd.isToggle && !enabled(cmd.name))
+        }
     }
 }
 
@@ -210,7 +237,8 @@ public struct MoldableCommands: Commands {
             ForEach(menus[i].items) { c in
                 let run = { _ = Task { await session.run([.string(c.name)]) } }
                 Group {
-                    if let symbol = c.symbol {
+                    // (presented in the view it names for a menu: "plain", its title alone)
+                    if let symbol = c.symbol, c.menuView != "plain" {
                         Button(c.menuTitle, systemImage: symbol, action: run)
                     } else {
                         Button(c.menuTitle, action: run)

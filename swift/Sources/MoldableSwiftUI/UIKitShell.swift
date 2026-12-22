@@ -389,7 +389,8 @@ private final class UIKitBarBuilder {
         case .menu(let entries):
             button.primaryAction = nil
             button.menu = makeMenu(title: "", entries: entries)
-        case .status:
+        case .status, .ask:
+            // (no designer is drawn on iOS: a request to a model has no place in its bar)
             button.menu = nil
             button.primaryAction = nil
             button.isEnabled = false

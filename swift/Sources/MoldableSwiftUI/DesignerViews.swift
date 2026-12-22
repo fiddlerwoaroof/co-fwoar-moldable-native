@@ -103,6 +103,9 @@ struct DesignerCanvas: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let proposal = designer.shown["proposal"], proposal != .null {
+                proposed(proposal)
+            }
             if let tree = designer.session.tree, let root = tree.root {
                 ScrollViewReader { scroll in
                     ScrollView {
@@ -135,6 +138,29 @@ struct DesignerCanvas: View {
             }
         }
         .background(.background)
+    }
+
+    /// A model's answer to the request in the bar, not yet taken: what it is, and Accept
+    /// or Discard (design-accept, design-discard).
+    private func proposed(_ proposal: JSON) -> some View {
+        let model = proposal["model"]?.string ?? ""
+        let count = Int(proposal["count"]?.number ?? 0)
+        let problems = Int(proposal["problems"]?.number ?? 0)
+        let what =
+            "Proposed\(model.isEmpty ? "" : " by \(model)") — \(count) command\(count == 1 ? "" : "s")"
+            + (problems > 0 ? ", leaving \(problems) problem\(problems == 1 ? "" : "s")" : "")
+            + ". Accept it to make the change; the canvas then shows it."
+        return VStack(spacing: 0) {
+            HStack {
+                Text(what).lineLimit(2)
+                Spacer()
+                Button("Discard") { Task { await designer.run([.string("design-discard")]) } }
+                Button("Accept") { Task { await designer.run([.string("design-accept")]) } }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .font(.callout).padding(10)
+            Divider()
+        }
     }
 
     private func said(@ViewBuilder _ content: () -> some View) -> some View {
