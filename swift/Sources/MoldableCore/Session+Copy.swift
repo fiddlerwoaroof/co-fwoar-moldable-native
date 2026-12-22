@@ -87,7 +87,8 @@ extension Session {
         } catch { notice = "The offline copy couldn't be read. \(plainly(error))" }
     }
 
-    /// Copy what it takes to read without the server: the graph, the components,
+    /// Copy what it takes to read without the server: the graph (by difference from the
+    /// copy kept, where the server speaks it: `caughtUp`), the components,
     /// the listing, and every UI's source. -> how many UIs were kept. `quietly`: asked
     /// for behind what is shown (a drawing from the copy was not the server's), so
     /// nothing is said of it, done or failed.
@@ -95,16 +96,21 @@ extension Session {
     public func sync(quietly: Bool = false) async -> Int {
         guard let cache else { return 0 }
         do {
-            // asked for by the version kept: unchanged, it is not sent again
-            let snapshot = try await transport.snapshot(holding: await cache.ask { $0.hasSnapshot ? $0.snapshotVersion : nil })
+            // brought to the server's by difference (`caughtUp`); where the server speaks
+            // none, asked for whole by the version kept: unchanged, it is not sent again
+            if try await caughtUp(cache) == nil {
+                let snapshot = try await transport.snapshot(holding: await cache.ask { $0.hasSnapshot ? $0.snapshotVersion : nil })
+                try await cache.ask {
+                    if let text = snapshot.text {
+                        try $0.saveSnapshot(text, version: snapshot.version)
+                    } else {
+                        $0.snapshotIsCurrent()
+                    }
+                }
+            }
             let library = try await transport.library()
             let listing = try await transport.listing()
             try await cache.ask {
-                if let text = snapshot.text {
-                    try $0.saveSnapshot(text, version: snapshot.version)
-                } else {
-                    $0.snapshotIsCurrent()
-                }
                 try $0.saveLibrary(library)
                 try $0.saveListing(listing)
             }

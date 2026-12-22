@@ -84,6 +84,16 @@
     designerStep(command, frame)                   one of its commands run: {shown effects
                                                    [canvas]}, the canvas where it changed
 
+  the copy brought up to date by difference (co.fwoar.moldable.sync), every answer a JSON
+  string:
+
+    syncAsk(version)                               what the copy asks the server first
+    syncTake(answer, version)                      an answer taken over the graph loaded:
+                                                   {done}, {same}, {ask} (a walk's next
+                                                   request) or {whole}
+    syncSnapshot()                                 the graph loaded, as a snapshot's text
+    syncRoot()                                     the root of the tree of its facts
+
   What an object is, this does not say: an application's core is a namespace that
   tells the framework (co.fwoar.moldable.graph/adapt!), may `configure!` what its
   drawings are given, and calls `install!` — co.fwoar.moldable-native.core for the
@@ -107,8 +117,10 @@
             [co.fwoar.moldable.files]
             [co.fwoar.moldable.layout]
             [co.fwoar.moldable.kept :as kept]
+            [co.fwoar.moldable.merkle :as merkle]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.snapshot :as sent]
+            [co.fwoar.moldable.sync :as sync]
             [co.fwoar.moldable.ui :as ui]))
 
 (defonce ^:private loaded (atom {:snapshot nil :library {}}))
@@ -147,7 +159,7 @@
 (defn ^:export load
   "Take the graph to draw over (see the namespace's doc)."
   [snapshot]
-  (swap! loaded assoc :snapshot (sent/load-snapshot snapshot))
+  (swap! loaded assoc :snapshot (sent/load-snapshot snapshot) :tree nil :walking nil)
   nil)
 
 (defn ^:export set-library
@@ -568,6 +580,57 @@
   [outcome clears held]
   (out (loop/accepted-clears (str outcome) (in clears) (in held))))
 
+(defn ^:export sync-ask
+  "The copy's version (its mark, an ETag, or null) -> what it asks the server first, as a
+  JSON string: {\"path\" \"query\"} (co.fwoar.moldable.sync/asking). Needs no graph."
+  [version]
+  (out (sync/asking (when (string? version) version))))
+
+(defn ^:export sync-take
+  "An answer of the server's to the copy (its JSON text: GET /api/sync's, or POST
+  /api/sync-nodes's) taken over the graph loaded, whose version is `version` (a
+  difference from another copy is not laid over it) -> a JSON string, one of
+  {\"done\" {\"version\"}} — the graph loaded is now the server's, its version that
+  mark; {\"same\" {\"version\"}}; {\"ask\" {\"method\" \"path\" \"body\"}}, the next
+  request of a walk; {\"whole\" why}, the copy cannot follow and asks for the whole.
+  What a walk has been sent is kept here between its steps, and the tree of the copy once
+  it is made (co.fwoar.moldable.sync/take-answer)."
+  [answer version]
+  (let [{:keys [snapshot tree walking]} @loaded
+        said (if (nil? snapshot)
+               {:whole "no graph is loaded"}
+               (sync/take-answer {:snapshot snapshot :mine tree :walking walking
+                                  :version (when (string? version) version)}
+                                 (in answer)))]
+    (cond
+      (:ask said)
+      (do (swap! loaded assoc :walking (:walking said) :tree (:mine (:walking said)))
+          (out {"ask" (:ask said)}))
+      (:snapshot said)
+      (do (swap! loaded assoc :snapshot (:snapshot said) :tree (:tree said) :walking nil)
+          (out {"done" {"version" (:mark said)}}))
+      (:same said) (do (swap! loaded assoc :walking nil) (out {"same" {"version" (:mark said)}}))
+      :else (do (swap! loaded assoc :walking nil) (out {"whole" (:whole said)})))))
+
+(defn ^:export sync-root
+  "The root of the tree of the facts of the graph loaded (co.fwoar.moldable.merkle), made
+  here where it was not: what the copy holds, said in one hash. Null with no graph."
+  []
+  (when-let [s (:snapshot @loaded)]
+    (let [t (or (:tree @loaded) (merkle/tree (:db s)))]
+      (swap! loaded assoc :tree t)
+      (:root t))))
+
+(defn ^:export sync-snapshot
+  "The graph loaded, as the server writes a snapshot (GET /graph.json's JSON text): what
+  the copy keeps after it was brought up to date."
+  []
+  (let [s (:snapshot @loaded)
+        o (clj->js {"built" (:built s) "schema" (:schema s) "stats" (:stats s)})
+        db (d/serializable (:db s))]
+    (unchecked-set o "db" (if (map? db) (clj->js db) db))
+    (js/JSON.stringify o)))
+
 (defn ^:export underneath
   "A JSON string in, JSON out: a newer drawing of what is shown has come that nobody
   asked for — {\"shown\" \"whole\" \"same\" \"own\"} -> {\"do\" \"keep\"|\"draw\"|\"note\"
@@ -844,6 +907,10 @@
              :underneath   underneath
              :wrote        wrote
              :rebuilt      rebuilt
+             :syncAsk      sync-ask
+             :syncTake     sync-take
+             :syncSnapshot sync-snapshot
+             :syncRoot     sync-root
              :named        named
              :prepareSheet prepare-sheet
              :give         give
