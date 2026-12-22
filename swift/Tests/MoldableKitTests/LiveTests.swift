@@ -72,8 +72,8 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(
             FrameParts.shownAddress(in: aside, session: s, manager: m), "/m/ingest",
             "the route's own link, not the UIs': the most particular row an item is called by (facts#1505cace)")
-        await go("/ui/ingest")
-        XCTAssertEqual(FrameParts.shownAddress(in: aside, session: s, manager: m), "/ui", "the same UI at the address every UI has")
+        await go("/ui/ingest")  // the same UI at the address every UI has: called by its own row (facts#e641ca8b)
+        XCTAssertEqual(s.followed("route/current"), ["route:ingest", "ui:ingest", "route:ui"])
         await go("/unlisted")
         XCTAssertEqual(s.followed("route/current"), [], "a page is the application's to say: the framework's core says none")
         XCTAssertNil(FrameParts.shownAddress(in: aside, session: s, manager: m))
@@ -100,9 +100,11 @@ final class LiveTests: XCTestCase {
 
     /// UIs, then Tickets (facts#65006850): the screen a link or a command from the list of
     /// UIs brings is shown at its own address — the route table read from command to
-    /// address takes the row that fixes the most, `/m/tickets`, not the first that fits,
-    /// `/ui/{name*}` — so the sidebar marks Tickets, and Back and Forward mark what they
-    /// bring, all from the session's address.
+    /// address takes the most specific row, the one that fixes the name, `/m/tickets`, not
+    /// the first that fits, `/ui/{name*}` — so the sidebar marks Tickets, and Back and
+    /// Forward mark what they bring, all from the session's address. A typed or old
+    /// `/ui/tickets` shows Tickets and marks Tickets too, and stays as it was typed
+    /// (facts#71a7880d, facts#e641ca8b).
     func testTheSidebarMarksTheScreenALinkBroughtAndWhatBackBrings() async throws {
         let s = try await routedSession()
         // (each UI is drawn by one document of the fixtures': what is at stake is the address)
@@ -163,6 +165,15 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(marked(), "/ui")
         await s.goBack()
         XCTAssertEqual(marked(), "/m/tickets")
+
+        // a typed or old /ui/tickets: the same screen, marked Tickets, at the address typed
+        await s.follow("/ui/tickets")
+        await s.settled()
+        XCTAssertEqual(s.address, "/ui/tickets", "the address stays as it was typed")
+        XCTAssertEqual(s.followed("route/current").first, "route:tickets")
+        XCTAssertEqual(marked(), "/m/tickets", "the sidebar marks Tickets: the least surprising route")
+        await s.goBack()
+        XCTAssertEqual(s.address, "/m/tickets", "history keeps what was typed")
     }
 
     /// The other live sources the framework has: the heading being read (a
