@@ -131,7 +131,8 @@ extension PaneContext {
     public func activate(_ gadget: Gadget) { session.whenWritten { issue(gadget) } }
 
     private func issue(_ gadget: Gadget) {
-        if let form = gadget.sending({ session.held($0) }) {
+        // (a control never touched gives what it shows: a menu its first or remembered choice)
+        if let form = gadget.sending({ session.held($0) ?? session.drawnValue($0) }) {
             // (a view's own button for the command it accepts: the view asked, so no sheet
             // does, and its effects are told where the view holds what it gives)
             if gadget.accepts {
@@ -313,18 +314,30 @@ private struct TextGadget: View {
                 }
             }
         } else {
+            // a field: its label beside it, as the platform labels a control (in a form,
+            // its column of labels), and its placeholder in it as its prompt — never the
+            // field's title, which a form would draw as a second label (facts#cfa487f0)
             let placeholder = gadget.spec["placeholder"]?.string ?? ""
             let accessibility = label ?? placeholder
-            HStack {
-                if let label { Text(label).foregroundStyle(.secondary) }
+            let field = Group {
                 if gadget.isCode {
                     CodeTextField(placeholder, text: shown, accessibilityLabel: accessibility, onSubmit: submit)
                 } else {
-                    TextField(placeholder, text: shown)
+                    TextField(accessibility, text: shown, prompt: placeholder.isEmpty ? nil : Text(placeholder))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(submit)
                         .accessibilityLabel(accessibility)
                 }
+            }
+            if let label {
+                LabeledContent {
+                    field
+                } label: {
+                    Text(label)
+                }
+            } else {
+                field
             }
         }
     }

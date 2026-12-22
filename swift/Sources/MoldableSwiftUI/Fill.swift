@@ -13,6 +13,7 @@ import SwiftUI
 struct StackPane: View {
     let pane: JSON
     let ctx: PaneContext
+    @Environment(\.stackSpacing) private var spacing
     var body: some View {
         if pane["fill"]?.bool == true {
             FillPane(pane: pane, ctx: ctx)
@@ -21,13 +22,29 @@ struct StackPane: View {
         }
     }
 
-    /// Children one under another, each as tall as it is.
+    /// Children one under another, each as tall as it is; one that draws nothing (a text
+    /// whose source has no rows) keeps no room, as on the web.
     var plain: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
+        VStack(alignment: .leading, spacing: spacing) {
+            ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in
+                if !drawsNothing(child) { ctx.draw(child) }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+/// Whether a pane draws nothing at all: a text or a label with no text (its source had
+/// no rows), which the web draws as no element.
+func drawsNothing(_ pane: JSON) -> Bool {
+    guard pane.tag == "text" || pane.tag == "label" else { return false }
+    return (pane["text"]?.array ?? []).allSatisfy { $0.text.isEmpty }
+}
+
+extension EnvironmentValues {
+    /// The room between the children of a stack: less inside an item of a list, whose
+    /// parts are read as one.
+    @Entry var stackSpacing: CGFloat = 14
 }
 
 /// A column whose children marked with a share divide the height left by the others.
