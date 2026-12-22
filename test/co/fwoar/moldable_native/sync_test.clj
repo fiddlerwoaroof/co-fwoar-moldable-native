@@ -4,7 +4,6 @@
   by the fast path and by a walk. The bundle is evaluated by node as one plain script, as
   JavaScriptCore evaluates it (test/sync.mjs); run ./build.sh first."
   (:require [clojure.data.json :as json]
-            [clojure.java.io :as io]
             [clojure.java.shell :as sh]
             [clojure.test :refer [deftest is testing]]
             [co.fwoar.moldable.db :as d]
