@@ -353,15 +353,30 @@ struct SideRailScroll: View {
     let ctx: PaneContext
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                ctx.draw(pane)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ctx.draw(pane)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.keepInSight) { id, anchor in
+                    // (once what was drawn is laid out: a sheet just raised has not been)
+                    DispatchQueue.main.async { proxy.scrollTo(id, anchor: anchor) }
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Brings a row of what is drawn beside the page (the rail, or the sheet that holds it
+    /// on a phone) into sight in that scroll: `anchor` nil, by as little as shows it whole
+    /// (nothing where it is in sight); else at that point of the scroll. What a part of the
+    /// rail asks for to keep what it marks in sight — the heading index's row of the
+    /// heading being read. Nil outside the rail.
+    @Entry public var keepInSight: (@MainActor (_ id: String, _ anchor: UnitPoint?) -> Void)?
 }
 
 extension View {

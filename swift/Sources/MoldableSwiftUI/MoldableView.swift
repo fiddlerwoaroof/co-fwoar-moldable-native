@@ -19,7 +19,7 @@ public struct MoldableView: View {
             // what an address or a note points at is scrolled to once it is drawn
             ScrollViewReader { proxy in
                 ScrollView {
-                    MoldableContent(session: session, manager: manager).environment(\.pagePlaces, places)
+                    MoldableContent(session: session, manager: manager).environment(\.pagePlaces, places).mainScroll(session)
                 }
                 .modifier(LetsGo(places: places))
                 .onChange(of: session.pointings) { _, _ in

@@ -64,7 +64,10 @@ final class MacSplitController: NSSplitViewController {
         super.viewDidLoad()
         toolbarBridge.splitView = splitView
         addSplitViewItem(detailItem)
-        windowWatcher.onWindowChange = { [weak self] window in self?.attachToolbar(to: window) }
+        windowWatcher.onWindowChange = { [weak self] window in
+            self?.attachToolbar(to: window)
+            self?.hearKeys(in: window)
+        }
         windowWatcher.shortcuts = { [weak self] in self?.allShortcuts() ?? [] }
         windowWatcher.frame = .zero
         view.addSubview(windowWatcher)
@@ -159,6 +162,25 @@ final class MacSplitController: NSSplitViewController {
         if let config = lastConfig { syncWindowAndToolbar(config) }
     }
 
+    private var keyMonitor: Any?
+
+    /// A key pressed in this window with no modifier, while nothing is typed into: the
+    /// command the table in force binds it to is run (`Session.press`), and the press is
+    /// the platform's where it binds none. Which key runs what is the core's to say.
+    private func hearKeys(in window: NSWindow?) {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        guard window != nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window = self.view.window, event.window === window,
+                let session = self.lastConfig?.session,
+                !KeyPress.isTyping(window.firstResponder),
+                let key = KeyPress.name(of: event)
+            else { return event }
+            return session.press(key) ? nil : event
+        }
+    }
+
     private func allShortcuts() -> [BoundShortcut] {
         var list = toolbarBridge.activeShortcuts
         if lastConfig?.sidebarSearch != nil {
@@ -171,6 +193,37 @@ final class MacSplitController: NSSplitViewController {
             )
         }
         return list
+    }
+}
+
+/// A key pressed, as the framework names it (co.fwoar.moldable.interact's `named-keys`, the
+/// web's KeyboardEvent.key): the port's only part in what a key runs.
+enum KeyPress {
+    /// The name of a key pressed with no modifier — a character, or "Home", "End",
+    /// "PageUp", "PageDown" — or nil where a modifier is held (a chord, the menu bar's).
+    static func name(of event: NSEvent) -> String? {
+        let held = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            .subtracting([.numericPad, .function, .capsLock])
+        guard held.isEmpty else { return nil }
+        switch event.specialKey {
+        case .home?: return "Home"
+        case .end?: return "End"
+        case .pageUp?: return "PageUp"
+        case .pageDown?: return "PageDown"
+        case nil:
+            guard let chars = event.characters, chars.count == 1,
+                let scalar = chars.unicodeScalars.first, !CharacterSet.controlCharacters.contains(scalar)
+            else { return nil }
+            return chars
+        default: return nil
+        }
+    }
+
+    /// Whether what has the keyboard is being typed into: a field, a text view that is
+    /// edited (a key pressed there is its own).
+    static func isTyping(_ responder: NSResponder?) -> Bool {
+        if let text = responder as? NSTextView { return text.isEditable }
+        return responder is NSTextField
     }
 }
 

@@ -748,3 +748,24 @@
         (is (= ["tell" "ada" {"value" "hello"}] (loop/accepted t (chosen "tell" "ada") {"what" "hello"})))))
     (testing "the option that stands for what is held runs nothing"
       (is (= {"state" {"x" 1} "changed" false "effects" []} (loop/run t ["run-chosen" ""] {} {"x" 1}))))))
+
+(deftest a-key-pressed-runs-what-the-table-binds-it-to
+  ;; facts#cfa487f0: Home, End, Page Up and Page Down are commands of a table (the
+  ;; wiki's frame's :main), each bound to its key; a port's key monitor reads which
+  ;; key runs what, and writes none of it
+  (let [t {"commands" {"scroll-top"       {"doc" "Scroll to the top" "args" [] "do" [["scroll" "top"]] "key" "Home"}
+                       "scroll-bottom"    {"doc" "Scroll to the bottom" "args" [] "do" [["scroll" "bottom"]] "key" "End"}
+                       "scroll-page-up"   {"doc" "Scroll up a page" "args" [] "do" [["scroll" "page-up"]] "key" "PageUp"}
+                       "scroll-page-down" {"doc" "Scroll down a page" "args" [] "do" [["scroll" "page-down"]] "key" "PageDown"
+                                           "ops" ["read"]}
+                       "refresh"          {"doc" "Refresh" "args" [] "do" [["clear" "who"]] "key" "r"}
+                       "find"             {"doc" "Find" "args" [] "do" [["clear" "who"]] "keys" "cmd+f"}
+                       "not-a-key"        {"doc" "Nothing" "args" [] "do" [["clear" "who"]] "key" "Insert"}}}]
+    (testing "the keys pressed with no modifier, each with the command it runs: named keys and characters, never a chord"
+      (is (= {"Home" "scroll-top" "End" "scroll-bottom" "PageUp" "scroll-page-up" "PageDown" "scroll-page-down" "r" "refresh"}
+             (loop/bare-keys t {}))))
+    (testing "a command that may not be run now has no key"
+      (is (nil? (get (loop/bare-keys (assoc t "ops" ["edit"]) {}) "PageDown")))
+      (is (= "scroll-page-down" (get (loop/bare-keys (assoc t "ops" ["read"]) {}) "PageDown"))))
+    (testing "running one hands its scroll to the host, as the browser's loop does"
+      (is (= [["scroll" "page-down"]] (get (loop/run t ["scroll-page-down"] {} {}) "effects"))))))

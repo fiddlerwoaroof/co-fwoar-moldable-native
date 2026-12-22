@@ -43,6 +43,7 @@ moldableCore.run(table, command, given, state)              // what running a co
 moldableCore.applicable(source, objects, state)             // tested translators — and, given the state, the commands that say :when — answered here
 moldableCore.disabled(table, tested)                        // the commands that may not be run now, by name
 moldableCore.withheld(table)                                // why, for those the session was not given the operations for
+moldableCore.bareKeys(table, tested, state)                 // the keys pressed with no modifier that run a command now: {key: command}
 moldableCore.address(table, frame, path)                    // what an address runs, by the frame's routes
 moldableCore.executed(table, frame, command, given)         // where a command that ran is shown ({path history})
 ```

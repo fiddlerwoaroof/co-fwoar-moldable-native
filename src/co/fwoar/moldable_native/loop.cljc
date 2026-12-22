@@ -169,6 +169,17 @@
   ([table tested] (interact/disabled (env table tested)))
   ([table tested state] (interact/disabled (assoc (env table tested) :state state))))
 
+(defn bare-keys
+  "The keys pressed with no modifier that run a command now, while nothing is being
+  typed into -> {key command-name} (co.fwoar.moldable.interact/bare-keys: what the
+  browser's loop runs for the same press): a character, or a key the framework names
+  (\"Home\" \"End\" \"PageUp\" \"PageDown\"). A command that is not enabled has no key.
+  A port's key monitor, which must say whether a press is its own before it could ask,
+  reads it: what a key does is never written in the port. (A chord is the menu bar's
+  and the toolbar's to bind.)"
+  ([table tested] (interact/bare-keys (env table tested)))
+  ([table tested state] (interact/bare-keys (assoc (env table tested) :state state))))
+
 (defn withheld
   "Why each command may not be run now, by name: said where it is drawn disabled, as a
   menu's entry is, and when it is run all the same. Given the table alone, those this

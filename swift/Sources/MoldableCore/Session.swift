@@ -112,6 +112,11 @@ public final class Session {
     /// How many times something has been pointed at: a view scrolls when this changes,
     /// so pointing at the same place again scrolls again.
     public internal(set) var pointings = 0
+    /// Where the main scroll was last asked to go (the `:scroll` effect: "top", "bottom",
+    /// "page-up", "page-down"), and how many times one was asked: the main scroll moves
+    /// when the count changes, so the same page down again pages again.
+    public internal(set) var scrollAsked: String?
+    public internal(set) var scrollings = 0
     /// The address shown (its path, and its fragment if it had one), as the browser's
     /// address bar would say it: what a link followed went to, or where the route table
     /// shows a command that ran (`co.fwoar.moldable-native.loop/executed`). Nil before

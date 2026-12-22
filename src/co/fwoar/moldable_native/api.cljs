@@ -483,6 +483,14 @@
   ([table tested state]
    (out (loop/disabled (in-table table) (in (or tested "{}")) (in (or state "{}"))))))
 
+(defn ^:export bare-keys
+  "JSON strings in, JSON out: the keys pressed with no modifier that run a command
+  now, while nothing is typed into ({key command-name}: loop/bare-keys) — what a
+  port's key monitor reads to know a press is a command's."
+  ([table tested] (bare-keys table tested nil))
+  ([table tested state]
+   (out (loop/bare-keys (in-table table) (in (or tested "{}")) (in (or state "{}"))))))
+
 (defn ^:export withheld
   "The command table (JSON) -> why each command this session was not given the
   operations for may not be run, by name, as JSON (loop/withheld); given the answers
@@ -794,6 +802,7 @@
              :presented    presented-history
              :disabled     disabled
              :withheld     withheld
+             :bareKeys     bare-keys
              :enabledCommand enabled-command
              :accepted     accepted
              :acceptedClears accepted-clears

@@ -386,6 +386,14 @@ extension Core {
                 .compactMap(\.string))
     }
 
+    /// The keys pressed with no modifier that run a command now, while nothing is typed
+    /// into ({key: command name}; `co.fwoar.moldable-native.loop/bare-keys`): a character,
+    /// or a key the framework names ("Home", "End", "PageUp", "PageDown"). What a port's
+    /// key monitor reads to say a press is a command's; a port writes no key of its own.
+    public func bareKeys(table: JSON, tested: JSON = [:], state: JSON = [:]) throws -> [String: String] {
+        (try json("bareKeys", [written(table), tested.serialized, state.serialized]).object ?? [:]).compactMapValues(\.string)
+    }
+
     /// Why each command this session was not given the operations for may not be run, by
     /// name (`co.fwoar.moldable-native.loop/withheld`): said where it is drawn disabled.
     /// Given the answers and the state, why each disabled command is: what would enable it.

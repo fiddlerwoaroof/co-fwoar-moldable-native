@@ -80,6 +80,8 @@ public struct Interaction: Sendable {
     /// The tested answers in force: the basis's, and a tool's for its own commands.
     var tested: JSON = [:]
     var disabled: Set<String> = []
+    /// What a press of a key with no modifier runs, by the key (`Core.bareKeys`).
+    var keys: [String: String] = [:]
     var withheld: [String: String] = [:]
     var toolbar: [[JSON]]?
     var current: [[JSON]] = []
@@ -148,6 +150,7 @@ extension CoreRoom {
                 if !sameTable { core.inherit(into: &out) }
                 core.tested(into: &out)
                 core.disabled(into: &out)
+                out.keys = out.table.flatMap { try? core.bareKeys(table: $0, tested: out.tested, state: basis.state) } ?? [:]
                 // why each disabled one is, what would enable it (facts#1c19c138)
                 out.withheld =
                     out.table.flatMap { try? core.withheld(table: $0, tested: out.tested, state: basis.state) } ?? [:]
