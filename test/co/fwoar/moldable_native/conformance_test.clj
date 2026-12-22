@@ -773,11 +773,14 @@
                {"shown" true "whole" true "same" false}
                {"shown" true "whole" true}
                {"shown" false "whole" true "same" false}
-               {"shown" true "whole" false "same" false}]
+               {"shown" true "whole" false "same" false}
+               ;; facts#fb0046ce: the rebuild a write of the session's own began
+               {"shown" true "whole" true "same" false "own" true}
+               {"shown" true "whole" true "same" true "own" true}]
         here  (mapv interact/underneath cases)
         core  (underneath-in-the-core cases)]
-    (is (= ["keep" "note" "note" "draw" "draw"] here)
-        "the same drawing kept; another noted, not drawn; nothing whole shown yet drawn")
+    (is (= ["keep" "note" "note" "draw" "draw" "draw" "keep"] here)
+        "the same drawing kept; another noted, not drawn; nothing whole shown yet drawn; the session's own drawn")
     (is (= here (mapv #(get % "do") core)) "the core says what the framework says")
     (is (= (merge {"do" "note"} interact/changed-note) (second core)) "a note says what and names the command")
     (is (= "reload" (get interact/changed-note "command")))

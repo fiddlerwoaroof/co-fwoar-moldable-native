@@ -570,10 +570,22 @@
 
 (defn ^:export underneath
   "A JSON string in, JSON out: a newer drawing of what is shown has come that nobody
-  asked for — {\"shown\" \"whole\" \"same\"} -> {\"do\" \"keep\"|\"draw\"|\"note\"
+  asked for — {\"shown\" \"whole\" \"same\" \"own\"} -> {\"do\" \"keep\"|\"draw\"|\"note\"
   [\"text\" \"command\" \"label\"]} (loop/underneath)."
   [said]
   (out (loop/underneath (in said))))
+
+(defn ^:export wrote
+  "JSON strings in, JSON out: a command of the session's own wrote while `key` was
+  shown -> the writes the port holds after (loop/wrote)."
+  [written key]
+  (out (loop/wrote (in written) (in key))))
+
+(defn ^:export rebuilt
+  "JSON strings in, JSON out: a rebuild has ended with `key` shown -> {\"own\"
+  \"written\"} (loop/rebuilt)."
+  [written key]
+  (out (loop/rebuilt (in written) (in key))))
 
 (defn ^:export named
   "JSON strings in, JSON out: what the sheet naming a wanted object gave
@@ -830,6 +842,8 @@
              :accepted     accepted
              :acceptedClears accepted-clears
              :underneath   underneath
+             :wrote        wrote
+             :rebuilt      rebuilt
              :named        named
              :prepareSheet prepare-sheet
              :give         give

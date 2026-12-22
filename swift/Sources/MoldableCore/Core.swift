@@ -439,9 +439,9 @@ extension Core {
     /// the device's own, after a rebuild of its graph) -> {"do": "keep" | "draw" | "note"},
     /// and for a note its words, the command its gadget names and that gadget's label:
     /// the framework's decision (interact/underneath, facts#8d71877c), the browser's too.
-    /// `same` nil: not known.
-    public func underneath(shown: Bool, whole: Bool, same: Bool?) throws -> JSON {
-        var said: [String: JSON] = ["shown": .bool(shown), "whole": .bool(whole)]
+    /// `same` nil: not known. `own`: the rebuild a write of the session's own began (facts#fb0046ce).
+    public func underneath(shown: Bool, whole: Bool, same: Bool?, own: Bool = false) throws -> JSON {
+        var said: [String: JSON] = ["shown": .bool(shown), "whole": .bool(whole), "own": .bool(own)]
         if let same { said["same"] = .bool(same) }
         return try json("underneath", [JSON.object(said).serialized])
     }
