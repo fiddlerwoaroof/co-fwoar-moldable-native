@@ -37,7 +37,8 @@ struct InspectedObject: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if let object = inspecting["object"], object.isPresentation {
                         PresentationView(object, ctx: ctx).font(.title3.weight(.semibold)).lineLimit(2)
-                        if let type = inspecting["type"]?.string, !type.isEmpty {
+                        // (not where the presentation says it already: "type-said")
+                        if let type = inspecting["type"]?.string, !type.isEmpty, inspecting["type-said"]?.bool != true {
                             Text(type).font(.caption).foregroundStyle(.secondary)
                                 .padding(.horizontal, 6).padding(.vertical, 1)
                                 .background(Capsule().fill(.quaternary))
