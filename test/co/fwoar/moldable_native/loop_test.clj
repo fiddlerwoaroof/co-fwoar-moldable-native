@@ -472,7 +472,7 @@
     (testing "a document shown: its table over the frame's — its command that names a group is in the toolbar, before the frame's own"
       (let [t (loop/inherit frame shown)]
         (is (= ["start-over" "command-palette"] (names t)))
-        (is (= ["start-over" "recipes" "Start Over" "Start over" "arrow.counterclockwise" false "" ""]
+        (is (= ["start-over" "recipes" "Start Over" "Start over" "arrow.counterclockwise" false "" "" "button" "" false nil]
                (first (loop/toolbar t))))
         (is (not-any? #{"quiet"} (names t)) "one that names no group is in no toolbar")))
     (testing "the document left: the frame's table is in force again, and the command is gone"

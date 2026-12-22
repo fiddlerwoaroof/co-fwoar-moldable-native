@@ -91,7 +91,8 @@
 
 (deftest opened-from-its-address
   (is (= {"name" "view:wine-card" "params" {"design" "1" "object" "a b"}
-          "reads" {"session" "/api/session" "components" "/api/ui" "saved" "/api/ui/view:wine-card"}}
+          "reads" {"session" "/api/session" "components" "/api/ui" "saved" "/api/ui/view:wine-card"
+                   "models" "/api/models"}}
          (designer/opening "/ui/view:wine-card?design=1&object=a%20b")))
   (is (nil? (designer/opening "/ui")))
   (is (nil? (designer/opening "/Some-page"))))
@@ -110,7 +111,7 @@
                                    {"id" "1" "title" "text" "detail" "one" "symbol" "textformat" "drag" {"move" "1"}}]}]}
              (get-in shown ["outline" "gadget"])))
       (is (= [nil []] [(get shown "properties") (get-in shown ["problems" "problems"])]))
-      (is (= ["designer-undo" "designer-redo" "designer-hide-properties" "designer-show-properties" "designer-save"]
+      (is (= ["designer-undo" "designer-redo" "design-ask" "designer-hide-properties" "designer-show-properties" "designer-save"]
              (map first (loop/toolbar (loop/in-mode {} (get shown "mode")))))
           "its bar, from its table")
       (is (= {"designer-hide-properties" true} (get-in shown ["mode" "holds"]))))

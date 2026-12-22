@@ -48,7 +48,48 @@ public enum BarMenuEntry {
     case divider
 }
 
-/// One control in a frame's bar: a button, a pull-down menu, or a status label.
+/// A request to a model as a bar's item: a command's own view of itself in a toolbar
+/// (co.fwoar.moldable.command-views — the designer's design-ask): a box to type it in, the
+/// models to choose from, and a button that sends what was typed with the model chosen.
+public struct BarAsk {
+    public struct Model: Equatable, Sendable {
+        public var id: String
+        public var label: String
+        public init(id: String, label: String) {
+            self.id = id
+            self.label = label
+        }
+    }
+
+    public var placeholder: String
+    public var models: [Model]
+    /// The model chosen where nothing else has been.
+    public var chosen: String?
+    /// Whether a request is under way (nothing more is sent meanwhile).
+    public var sending: Bool
+    /// Why nothing may be asked, or nil where it may.
+    public var refusal: String?
+    public var send: @MainActor (_ request: String, _ model: String) -> Void
+
+    public init(
+        placeholder: String,
+        models: [Model],
+        chosen: String?,
+        sending: Bool,
+        refusal: String?,
+        send: @escaping @MainActor (_ request: String, _ model: String) -> Void
+    ) {
+        self.placeholder = placeholder
+        self.models = models
+        self.chosen = chosen
+        self.sending = sending
+        self.refusal = refusal
+        self.send = send
+    }
+}
+
+/// One control in a frame's bar: a button, a pull-down menu, a status label, or a
+/// request to a model.
 public struct BarItem {
     public enum Placement: Equatable, Sendable {
         /// Leading navigation controls (Back and Forward on a Mac or iPad).
@@ -63,6 +104,7 @@ public struct BarItem {
         case action(@MainActor () -> Void)
         case menu([BarMenuEntry])
         case status
+        case ask(BarAsk)
     }
 
     public var id: String

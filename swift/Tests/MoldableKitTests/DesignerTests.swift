@@ -71,7 +71,8 @@ final class DesignerTests: XCTestCase {
         XCTAssertNil(designer.properties)
         XCTAssertEqual(server.posts.last?.body["form"], "panes")
         XCTAssertEqual(designer.session.tree?.root?.tag, "stack", "the copy is drawn")
-        XCTAssertEqual(designer.session.toolbarCommands.map(\.name).filter(designer.enabled), ["designer-hide-properties"])
+        XCTAssertEqual(
+            designer.session.toolbarCommands.map(\.name).filter(designer.enabled), ["design-ask", "designer-hide-properties"])
 
         await designer.run(["design-select", "0"])
         XCTAssertEqual(designer.selected, [0])

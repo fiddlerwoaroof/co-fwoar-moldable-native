@@ -17,9 +17,10 @@
 (def ^:private elsewhere
   "The commands of the designer's bar a port's designer has another control for — the
   platform's own for a window's sidebar and for closing one — and those of what it
-  does not do yet: the copy is not tried in it, and nothing is asked first."
+  does not do yet: the copy is not tried in it, and nothing is asked first — and what
+  is designed and how it stands, which its window's title and subtitle say."
   ["designer-hide-outline" "designer-show-outline" "designer-close"
-   "designer-try" "designer-design" "designer-full"])
+   "designer-try" "designer-design" "designer-full" "designer-about"])
 
 (def commands
   "The designer's command table in a port."
@@ -29,25 +30,30 @@
   "What is designed at a designer's address (/ui/<name>?design=1&…;
   co.fwoar.moldable.routes/design-address), and what to read of the store to open it ->
   {\"name\" \"params\" \"reads\" {what path}}, or nil where the address is no UI's.
-  \"saved\" is the UI as the store has it: none (404) where it is a new one."
+  \"saved\" is the UI as the store has it: none (404) where it is a new one; \"models\" the
+  models one may ask (none, where the store will not say: then nothing is asked)."
   [address]
   (let [{:strs [path query]} (loop/parse-address address)]
     (when-let [[_ name] (re-matches #"/ui/(.+)" (str path))]
       {"name"   name
        "params" query
-       "reads"  {"session" "/api/session" "components" "/api/ui" "saved" (str "/api/ui/" name)}})))
+       "reads"  {"session" "/api/session" "components" "/api/ui" "saved" (str "/api/ui/" name)
+                 "models" "/api/models"}})))
 
 (defn opened
   "The designer's state as it opens, given what was read ({what answer}; \"saved\" nil for
   a UI there is none of) — [\"open\"] is then its first command (`step`)."
-  [{:strs [name params]} {:strs [session components saved]}]
+  [{:strs [name params]} {:strs [session components saved models]}]
   (copy/opened name
                {"params"   params
                 "saved"    (when saved (or (get saved "source") ""))
                 "vocab"    (get components "components")
                 "can-save" (boolean (some #{"design"} (get session "ops")))
                 "close"    nil
-                "frame"    {"pane" "node" "selected" nil "left" true "right" true "status" "" "bad" false}}))
+                "frame"    {"pane" "node" "selected" nil "left" true "right" true "status" "" "bad" false
+                            ;; (the request to a model, design-ask's in the bar: what it offers)
+                            "models" models "can-ask" (boolean (and (seq (get models "models")) (some #{"ask"} (get session "ops"))))
+                            "asking" false}}))
 
 (defn- for-the-port
   "An effect as the port does it, or nil for one that is not its: it draws the designer
@@ -121,7 +127,14 @@
     \"sources\" \"state\" \"edn\"  the panes of the document's sources, its state and
                   interaction, and its text (co.fwoar.moldable.designing)
     \"right\"       whether the properties are shown
-    \"selected\"    the path of the node selected (its indexes), or nil"
+    \"selected\"    the path of the node selected (its indexes), or nil
+    \"ask\"         what the request to a model offers — design-ask's presentation in the
+                  bar (co.fwoar.moldable.command-views: \"design-ask\"): {\"models\" [{\"id\"
+                  \"label\"} ...] (those available) \"default\" id \"can\" whether the session
+                  may ask \"asking\" whether a request is under way}
+    \"proposal\"    a model's answer not yet accepted or discarded: {\"model\" \"count\" (of its
+                  commands) \"problems\" (how many it leaves)}, or nil — accepted by
+                  design-accept, discarded by design-discard"
   [state]
   (let [draft    (get state "draft")
         selected (copy/selected state)
@@ -148,7 +161,16 @@
      "state"      (designing/state-pane (:slots rel) (:keys rel) (map first (:types rel)))
      "edn"        (designing/edn-pane (:text rel))
      "right"      (copy/side-open? state "right")
-     "selected"   (when node selected)}))
+     "selected"   (when node selected)
+     "ask"        (let [{:strs [models asking] can "can-ask"} (get state "frame")]
+                    {"models"  (vec (for [{:strs [id label available]} (get models "models")
+                                          :when (not (false? available))]
+                                      {"id" id "label" (or label id)}))
+                     "default" (get models "default")
+                     "can"     (true? can)
+                     "asking"  (true? asking)})
+     "proposal"   (when-let [{:strs [commands model problems]} (get state "proposal")]
+                    {"model" (str (or model "")) "count" (count commands) "problems" (count problems)})}))
 
 ;; What draws nothing is still there to be selected: a canvas says which nodes those are,
 ;; and what is to be read in the place of each.

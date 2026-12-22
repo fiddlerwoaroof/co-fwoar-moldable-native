@@ -372,6 +372,11 @@ final class MacToolbarBridge: NSObject, NSToolbarDelegate {
                 menuItem.isEnabled = spec.enabled
                 menuItem.menu = buildMenu(title: spec.title, entries: entries)
             }
+        case .ask(let ask):
+            let view = (toolbarItem.view as? BarAskView) ?? BarAskView()
+            view.show(ask, enabled: spec.enabled, help: spec.help)
+            toolbarItem.view = view
+            toolbarItem.isEnabled = true
         case .status:
             let field = (toolbarItem.view as? NSTextField) ?? NSTextField(labelWithString: spec.title)
             field.stringValue = spec.title
@@ -450,6 +455,63 @@ final class MacToolbarBridge: NSObject, NSToolbarDelegate {
                 break
             }
         }
+    }
+}
+
+/// A request to a model in the window's toolbar (`BarItem.Role.ask`): the box, the model
+/// picker, Ask — Return in the box sends it too. What was typed stays while the bar is
+/// drawn again; it is cleared once sent.
+@MainActor
+final class BarAskView: NSStackView {
+    private let field = NSTextField()
+    private let models = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let button = NSButton(title: "Ask", target: nil, action: nil)
+    private var spec: BarAsk?
+
+    init() {
+        super.init(frame: .zero)
+        orientation = .horizontal
+        spacing = 6
+        field.placeholderString = ""
+        field.target = self
+        field.action = #selector(send)
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+        button.bezelStyle = .rounded
+        button.target = self
+        button.action = #selector(send)
+        for part in [field, models, button] as [NSView] { addArrangedSubview(part) }
+        setAccessibilityLabel("Ask a model for a change")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    func show(_ ask: BarAsk, enabled: Bool, help: String?) {
+        spec = ask
+        field.placeholderString = ask.placeholder
+        let ids = ask.models.map(\.id)
+        if models.itemArray.compactMap({ $0.representedObject as? String }) != ids {
+            let was = (models.selectedItem?.representedObject as? String) ?? ask.chosen
+            models.removeAllItems()
+            for model in ask.models {
+                models.addItem(withTitle: model.label)
+                models.lastItem?.representedObject = model.id
+            }
+            if let index = ids.firstIndex(where: { $0 == was }) { models.selectItem(at: index) }
+        }
+        field.isEnabled = enabled
+        models.isEnabled = enabled && !ask.sending
+        button.isEnabled = enabled && !ask.sending
+        toolTip = help
+    }
+
+    @objc private func send() {
+        guard let spec, button.isEnabled else { return }
+        let request = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !request.isEmpty, let model = models.selectedItem?.representedObject as? String else { return }
+        spec.send(request, model)
+        field.stringValue = ""
     }
 }
 

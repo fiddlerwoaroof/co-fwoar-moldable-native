@@ -115,6 +115,9 @@ extension Designer {
                     answers[what] = try await session.transport.read(path.text, [])
                 } catch let refused as HTTPTransport.Refused where refused.status == 404 && what == "saved" {
                     // (there is none saved: a new one)
+                } catch {
+                    // (where the server will not say which models may be asked, nothing is asked)
+                    guard what == "models" else { throw error }
                 }
             }
             let read = JSON.object(answers)
