@@ -192,7 +192,10 @@ public final class Session {
     /// Where an object is explored (the browser's host says the same: `:explore-href`),
     /// followed through the route table by `moldable/explore`.
     public var exploreAddress: @MainActor @Sendable (String) -> String = { ref in
-        "/graph?ent=" + (ref.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ref)
+        // (`:` kept as it is, as every address the framework writes keeps it: facts#bd34bce8)
+        var kept = CharacterSet.alphanumerics
+        kept.insert(charactersIn: "-._~:")
+        return "/graph?ent=" + (ref.addingPercentEncoding(withAllowedCharacters: kept) ?? ref)
     }
     /// The port's words for its gestures, for the menu and the pointer's line ({gesture
     /// words}): a gesture it has no way of making is left out, its commands reached by
