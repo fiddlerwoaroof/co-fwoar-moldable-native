@@ -85,6 +85,12 @@ public final class Session {
     /// which shows it). Nil where nothing is waiting. What to do with such a drawing is
     /// the core's to say (`underneath`).
     public internal(set) var changed: Changed?
+    /// The writes the session's own commands made, by what was shown (facts#fb0046ce): held
+    /// until the rebuild that follows them has ended (`wroteShown`, `rebuildEnded`).
+    @ObservationIgnored var written: JSON = []
+    /// Told when a command of the session's own has written: where an application follows
+    /// the rebuild it begins (the wiki's), to say when it has ended (`rebuildEnded`).
+    @ObservationIgnored public var onWrite: (@MainActor @Sendable (Session) -> Void)?
 
     /// What can be done where the session is, as a view reads it while it is drawn: worked
     /// out by the core before what it is about is shown, and published with it (`once`).

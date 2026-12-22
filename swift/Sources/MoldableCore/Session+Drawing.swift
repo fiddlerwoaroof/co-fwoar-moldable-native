@@ -282,16 +282,18 @@ extension Session {
     /// What a port does with a drawing of what it shows that nobody asked for, as the core
     /// says (`Core.underneath`) -> {"do": "keep" | "draw" | "note", …}. The core failing,
     /// what is drawn is kept and said to have changed: nothing being typed is drawn over.
-    func underneath(shown: Bool, whole: Bool, same: Bool?) async -> JSON {
-        if let said = try? await room.ask({ try $0.underneath(shown: shown, whole: whole, same: same) }) { return said }
+    func underneath(shown: Bool, whole: Bool, same: Bool?, own: Bool = false) async -> JSON {
+        if let said = try? await room.ask({ try $0.underneath(shown: shown, whole: whole, same: same, own: own) }) { return said }
         return same == true ? ["do": "keep"] : ["do": "note", "text": "This page has changed.", "command": "reload", "label": "Reload"]
     }
 
     /// What is shown may have changed underneath it — the application was told so (a
     /// rebuild of the server's graph has ended) — so the server is asked for it again: where
     /// its drawing is another, what is drawn stays and `changed` says so (facts#8d71877c),
-    /// as the core says. Nothing is asked while a drawing is under way (its answer is newer).
-    public func askUnderneath() async {
+    /// as the core says — drawn, where it is the session's own doing (`own`: the rebuild a
+    /// write of its own began, facts#fb0046ce). Nothing is asked while a drawing is under
+    /// way (its answer is newer).
+    public func askUnderneath(own: Bool = false) async {
         guard case .document(let now) = displayed, let drawn = now.tree, !loading else { return }
         let mine = generation
         guard let fresh = try? await transport.panes(name: now.name, state: now.state),
@@ -300,11 +302,12 @@ extension Session {
         else { return }
         keep(now.name, fresh)
         let same = drawn.sameDrawing(as: fresh)
-        let said = await underneath(shown: true, whole: true, same: same)
+        let said = await underneath(shown: true, whole: true, same: same, own: own)
         guard mine == generation, case .document(let current) = displayed, current.tree == drawn else { return }
         switch said["do"]?.string {
         case "note": changed = Changed(said, name: now.name, state: now.state, tree: fresh)
         case "draw":
+            changed = nil
             let asked = await shown(name: now.name, fresh, scroll: current.scroll, drawing: mine)
             answering = Task { [weak self] in await self?.answer(name: now.name, asked, drawing: mine) }
         default: break

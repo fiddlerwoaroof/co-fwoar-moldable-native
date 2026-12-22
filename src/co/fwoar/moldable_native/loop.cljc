@@ -510,12 +510,25 @@
 (defn underneath
   "A newer drawing of what is shown has come that nobody asked for (the server's
   after the device's own; after a rebuild of the graph): `said` {\"shown\" \"whole\"
-  \"same\"} -> {\"do\" \"keep\"|\"draw\"|\"note\"}, and for a note what it says and
+  \"same\" \"own\"} -> {\"do\" \"keep\"|\"draw\"|\"note\"}, and for a note what it says and
   the command its gadget names (interact/underneath, interact/changed-note:
-  facts#8d71877c) — the framework's decision, the browser's too."
+  facts#8d71877c; `own`, the rebuild a write of the session's own began, is drawn:
+  facts#fb0046ce) — the framework's decision, the browser's too."
   [said]
   (let [what (interact/underneath said)]
     (cond-> {"do" what} (= "note" what) (merge interact/changed-note))))
+
+(defn wrote
+  "A command of the session's own wrote while `key` was shown (a port's: its document's
+  name and state) -> the writes the port holds after (interact/wrote)."
+  [written key]
+  (interact/wrote written key))
+
+(defn rebuilt
+  "A rebuild has ended with `key` shown -> {\"own\" whether it is the session's own
+  doing, \"written\" what the port holds after} (interact/rebuilt)."
+  [written key]
+  (interact/rebuilt written key))
 
 (defn named
   "What the sheet that names a wanted object gave (`naming`: what `run` said to

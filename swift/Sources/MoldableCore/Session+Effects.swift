@@ -145,7 +145,7 @@ extension Session {
             notice = "not done: \(plainly(error))"
             return false
         }
-        await redraw()
+        await wroteShown()
         return true
     }
 
@@ -184,7 +184,8 @@ extension Session {
             return false
         }
         notice = nil
-        await redraw()
+        // (the reader's own write: what its rebuild brings is drawn, not noted)
+        await wroteShown()
         return true
     }
 
@@ -238,8 +239,10 @@ extension Session {
         func text(_ at: Int) -> String { args.indices.contains(at) ? args[at].text : "" }
         let form = (try? JSON.parse(text(1).isEmpty ? "{}" : text(1))) ?? [:]
         let said: String
+        var imported = false
         do {
             let out = try await transport.write("/api/import", ["file": .string(text(0)), "form": form])
+            imported = true
             let count = out["count"]?.number.map { Int($0) } ?? 0
             said = "\(count) object\(count == 1 ? "" : "s") of type \(out["type"]?.text ?? "") from \(out["file"]?.text ?? text(0))"
         } catch {
@@ -252,7 +255,7 @@ extension Session {
         state["imported"] = .string("=" + said)
         d.state = .object(state)
         displayed = .document(d)
-        await redraw()
+        if imported { await wroteShown() } else { await redraw() }
         // a document with no such slot has nowhere to show it: it is said
         if self.state["imported"]?.string != "=" + said { notice = said }
         return true
