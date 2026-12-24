@@ -7,6 +7,7 @@
             [co.fwoar.moldable.db :as d]
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.objects :as objects]
+            [co.fwoar.moldable.progress :as progress]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable-native.conformance-test :as conformance]
             [co.fwoar.moldable-native.loop :as loop]
@@ -825,3 +826,56 @@
                (loop/choice-of tree))))
       (is (nil? (loop/choice-of {"root" {"tag" "field" "gadget" {"class" "text-field"}}}))
           "a field that completes is no menu: the value is asked in a sheet"))))
+
+;; A view whose source says :follow is kept current by a port while it is shown
+;; (ticket:2144b401): the core says what to ask and makes the pane again from each event,
+;; and what it makes is the pane the server would make over the graph as it now is.
+
+(def ^:private follow-schema
+  {:object/id {:db/unique :db.unique/identity} :entity/isa {:db/cardinality :db.cardinality/many}})
+
+(defn- people [& names]
+  (d/db-with (d/empty-db follow-schema)
+             (for [n names] {:object/id n :object/title n :object/type "person" :entity/isa ["person"] :person/state "waiting"})))
+
+(def ^:private following
+  "{:ui/title \"Queue\"
+    :ui/state {:chosen nil}
+    :ui/sources {:queue {:query [:find ?p ?s :where [?p :person/state ?s]] :follow true}
+                 :count {:query [:find (count ?p) :where [?p :person/state _]] :follow true}
+                 :names {:query [:find ?t :where [?p :object/title ?t]] :follow true}
+                 :still {:query [:find ?t :where [?p :object/title ?t]]}}
+    :ui/layout [:stack
+                [:table {:source :queue :title \"Queue\" :columns [\"who\" nil] :chosen :chosen}]
+                [:stat {:source :count :label \"waiting\"}]
+                [:list {:source :names :limit 2}]
+                [:list {:source :still}]
+                [:text \"Words: never followed.\"]]}")
+
+(defn- follow-panes [db state]
+  (-> (ui/panes {:db db :schema {}} (ui/parse following) {:state state}) json/write-str json/read-str
+      (get-in ["root" "children"])))
+
+(deftest a-followed-pane-is-made-again-from-its-rows
+  (g/adapt! objects/adapter)
+  (let [before (follow-panes (people "ada") {:chosen "ada"})
+        after  (follow-panes (people "ada" "grace" "hedy") {:chosen "ada"})
+        payload (fn [db pane]
+                  (let [{:strs [body]} (loop/follow-asked pane)
+                        {:strs [query inputs view types headings]} body]
+                    (-> (progress/payload {:db db :schema {}} query inputs view {:types types :headings headings})
+                        json/write-str json/read-str)))]
+    (testing "a view whose source is followed says what to ask; one that is not, and a page's text, say nothing"
+      (is (= ["/api/follow" "/api/follow" "/api/follow" nil nil] (map #(get (loop/follow-asked %) "path") before)))
+      (is (= "table" (get-in (loop/follow-asked (first before)) ["body" "view"])))
+      (is (= (get (loop/follow-asked (first before)) "key") (get (loop/follow-asked (first after)) "key"))
+          "the same source is the same stream, whatever its rows"))
+    (testing "each event makes the pane the server makes over the graph as it now is, and it is drawn"
+      (doseq [i [0 1 2]]
+        (let [said (loop/follow-answered (nth before i) (payload (people "ada" "grace" "hedy") (nth before i)))]
+          (is (= "draw" (get said "do")))
+          (is (= (nth after i) (get said "pane")) (str "pane " i)))))
+    (testing "an event that changes nothing keeps what is drawn; one with no rows is no drawing"
+      (is (= {"do" "keep"} (loop/follow-answered (first before) (payload (people "ada") (first before)))))
+      (is (= "keep" (get (loop/follow-answered (first before) {"type" "alive"}) "do")))
+      (is (= "keep" (get (loop/follow-answered (first before) {"error" "bad query"}) "do"))))))

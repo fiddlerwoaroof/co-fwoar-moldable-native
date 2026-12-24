@@ -26,6 +26,7 @@
   (:require [clojure.string :as str]
             [co.fwoar.moldable.interact :as interact]
             [co.fwoar.moldable.kept :as kept]
+            [co.fwoar.moldable.progress :as progress]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.toolbar :as toolbar]))
 
@@ -517,6 +518,34 @@
   [said]
   (let [what (interact/underneath said)]
     (cond-> {"do" what} (= "note" what) (merge interact/changed-note))))
+
+(defn follow-asked
+  "What a port asks to keep a pane it shows current (a view whose source says :follow:
+  work going on in the background, co.fwoar.moldable.progress) -> {\"path\" \"body\"
+  \"key\"}: POST it and read the answer as Server-Sent Events while the pane is on
+  screen, each event's data handed to `follow-answered`; `key` says which stream it
+  is (two panes of one key are one stream's). Nil where the pane follows nothing —
+  a wiki page, a form, a view drawn by views of its objects — and nothing is asked."
+  [pane]
+  (when-let [{:strs [path body]} (progress/follow-request pane)]
+    {"path" path "body" body "key" (str path " " (pr-str (into (sorted-map) body)))}))
+
+(defn follow-answered
+  "An event of a followed pane's stream (`payload`) -> {\"do\" \"draw\" \"pane\"} the pane
+  made again from it, {\"do\" \"keep\"} where it is the same, or {\"do\" \"keep\"
+  \"why\"} where nothing is drawn of it (a keep-alive, an error the server said, a
+  pane not made from rows). What is followed is watched, not read, so it is drawn as
+  it comes (interact/underneath's `follows`: facts#7ac442e1); what is read never is."
+  [pane payload]
+  (cond
+    (not (and (map? payload) (contains? payload "rows")))
+    {"do" "keep" "why" (or (get payload "error") (when (= "alive" (get payload "type")) "alive") "no rows")}
+
+    :else
+    (if-let [made (progress/followed-pane pane payload)]
+      (let [said (underneath {"shown" true "whole" true "same" (= made pane) "follows" true})]
+        (cond-> said (= "draw" (get said "do")) (assoc "pane" made)))
+      {"do" "keep" "why" "not drawn from rows"})))
 
 (defn wrote
   "A command of the session's own wrote while `key` was shown (a port's: its document's
