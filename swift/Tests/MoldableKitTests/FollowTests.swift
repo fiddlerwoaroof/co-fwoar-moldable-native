@@ -4,8 +4,10 @@ import XCTest
 @testable import MoldableCore
 @testable import MoldableSwiftUI
 
-/// A server whose followed sources stream what the test says (POST /api/follow, as
-/// Server-Sent Events): each stream asked for is one the test feeds, or fails.
+/// A server whose followed sources stream what the test says (POST /api/follow, the
+/// session's one stream, as Server-Sent Events; /api/follow/subscribe and /unsubscribe
+/// against it): each stream asked for is one the test feeds — opened, it says its id
+/// first — or fails.
 final class Following: Transport, @unchecked Sendable {
     let inner: Transport
     var trees = 0
@@ -14,6 +16,10 @@ final class Following: Transport, @unchecked Sendable {
     /// How many of the streams asked for fail before any is opened.
     var failing = 0
     var ended = 0
+    /// The requests against the stream: (path, body).
+    var written: [(path: String, body: JSON)] = []
+    /// What a subscription is answered: nil, 200.
+    var refusing: Int?
     init(_ inner: Transport) { self.inner = inner }
     func listing() async throws -> [UIEntry] { try await inner.listing() }
     func snapshot() async throws -> String { try await inner.snapshot() }
@@ -31,7 +37,23 @@ final class Following: Transport, @unchecked Sendable {
         let (stream, feed) = AsyncThrowingStream<JSON, Error>.makeStream()
         feed.onTermination = { [weak self] _ in self?.ended += 1 }
         feeds.append(feed)
+        feed.yield(["type": "open", "stream": .string("s\(feeds.count)")])
         return stream
+    }
+    func write(_ path: String, _ body: JSON) async throws -> JSON {
+        written.append((path, body))
+        if let refusing { throw HTTPTransport.Refused(status: refusing, message: "refused") }
+        return ["stream": body["stream"] ?? .null]
+    }
+    /// The sources the session's streams were opened with and subscribed to, by key.
+    var subscribed: [String] {
+        asked.flatMap { ($0.body["sources"]?.array ?? []).compactMap { $0["key"]?.string } }
+            + written.filter { $0.path.hasSuffix("/subscribe") }.flatMap {
+                ($0.body["sources"]?.array ?? []).compactMap { $0["key"]?.string }
+            }
+    }
+    var unsubscribed: [String] {
+        written.filter { $0.path.hasSuffix("/unsubscribe") }.flatMap { ($0.body["keys"]?.array ?? []).compactMap(\.string) }
     }
 }
 
@@ -96,20 +118,83 @@ final class FollowTests: XCTestCase {
             for await next in s.following(table, asked: asked) { drawn.append(next) }
         }
         try await until("the stream is asked for") { server.feeds.count == 1 }
+        let key = try XCTUnwrap(asked["key"])
+        XCTAssertEqual(server.asked[0].path, "/api/follow")
+        XCTAssertEqual(server.asked[0].body["sources"]?[0]?["key"], key, "opened with the source followed, by its key")
+        XCTAssertEqual(server.asked[0].body["sources"]?[0]?["view"]?.string, "table")
         // what the server sends first is what is drawn: nothing to draw
-        server.feeds[0].yield(["columns": ["?t"], "rows": .array(rows), "cells": .array(rows)])
+        server.feeds[0].yield(["key": key, "columns": ["?t"], "rows": .array(rows), "cells": .array(rows)])
         server.feeds[0].yield(["type": "alive"])
+        // another source's event is not this pane's
+        server.feeds[0].yield(["key": "another", "columns": ["?t"], "rows": [["Nobody"]], "cells": [["Nobody"]]])
         // then the rows change: an object more
         let more = rows + [["Hedy Lamarr"]]
-        server.feeds[0].yield(["columns": ["?t"], "rows": .array(more), "cells": .array(more)])
+        server.feeds[0].yield(["key": key, "columns": ["?t"], "rows": .array(more), "cells": .array(more)])
         try await until("the pane is made again") { drawn.count == 1 }
         XCTAssertEqual(drawn[0]["rows"]?.array, more, "the native pane holds the rows as they now are")
         XCTAssertEqual(drawn[0]["title"], table["title"], "and all else of the pane as it was")
         XCTAssertEqual(server.trees, trees, "and nothing was asked again: no reload of the UI")
 
-        // gone from the screen: the stream is let go
+        // gone from the screen: its source is let go of, and the stream kept
         following.cancel()
-        try await until("the stream is ended when the view goes") { server.ended == 1 }
+        try await until("the source is let go of when the view goes") { server.unsubscribed == [key.string ?? ""] }
+        XCTAssertEqual(server.ended, 0, "the stream is the session's, not the pane's")
+        XCTAssertEqual(server.feeds.count, 1)
+    }
+
+    func testEveryPaneFollowedComesOnTheSessionsOneStream() async throws {
+        let (s, server) = try await session()
+        let panes = try children(s)
+        let (table, stat) = (panes[0], panes[1])
+        let tableAskedSaid = await s.followAsked(table)
+        let tableAsked = try XCTUnwrap(tableAskedSaid)
+        let statAskedSaid = await s.followAsked(stat)
+        let statAsked = try XCTUnwrap(statAskedSaid)
+        var tables: [JSON] = []
+        var stats: [JSON] = []
+        let t = Task { for await next in s.following(table, asked: tableAsked) { tables.append(next) } }
+        try await until("the stream is opened") { server.feeds.count == 1 }
+        let u = Task { for await next in s.following(stat, asked: statAsked) { stats.append(next) } }
+        let statKey = try XCTUnwrap(statAsked["key"]?.string)
+        try await until("the second is subscribed to the stream, not a stream of its own") {
+            server.subscribed.contains(statKey)
+        }
+        XCTAssertEqual(server.feeds.count, 1, "one stream")
+        XCTAssertEqual(server.written.first?.body["stream"]?.string, "s1", "against the stream opened")
+        server.feeds[0].yield(["key": .string(statKey), "rows": [[7]], "cells": [["7"]]])
+        try await until("the event is routed by its key") { stats.count == 1 }
+        XCTAssertEqual(stats[0]["value"], 7)
+        XCTAssertTrue(tables.isEmpty, "and to nothing else")
+        // the stream ends: opened again with all that is followed
+        server.feeds[0].finish()
+        try await until("opened again") { server.feeds.count == 2 }
+        XCTAssertEqual(
+            Set((server.asked[1].body["sources"]?.array ?? []).compactMap { $0["key"]?.string }),
+            Set([tableAsked["key"]?.string, statKey].compactMap { $0 }))
+        t.cancel()
+        u.cancel()
+    }
+
+    func testASubscriptionRefusedLetsItsPaneGo() async throws {
+        let (s, server) = try await session()
+        let panes = try children(s)
+        let tableAskedSaid = await s.followAsked(panes[0])
+        let tableAsked = try XCTUnwrap(tableAskedSaid)
+        let statAskedSaid = await s.followAsked(panes[1])
+        let statAsked = try XCTUnwrap(statAskedSaid)
+        let t = Task { for await _ in s.following(panes[0], asked: tableAsked) {} }
+        try await until("the stream is opened") { server.feeds.count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        server.refusing = 403
+        var finished = false
+        let u = Task {
+            for await _ in s.following(panes[1], asked: statAsked) {}
+            finished = true
+        }
+        try await until("a source the server will not keep is let go of") { finished }
+        XCTAssertEqual(server.feeds.count, 1, "and the stream is kept for the rest")
+        t.cancel()
+        u.cancel()
     }
 
     func testAStatFollowsAndAStreamThatFailsIsAskedForAgain() async throws {
@@ -125,7 +210,7 @@ final class FollowTests: XCTestCase {
         }
         try await until("asked again after each failure") { server.feeds.count == 1 }
         XCTAssertEqual(server.asked.count, 3)
-        server.feeds[0].yield(["rows": [[42]], "cells": [["42"]]])
+        server.feeds[0].yield(["key": asked["key"] ?? .null, "rows": [[42]], "cells": [["42"]]])
         try await until("drawn from what came") { drawn.count == 1 }
         XCTAssertEqual(drawn[0]["value"], 42)
         // a stream the server ends is asked for again
@@ -162,11 +247,12 @@ final class FollowTests: XCTestCase {
         let trees = server.trees
         let before = host.fittingSize.height
         let more = rows + (1...6).map { JSON.array([.string("Someone \($0)")]) }
-        server.feeds[0].yield(["columns": ["?t"], "rows": .array(more), "cells": .array(more)])
+        let key = try XCTUnwrap(server.asked[0].body["sources"]?[0]?["key"])
+        server.feeds[0].yield(["key": key, "columns": ["?t"], "rows": .array(more), "cells": .array(more)])
         try await until("drawn again, taller by its rows") { host.fittingSize.height > before }
         XCTAssertEqual(server.trees, trees, "and the UI was not asked for again")
         window.contentView = nil
         window.close()
-        try await until("gone from the screen, the stream is let go") { server.ended == 1 }
+        try await until("gone from the screen, its source is let go of") { server.unsubscribed.count == 1 }
     }
 }

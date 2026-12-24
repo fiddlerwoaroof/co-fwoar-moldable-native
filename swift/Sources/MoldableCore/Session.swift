@@ -65,10 +65,14 @@ public final class Session {
     /// wrong is said, with a way to ask again — never a sign of waiting for ever. The
     /// server's answer, when it comes after, is kept for the next asking.
     @ObservationIgnored public var viewWait: Duration = .seconds(20)
-    /// How long a followed pane's stream that failed waits before it is asked for again,
-    /// the first time (`following`); each failure after doubles it, to `followRetryMost`.
+    /// How long the session's stream of followed sources waits, after it failed, before it
+    /// is opened again, the first time (`following`); each failure after doubles it, to
+    /// `followRetryMost`.
     @ObservationIgnored public var followRetry: Duration = .seconds(1)
     @ObservationIgnored public var followRetryMost: Duration = .seconds(30)
+    /// The session's one stream of the sources its panes follow, and what follows each
+    /// (`Session+Follow`: facts#e0a96377).
+    @ObservationIgnored let follows = FollowStream()
     /// The server being asked for the tree shown, drawn first from the copy or fetched
     /// ahead: its answer, where it differs, is offered (`changed`; nothing waits on it).
     @ObservationIgnored public internal(set) var reconciling: Task<Void, Never>?

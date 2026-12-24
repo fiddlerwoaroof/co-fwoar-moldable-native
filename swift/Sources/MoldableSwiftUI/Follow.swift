@@ -4,7 +4,8 @@ import SwiftUI
 /// A view whose source is followed (`:follow`: work going on in the background,
 /// co.fwoar.moldable.progress), drawn by its kind's maker from the pane the core last
 /// made of it: while it is on screen the session follows the source
-/// (`Session.following`), and when the view goes, so does the stream. The port draws
+/// on its one stream (`Session.following`), and when the view goes the source is let go
+/// of (the stream is kept for what else follows). The port draws
 /// what it is given and decides nothing: what to ask and what each answer makes of the
 /// pane are the core's. A pane the tree gives again (the UI drawn again) is followed
 /// afresh from it.

@@ -522,13 +522,41 @@
 (defn follow-asked
   "What a port asks to keep a pane it shows current (a view whose source says :follow:
   work going on in the background, co.fwoar.moldable.progress) -> {\"path\" \"body\"
-  \"key\"}: POST it and read the answer as Server-Sent Events while the pane is on
-  screen, each event's data handed to `follow-answered`; `key` says which stream it
-  is (two panes of one key are one stream's). Nil where the pane follows nothing —
-  a wiki page, a form, a view drawn by views of its objects — and nothing is asked."
+  \"key\"}: the source's body, carried on the session's one stream under `key` (two
+  panes of one key are one source's) — see `follow-requests`; each event of that key
+  handed to `follow-answered`. Nil where the pane follows nothing — a wiki page, a form,
+  a view drawn by views of its objects — and nothing is asked."
   [pane]
   (when-let [{:strs [path body]} (progress/follow-request pane)]
     {"path" path "body" body "key" (str path " " (pr-str (into (sorted-map) body)))}))
+
+(defn follow-requests
+  "What a port asks to make the session's one stream carry what its panes follow
+  (facts#e0a96377, ticket:acf33e88) -> {\"requests\" [{\"path\" \"body\" \"opens\"} …],
+  \"held\", \"opening\"}: `said` is {\"followed\" key -> body (`follow-asked`'s), \"held\"
+  the keys the server carries, \"stream\" its id or nil, \"opening\"}, as
+  progress/stream-requests reads it. A request that \"opens\" is the stream itself, read
+  as Server-Sent Events, each event given to `follow-event`; the others are POSTed, and
+  an answer that is not 200 given to `follow-refused`."
+  [said]
+  (let [out (progress/stream-requests said)]
+    (assoc out "requests" (vec (for [{:strs [route body]} (get out "requests")]
+                                 {"path" (str "/api/" route) "body" body "opens" (= "follow" route)})))))
+
+(defn follow-event
+  "An event of the session's stream -> {\"do\" \"opened\" \"stream\"} (ask `follow-requests`
+  again with its id), {\"do\" \"route\" \"key\"} (give it to the panes that follow that
+  key, each through `follow-answered`) or {\"do\" \"keep\" \"why\"} (progress/stream-event)."
+  [event]
+  (progress/stream-event event))
+
+(defn follow-refused
+  "A request of `follow-requests` (its \"path\") answered `status` (0: it failed on the
+  way) -> \"reopen\" (the stream is gone: drop it, ask `follow-requests` again),
+  \"unfollow\" (let go of the panes of the keys it named) or \"again\" (in a while)
+  (progress/stream-refused)."
+  [path status]
+  (progress/stream-refused (let [p (str path)] (if (str/starts-with? p "/api/") (subs p 5) p)) status))
 
 (defn follow-answered
   "An event of a followed pane's stream (`payload`) -> {\"do\" \"draw\" \"pane\"} the pane
