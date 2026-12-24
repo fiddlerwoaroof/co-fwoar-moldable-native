@@ -16,18 +16,100 @@ extension FrameManager {
     }
 }
 
-/// What can be done here: its buttons left to right, each as wide as its label, wrapping
-/// where the box is narrow.
+/// What can be done here, drawn as each platform draws a group of related actions
+/// (facts#dc1408f0, facts#45b75575): bordered buttons in the document's order, the one the
+/// group is for — its button's `:primary`, as the layout says, never its place — prominent.
+/// On the Mac a row of push buttons that wraps where the box is narrow (as a sheet's or a
+/// form's buttons stand; not a `ControlGroup`, which joins peer commands into one control
+/// and has no principal one). On iOS a row that keeps what fits and puts the rest of its
+/// buttons in a More menu at its end (`ViewThatFits`), the principal one always shown.
 struct ActionsPane: View {
     let pane: JSON
     let ctx: PaneContext
     var body: some View {
-        WrappingRow(spacing: 8) {
-            ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
+        let layout = ActionsLayout(pane: pane)
+        let label = pane["label"]?.string ?? "Actions"
+        Group {
+            #if os(iOS)
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(layout.keeping.reversed()), id: \.self) { k in
+                    row(layout.row(keeping: k), label: label).fixedSize(horizontal: true, vertical: false)
+                }
+                // where even the principal one and the menu do not fit on a line: they wrap
+                WrappingRow(spacing: 8) { items(layout.row(keeping: 0), label: label) }
+            }
+            #else
+            WrappingRow(spacing: 8) { items(layout.row(keeping: layout.overflowable), label: label) }
+            #endif
         }
+        .buttonStyle(.bordered)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(pane["label"]?.string ?? "Actions")
+        .accessibilityLabel(label)
+    }
+
+    private func row(_ split: ActionsLayout.Row, label: String) -> some View {
+        HStack(spacing: 8) { items(split, label: label) }
+    }
+
+    @ViewBuilder private func items(_ split: ActionsLayout.Row, label: String) -> some View {
+        ForEach(Array(split.inline.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
+        if !split.overflow.isEmpty {
+            Menu {
+                ForEach(Array(split.overflow.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
+            } label: {
+                // (a glyph in a line of text, so the button is as tall as its neighbours)
+                Text("\(Image(systemName: "ellipsis"))")
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .accessibilityLabel("More: \(label)")
+        }
+    }
+}
+
+/// A group of actions as this port reads its pane (portable, so the Mac's tests hold it):
+/// which of its parts may go into an overflow menu — its buttons that are not the group's
+/// principal one (`:primary`, which the layout puts on the button) — and, keeping so many
+/// of them in the row, what stays in the row and what goes in the menu. The row keeps the
+/// document's order; what goes is taken from its end, as a bar's items overflow.
+struct ActionsLayout {
+    let pane: JSON
+    init(pane: JSON) { self.pane = pane }
+
+    /// What stands in the row, and what is in the menu at its end.
+    struct Row: Equatable {
+        let inline: [JSON]
+        let overflow: [JSON]
+    }
+
+    /// Whether a part is a button that may go into the menu: a push-button that is not the
+    /// principal one (anything else — a field, a menu of its own — stays where it is).
+    static func overflows(_ part: JSON) -> Bool {
+        part.tag == "button" && part["gadget"]?["class"]?.string == "push-button"
+            && part["gadget"]?["primary"]?.bool != true
+    }
+
+    /// How many of its parts may go into the menu.
+    var overflowable: Int { pane.children.filter(Self.overflows).count }
+
+    /// The counts of such parts the row may keep, from none to all.
+    var keeping: [Int] { Array(0...overflowable) }
+
+    /// The row keeping the first `k` of the parts that may go: the rest in the menu.
+    func row(keeping k: Int) -> Row {
+        var inline: [JSON] = []
+        var overflow: [JSON] = []
+        var kept = 0
+        for part in pane.children {
+            if Self.overflows(part) {
+                if kept < k { inline.append(part) } else { overflow.append(part) }
+                kept += 1
+            } else {
+                inline.append(part)
+            }
+        }
+        return Row(inline: inline, overflow: overflow)
     }
 }
 
@@ -77,12 +159,19 @@ struct TogetherPane: View {
 /// A collection and what is chosen from it, laid out as the platform lays out a list and
 /// its detail (facts#4759ddd1, facts#45b75575): where there is room — a Mac, an iPad in
 /// regular width — as columns, the collection first and the narrower, the detail beside it
-/// (a list-detail nested in a detail is one more column, wrapping under where there is no
-/// room on a Mac). Where there is not — an iPhone, or an iPad's column too narrow for two —
-/// the collection alone fills the screen, and what is chosen is the next level of the
-/// navigation: pushed, titled with the object, and put away again on going back.
+/// (a list-detail nested in a detail is one more column). Where there is not — an iPhone,
+/// or an iPad's column too narrow for two — the collection alone fills the screen, and what
+/// is chosen is the next level of the navigation: pushed, titled with the object, and put
+/// away again on going back.
 ///
-/// The push is how this port shows the state: an inspector of the detail holding an
+/// On the Mac the columns are split (`SplitColumns`): a divider between each the reader
+/// drags, as a Mac app divides a list from its detail inside a window's content
+/// (facts#dc1408f0). Not a `NavigationSplitView`, which is the window's own columns (its
+/// sidebar, its toolbar) and cannot stand inside a pane of a page that scrolls. Where the
+/// box is too narrow for each column its least, the detail stands under the collection, as
+/// the row it replaces wrapped.
+///
+/// The push is how the iOS port shows the state: an inspector of the detail holding an
 /// object (its slot set by the document's own translator or command, so in the address)
 /// is what is pushed, and Back is the session's step back to the list's address
 /// (`Session.goBack`), or — where the level came with the address — that inspector's
@@ -91,9 +180,9 @@ struct ListDetailPane: View {
     let pane: JSON
     let ctx: PaneContext
     @ScaledMetric(relativeTo: .body) private var em: CGFloat = 16
+    @State private var width: CGFloat?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var width: CGFloat?
     #endif
 
     var body: some View {
@@ -101,16 +190,30 @@ struct ListDetailPane: View {
         #if os(iOS)
         let arrangement = ListDetailLayout.arrangement(
             compactWidth: sizeClass == .compact, width: width, least: 16 * em, spacing: 20, canPush: true)
+        #else
+        let arrangement = ListDetailLayout.arrangement(
+            compactWidth: false, width: width, least: 16 * em, spacing: 20, canPush: false, parts: pane.children.count)
+        #endif
         Group {
             switch arrangement {
             case .columns:
-                columns
+                columns(layout)
+            case .stacked:
+                VStack(alignment: .leading, spacing: 20) {
+                    ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             case .push:
+                #if os(iOS)
                 VStack(alignment: .leading, spacing: 0) {
                     if let collection = layout.collection { ctx.draw(collection) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(ListDetailPusher(level: layout.level, ctx: ctx))
+                #else
+                // (never: the Mac's navigation has no levels to push)
+                columns(layout)
+                #endif
             }
         }
         .onGeometryChange(for: CGFloat.self) {
@@ -118,15 +221,102 @@ struct ListDetailPane: View {
         } action: {
             width = $0
         }
-        #else
-        columns
-        #endif
     }
 
-    private var columns: some View {
+    @ViewBuilder private func columns(_ layout: ListDetailLayout) -> some View {
+        #if os(macOS)
+        SplitColumns(parts: (layout.collection.map { [$0] } ?? []) + layout.detail, ctx: ctx, least: 16 * em, total: width ?? 0)
+        #else
         RatioRow(weights: [2, 3], spacing: 20, top: true, least: 16 * em) {
             ForEach(Array(pane.children.enumerated()), id: \.offset) { _, child in ctx.draw(child) }
         }
+        #endif
+    }
+}
+
+#if os(macOS)
+/// Columns with a divider between each that the reader drags, as a Mac app divides a list
+/// from its detail inside a window's content (the cursor a column-resize one over it, the
+/// divider adjustable by assistive technology too). Drawn here, not by `HSplitView`: an
+/// `NSSplitView` inside a page that scrolls is not placed where SwiftUI lays it out (it
+/// covers what is above it), and it would take the page's whole height.
+struct SplitColumns: View {
+    let parts: [JSON]
+    let ctx: PaneContext
+    let least: CGFloat
+    let total: CGFloat
+    /// Each column's share of the width, once the reader has dragged a divider.
+    @State private var dragged: [CGFloat]?
+    @State private var start: [CGFloat]?
+    private static let handle: CGFloat = 21
+
+    var body: some View {
+        let widths = SplitShares.widths(
+            shares: dragged ?? SplitShares.initial(parts.count), total: total - Self.handle * CGFloat(max(parts.count - 1, 0)))
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
+                ctx.draw(part)
+                    .frame(width: i < widths.count && total > 0 ? widths[i] : nil, alignment: .topLeading)
+                    .frame(maxWidth: total > 0 ? nil : .infinity, alignment: .topLeading)
+                if i < parts.count - 1 { divider(i) }
+            }
+        }
+        // (the row as tall as its tallest column, so each divider runs its whole height)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func divider(_ i: Int) -> some View {
+        let room = total - Self.handle * CGFloat(max(parts.count - 1, 0))
+        let move = { (by: CGFloat) in
+            let base = start ?? dragged ?? SplitShares.initial(parts.count)
+            dragged = SplitShares.moved(base, divider: i, by: by, room: room, least: least)
+        }
+        return Divider()
+            .frame(maxHeight: .infinity)
+            .frame(width: Self.handle)
+            .contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { drag in
+                        if start == nil { start = dragged ?? SplitShares.initial(parts.count) }
+                        move(drag.translation.width)
+                    }
+                    .onEnded { _ in start = nil }
+            )
+            .accessibilityElement()
+            .accessibilityLabel("Divider")
+            .accessibilityAdjustableAction { direction in
+                start = nil
+                move(direction == .increment ? room / 20 : -room / 20)
+            }
+    }
+}
+#endif
+
+/// The shares of a split's width (portable, so the Mac's tests hold it): the collection
+/// two parts, each column of the detail three, as the row it replaces gave them; a
+/// divider dragged moves width between the two columns beside it, neither below its least.
+enum SplitShares {
+    static func initial(_ n: Int) -> [CGFloat] {
+        guard n > 0 else { return [] }
+        let parts: [CGFloat] = [2] + Array(repeating: 3, count: n - 1)
+        let sum = parts.reduce(0, +)
+        return parts.map { $0 / sum }
+    }
+
+    static func widths(shares: [CGFloat], total: CGFloat) -> [CGFloat] { shares.map { $0 * max(total, 0) } }
+
+    static func moved(_ shares: [CGFloat], divider i: Int, by: CGFloat, room: CGFloat, least: CGFloat) -> [CGFloat] {
+        guard room > 0, i + 1 < shares.count else { return shares }
+        var out = shares
+        let pair = shares[i] + shares[i + 1]
+        let floor = min(least / room, pair / 2)
+        let left = min(max(shares[i] + by / room, floor), pair - floor)
+        out[i] = left
+        out[i + 1] = pair - left
+        return out
     }
 }
 
@@ -137,18 +327,25 @@ struct ListDetailLayout {
     let pane: JSON
     init(pane: JSON) { self.pane = pane }
 
-    /// How a list-detail stands: side by side, or its detail the next level.
-    enum Arrangement: Equatable { case columns, push }
+    /// How a list-detail stands: side by side, one under another, or its detail the next
+    /// level.
+    enum Arrangement: Equatable { case columns, stacked, push }
 
     /// Columns where there is room for two (each its least, the gap between); the next
-    /// level where the window is compact or the box too narrow — only where the port's
-    /// navigation has levels (`canPush`: a navigation stack is there to push onto).
+    /// level where the window is compact or the box too narrow — where the port's
+    /// navigation has levels (`canPush`: a navigation stack is there to push onto). Where
+    /// it has none (the Mac), one under another where the box is too narrow for each of its
+    /// `parts` a column its least.
     static func arrangement(
-        compactWidth: Bool, width: CGFloat?, least: CGFloat, spacing: CGFloat, canPush: Bool
+        compactWidth: Bool, width: CGFloat?, least: CGFloat, spacing: CGFloat, canPush: Bool, parts: Int = 2
     )
         -> Arrangement
     {
-        guard canPush else { return .columns }
+        guard canPush else {
+            let n = CGFloat(max(parts, 2))
+            if let width, width < n * least + (n - 1) * spacing { return .stacked }
+            return .columns
+        }
         if compactWidth { return .push }
         if let width, width < 2 * least + spacing { return .push }
         return .columns

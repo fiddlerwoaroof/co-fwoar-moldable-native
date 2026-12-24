@@ -25,3 +25,42 @@ final class FormLayoutTests: XCTestCase {
         XCTAssertTrue(FormLayout(pane: pane).rows.isEmpty)
     }
 }
+
+/// A group of actions drawn as the platform draws one (ticket 3ec6ecec, facts#dc1408f0): what
+/// may go into its overflow menu is its buttons that are not the principal one — which its
+/// button says (`primary`), not its place — taken from the end, the row in its order.
+final class ActionsLayoutTests: XCTestCase {
+    private func button(_ label: String, primary: Bool = false) -> JSON {
+        var gadget: [String: JSON] = ["class": .string("push-button"), "label": .string(label)]
+        if primary { gadget["primary"] = .bool(true) }
+        return .object(["tag": .string("button"), "gadget": .object(gadget)])
+    }
+
+    private func labels(_ parts: [JSON]) -> [String] { parts.compactMap { $0["gadget"]?["label"]?.string } }
+
+    func testThePrincipalOneNeverOverflows() {
+        let pane = JSON.object([
+            "tag": .string("actions"),
+            "children": .array([button("Retry"), button("Approve", primary: true), button("Clean up")]),
+        ])
+        let layout = ActionsLayout(pane: pane)
+        XCTAssertEqual(layout.overflowable, 2)
+        XCTAssertEqual(layout.keeping, [0, 1, 2])
+        XCTAssertEqual(labels(layout.row(keeping: 2).inline), ["Retry", "Approve", "Clean up"])
+        XCTAssertTrue(layout.row(keeping: 2).overflow.isEmpty)
+        XCTAssertEqual(labels(layout.row(keeping: 1).inline), ["Retry", "Approve"])
+        XCTAssertEqual(labels(layout.row(keeping: 1).overflow), ["Clean up"])
+        XCTAssertEqual(labels(layout.row(keeping: 0).inline), ["Approve"])
+        XCTAssertEqual(labels(layout.row(keeping: 0).overflow), ["Retry", "Clean up"])
+    }
+
+    func testWhatIsNotAButtonStaysInTheRow() {
+        let pane = JSON.object([
+            "tag": .string("actions"),
+            "children": .array([.object(["tag": .string("menu")]), button("hybrid")]),
+        ])
+        let row = ActionsLayout(pane: pane).row(keeping: 0)
+        XCTAssertEqual(row.inline.map(\.tag), ["menu"])
+        XCTAssertEqual(labels(row.overflow), ["hybrid"])
+    }
+}
