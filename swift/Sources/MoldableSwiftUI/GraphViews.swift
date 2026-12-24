@@ -18,7 +18,7 @@ func cssColor(_ text: String?) -> Color {
 }
 
 /// What a view cannot draw, said plainly.
-private struct Problem: View {
+struct Problem: View {
     let text: String
     var body: some View { Text(text).foregroundStyle(.secondary).font(.callout) }
 }

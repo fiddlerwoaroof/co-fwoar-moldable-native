@@ -40,6 +40,7 @@ extension FrameManager {
         register("table") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { TablePane(pane: p, ctx: c) }) }
         register("list") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { ListPane(pane: p, ctx: c) }) }
         register("stat") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { StatPane(pane: p) }) }
+        register("workflow") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { WorkflowPane(pane: p) }) }
         register("choose") { p, c in
             // a control: its label says what it is (a source's name is no heading)
             // drawn as a control, not a panel: its label says what it is (a source's name is no
