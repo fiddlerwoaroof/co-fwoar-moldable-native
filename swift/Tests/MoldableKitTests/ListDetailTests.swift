@@ -72,7 +72,14 @@ final class ListDetailTests: XCTestCase {
         XCTAssertEqual(level.panes.first?.tag, "inspector", "the detail is what is pushed")
         XCTAssertEqual(DetailLevelStep.next(shown: false, wanted: level, appeared: true), .push(animated: true))
         XCTAssertEqual(DetailLevelStep.next(shown: true, wanted: level, appeared: true), .update, "drawn again: the same level")
-        XCTAssertEqual(layout.collection, list, "the list under it is as it was")
+        // the list under it is as it was, but for the row of what is chosen, marked
+        func unmarked(_ p: JSON?) -> JSON? {
+            guard case .object(var o)? = p else { return p }
+            o["chosen"] = nil
+            return .object(o)
+        }
+        XCTAssertEqual(unmarked(layout.collection), unmarked(list), "the list under it is as it was")
+        XCTAssertEqual(layout.collection?["chosen"], [0], "but for the row of what is chosen")
 
         // Back: a step back in the history, to the list's address and its state
         XCTAssertEqual(DetailLevelStep.goingBack(from: level).map(\.activation), [["clear-slot", "who"]])
@@ -106,6 +113,40 @@ final class ListDetailTests: XCTestCase {
         XCTAssertEqual(s.state["who"] ?? .null, .null, "the slot is empty")
         XCTAssertEqual(s.address, "/ui/picks", "and the address the list's")
         XCTAssertNil(try listDetail(s).level)
+    }
+
+    /// The collection says which of its rows holds what the detail shows (the core's
+    /// `"chosen"`; ticket 2d176c9e): none while nothing is chosen, that one once it is.
+    /// On the Mac it is the table's selection, given without running anything; a row
+    /// the reader selects is its object selected.
+    func testTheCollectionMarksWhatIsChosen() async throws {
+        let s = try await session()
+        await s.follow("/ui/picks")
+        func table() throws -> JSON { try XCTUnwrap(try listDetail(s).collection) }
+        XCTAssertEqual(TableOrder.chosen(try table()), [], "a choice to hold, nothing chosen")
+        await s.gesture("select", on: ada)
+        let chosen = try XCTUnwrap(TableOrder.chosen(try table()))
+        XCTAssertEqual(chosen.map { $0.array?.first?["object"] }, ["ada"], "the row of what is chosen")
+        XCTAssertNil(TableOrder.chosen(["tag": "table", "rows": []]), "a table with no choice to hold")
+        #if os(macOS)
+        let rows = try XCTUnwrap(try table()["rows"]?.array)
+        let ctx = PaneContext(session: s, manager: .standard())
+        let coordinator = MacTable.Coordinator()
+        let view = OpenTable()
+        view.dataSource = coordinator
+        view.delegate = coordinator
+        coordinator.table = view
+        coordinator.update(columns: ["p", "b"], rows: rows, order: nil, chosen: chosen, ctx: ctx)
+        let at = try XCTUnwrap(rows.firstIndex { chosen.contains($0) })
+        XCTAssertEqual(view.selectedRowIndexes, IndexSet(integer: at), "what is chosen is the selection")
+        XCTAssertEqual(s.state["who"], "ada", "and nothing was run for it")
+        // a row the reader selects: its object selected, through the loop
+        let other = try XCTUnwrap(rows.indices.first { $0 != at })
+        let object = try XCTUnwrap(rows[other].array?.first?["object"]?.string)
+        view.selectRowIndexes(IndexSet(integer: other), byExtendingSelection: false)
+        for _ in 0..<50 where s.state["who"]?.string != object { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(s.state["who"]?.string, object, "the row selected is what is chosen")
+        #endif
     }
 
     /// Back is a step in the history only to this UI's own address before the item.

@@ -11,7 +11,12 @@ import UniformTypeIdentifiers
 // presentation as anywhere else (a hosting view, reused), so a click or a menu on an
 // object goes through the one command loop; type-select on the first column; a row
 // opened (double-click, Return) is its object selected; a row dragged is its object,
-// on the pasteboard as a presentation and as text. Elsewhere `TablePane` draws it.
+// on the pasteboard as a presentation and as text. Where what is chosen from the table is
+// shown beside it (a list-detail's detail; the pane's `chosen`), its row is the table's
+// selection, drawn as AppKit draws one; and a row the reader selects (a click beside its
+// object, the arrow keys) is its object selected, as a Mac list chooses what its detail
+// shows. A selection made because the state says so runs nothing. Elsewhere `TablePane`
+// draws it.
 
 /// The pasteboard's kind for an object of the framework, as JSON (its presentation):
 /// what a row or a presentation dragged carries, and what a drop gives its command.
@@ -22,6 +27,8 @@ struct MacTable: NSViewRepresentable {
     let rows: [JSON]
     /// How the table stands where the document holds it: nil, and it sorts itself.
     var order: TableOrder?
+    /// The rows that hold what is chosen from the table, or nil where it holds no choice.
+    var chosen: Set<JSON>?
     let ctx: PaneContext
     /// Each column's width (`Sizes`).
     var widths: [CGFloat] = []
@@ -151,7 +158,7 @@ struct MacTable: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.update(columns: columns.map(\.text), rows: rows, order: order, ctx: ctx)
+        context.coordinator.update(columns: columns.map(\.text), rows: rows, order: order, chosen: chosen, ctx: ctx)
         context.coordinator.size(widths)
     }
 
@@ -163,10 +170,16 @@ struct MacTable: NSViewRepresentable {
         var shown: [JSON] = []
         var ctx: PaneContext?
         var order: TableOrder?
+        var chosen: Set<JSON>?
         private var sizing = false
+        /// While the table is given the selection the state says: nothing is run for it.
+        private var marking = false
 
-        func update(columns: [String], rows: [JSON], order: TableOrder?, ctx: PaneContext) {
+        func update(columns: [String], rows: [JSON], order: TableOrder?, chosen: Set<JSON>?, ctx: PaneContext) {
             self.ctx = ctx
+            let moved = chosen != self.chosen
+            self.chosen = chosen
+            defer { mark(reveal: moved) }
             guard let table else { return }
             // whether the document sorts it decides what a heading is: made again if that changed
             if columns != names || (order == nil) != (self.order == nil) {
@@ -196,6 +209,31 @@ struct MacTable: NSViewRepresentable {
             } else {
                 sort()
             }
+        }
+
+        /// The rows that hold what is chosen, the table's selection (and, where that changed,
+        /// brought into view) — set as the state says, so it runs nothing.
+        func mark(reveal: Bool = false) {
+            guard let table, let chosen else { return }
+            let rows = IndexSet(shown.indices.filter { chosen.contains(shown[$0]) })
+            if rows != table.selectedRowIndexes {
+                marking = true
+                table.selectRowIndexes(rows, byExtendingSelection: false)
+                marking = false
+            }
+            if reveal, let first = rows.first { table.scrollRowToVisible(first) }
+        }
+
+        /// A row the reader selected, in a table that holds a choice: its object selected,
+        /// as a click on it selects it (a selection made because the state says so, or of
+        /// what is chosen already, runs nothing). Nothing selected is what is chosen again.
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !marking, let table, let chosen, let ctx else { return }
+            let row = table.selectedRow
+            guard row >= 0 else { return mark() }
+            guard !chosen.contains(shown[row]), let object = object(row) else { return }
+            let given = ctx.given
+            Task { await ctx.session.gesture("select", on: object, given: given) }
         }
 
         /// The columns as wide as they are worked out to be (not while a reader drags one).
@@ -248,6 +286,8 @@ struct MacTable: NSViewRepresentable {
                 shown = given
             }
             table.reloadData()
+            // (the selection is of rows by place: what is chosen is where the sort put it)
+            mark()
         }
 
         /// What a cell says, to sort and type-select by.
