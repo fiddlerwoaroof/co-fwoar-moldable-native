@@ -119,7 +119,7 @@ final class ListDetailTests: XCTestCase {
 
     /// Where there is room — an iPad in regular width, the Mac — the list and its detail are
     /// columns; a list-detail too narrow for two on an iPad is the next level, and on the Mac
-    /// (no navigation stack to push onto) still columns, wrapping as a row does.
+    /// (no navigation stack to push onto) its parts one under another.
     func testInRegularWidthTheyAreColumns() {
         let least: CGFloat = 256
         XCTAssertEqual(
@@ -131,8 +131,17 @@ final class ListDetailTests: XCTestCase {
             ListDetailLayout.arrangement(compactWidth: false, width: 400, least: least, spacing: 20, canPush: true), .push,
             "a list-detail nested in a narrow column")
         XCTAssertEqual(
-            ListDetailLayout.arrangement(compactWidth: true, width: 390, least: least, spacing: 20, canPush: false), .columns,
+            ListDetailLayout.arrangement(compactWidth: true, width: 390, least: least, spacing: 20, canPush: false), .stacked,
             "nothing to push onto")
+        XCTAssertEqual(
+            ListDetailLayout.arrangement(compactWidth: false, width: 900, least: least, spacing: 20, canPush: false), .columns,
+            "the Mac's split, where each column has its least")
+        XCTAssertEqual(
+            ListDetailLayout.arrangement(compactWidth: false, width: 600, least: least, spacing: 20, canPush: false, parts: 3),
+            .stacked, "three columns need room for three")
+        XCTAssertEqual(
+            ListDetailLayout.arrangement(compactWidth: false, width: nil, least: least, spacing: 20, canPush: false), .columns,
+            "before its width is known")
     }
 
     /// A list-detail nested in a detail is a level of its own: the outer one's level is
@@ -166,5 +175,25 @@ final class ListDetailTests: XCTestCase {
         XCTAssertEqual(level?.title, "A one")
         XCTAssertEqual(level?.closes.map { Gadget($0).activation }, [["clear-slot", "a"]])
         XCTAssertEqual(ListDetailLayout(pane: inner).level?.closes.map { Gadget($0).activation }, [["clear-slot", "b"]])
+    }
+}
+
+/// The Mac's split (ticket 3ec6ecec): the collection two parts of the width and each column
+/// of the detail three, as the row it replaces gave them; a divider dragged moves width
+/// between the two columns beside it, and neither goes below its least.
+final class SplitSharesTests: XCTestCase {
+    func testADividerMovesWidthBetweenItsNeighboursAndNoFurther() {
+        XCTAssertEqual(SplitShares.initial(2), [0.4, 0.6])
+        XCTAssertEqual(SplitShares.widths(shares: [0.4, 0.6], total: 1000), [400, 600])
+        let moved = SplitShares.moved([0.4, 0.6], divider: 0, by: 100, room: 1000, least: 256)
+        XCTAssertEqual(moved[0], 0.5, accuracy: 1e-9)
+        XCTAssertEqual(moved[1], 0.5, accuracy: 1e-9)
+        let far = SplitShares.moved([0.4, 0.6], divider: 0, by: 900, room: 1000, least: 256)
+        XCTAssertEqual(far[1], 0.256, accuracy: 1e-9, "the detail keeps its least")
+        let back = SplitShares.moved([0.4, 0.6], divider: 0, by: -900, room: 1000, least: 256)
+        XCTAssertEqual(back[0], 0.256, accuracy: 1e-9, "and so does the collection")
+        let three = SplitShares.moved(SplitShares.initial(3), divider: 1, by: 50, room: 1000, least: 100)
+        XCTAssertEqual(three[0], SplitShares.initial(3)[0], "a divider moves only its neighbours")
+        XCTAssertEqual(three.reduce(0, +), 1, accuracy: 1e-9)
     }
 }
