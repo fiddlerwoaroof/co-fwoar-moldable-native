@@ -201,7 +201,11 @@ public final class FrameManager {
             let views = (pane["views"]?.array ?? []).compactMap(\.string)
             return AnyView(Island(html: html, ctx: ctx, views: views))
         }
-        if let make = makers[pane.tag] { return make(pane, ctx) }
+        if let make = makers[pane.tag] {
+            // a view that follows its source is kept current while it is shown (Follow.swift)
+            if pane["follow"] != nil { return AnyView(FollowedPane(pane: pane, ctx: ctx, make: make)) }
+            return make(pane, ctx)
+        }
         if let gadget = pane["gadget"] { return AnyView(GadgetView(gadget, label: pane["label"]?.string, ctx: ctx)) }
         if let form = pane["form"] { return AnyView(FormView(form: form, ctx: ctx)) }
         if !pane.children.isEmpty { return AnyView(StackPane(pane: pane, ctx: ctx)) }

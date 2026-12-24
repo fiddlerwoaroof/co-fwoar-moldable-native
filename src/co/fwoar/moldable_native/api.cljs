@@ -639,6 +639,18 @@
   [said]
   (out (loop/underneath (in said))))
 
+(defn ^:export follow-asked
+  "A JSON string in, JSON out: a pane shown -> what to ask to keep it current
+  ({\"path\" \"body\" \"key\"}), or null where it follows nothing (loop/follow-asked)."
+  [pane]
+  (out (loop/follow-asked (in pane))))
+
+(defn ^:export follow-answered
+  "JSON strings in, JSON out: a followed pane and an event of its stream -> {\"do\"
+  \"draw\" \"pane\"} or {\"do\" \"keep\" [\"why\"]} (loop/follow-answered)."
+  [pane payload]
+  (out (loop/follow-answered (in pane) (in payload))))
+
 (defn ^:export wrote
   "JSON strings in, JSON out: a command of the session's own wrote while `key` was
   shown -> the writes the port holds after (loop/wrote)."
@@ -906,6 +918,8 @@
              :accepted     accepted
              :acceptedClears accepted-clears
              :underneath   underneath
+             :followAsked    follow-asked
+             :followAnswered follow-answered
              :wrote        wrote
              :rebuilt      rebuilt
              :syncAsk      sync-ask

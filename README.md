@@ -46,6 +46,8 @@ moldableCore.withheld(table)                                // why, for those th
 moldableCore.bareKeys(table, tested, state)                 // the keys pressed with no modifier that run a command now: {key: command}
 moldableCore.address(table, frame, path)                    // what an address runs, by the frame's routes
 moldableCore.executed(table, frame, command, given)         // where a command that ran is shown ({path history})
+moldableCore.followAsked(pane)                              // what to ask to keep a pane whose source says :follow current ({path body key}), or null
+moldableCore.followAnswered(pane, payload)                  // an event of that stream -> {do: "draw", pane} or {do: "keep"}
 ```
 
 **A tool's mode, and the designer.** While a tool is shown its own commands are in force
@@ -120,6 +122,13 @@ asks the core and then changes the session by the answer does so in a turn
 written by `OfflineCache.ask` and `later`. `MainThreadWatch.watching { … }` returns what of all this
 ran on the main thread, for a test to fail by; Instruments shows the same as signposts
 (subsystem `co.fwoar.moldable`).
+
+**A followed source.** A view whose source says `:follow` (work going on in the
+background) is kept current while it is on screen: the core says what to ask
+(`followAsked`) and makes the pane again from each event (`followAnswered`, asking
+`interact/underneath` with `follows`); the port opens the stream through its transport
+(`Session.following`: Server-Sent Events, over HTTP or Iroh), draws the pane it is given,
+and lets the stream go when the view goes (`FollowedPane`). A page never says it follows.
 
 **The conformance test**: for every document the framework comes with, and one that
 uses each pane drawn natively, the pane tree the core makes (evaluated by node as one

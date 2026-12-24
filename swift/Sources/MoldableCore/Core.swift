@@ -446,6 +446,23 @@ extension Core {
         return try json("underneath", [JSON.object(said).serialized])
     }
 
+    /// What to ask to keep a pane shown current — a view whose source says `:follow`, work
+    /// going on in the background (co.fwoar.moldable.progress) -> {"path" "body" "key"}, to
+    /// POST and read as Server-Sent Events while it is on screen; nil where the pane
+    /// follows nothing (a page never does). The core's to say (loop/follow-asked).
+    public func followAsked(_ pane: JSON) throws -> JSON? {
+        let asked = try json("followAsked", [pane.serialized])
+        return asked.isNull ? nil : asked
+    }
+
+    /// An event of a followed pane's stream -> {"do": "draw", "pane"} the pane made again
+    /// from it, or {"do": "keep"} (the same; or, with "why", nothing to draw of it): the
+    /// framework's decision (interact/underneath with `follows`: what is watched is drawn
+    /// as it goes on, facts#7ac442e1), the browser's too (loop/follow-answered).
+    public func followAnswered(pane: JSON, payload: JSON) throws -> JSON {
+        try json("followAnswered", [pane.serialized, payload.serialized])
+    }
+
     /// What the sheet naming a wanted object gave ({argument text}; `naming` is what
     /// the command loop said to ask) -> the object to give the command, or nil where
     /// its field was left empty: it is still to be pointed at.
