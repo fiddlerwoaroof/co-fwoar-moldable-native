@@ -67,6 +67,15 @@ public struct TableOrder: Equatable {
         return cell.isPresentation ? cell.presentationTitle : cell.text
     }
 
+    /// The rows of a table pane that hold what is chosen from it (a list-detail's detail
+    /// shows it; the core says which, `"chosen"`: indexes into its rows), or nil where the
+    /// table holds no choice — it is in no list-detail and names no slot for one.
+    public static func chosen(_ pane: JSON) -> Set<JSON>? {
+        guard let at = pane["chosen"]?.array else { return nil }
+        let rows = pane["rows"]?.array ?? []
+        return Set(at.compactMap { $0.number.map(Int.init) }.filter(rows.indices.contains).map { rows[$0] })
+    }
+
     /// Rows sorted by what a column's cells say (as the Finder sorts names), or as
     /// given where no order is asked for.
     public static func sorted(_ rows: [JSON], by order: Local?) -> [JSON] {
@@ -95,6 +104,7 @@ struct TablePane: View {
         // where the document holds the order (a `:sort` slot) the rows come in it and
         // a heading is a command; otherwise the table sorts what it has
         let order = TableOrder(pane)
+        let chosen = TableOrder.chosen(pane)
         if given.isEmpty {
             Text("no results").foregroundStyle(.secondary)
         } else {
@@ -105,10 +115,10 @@ struct TablePane: View {
                 let sizes = MacTable.Sizes(columns: columns.map(\.text), rows: given)
                 Group {
                     if let widths = sizes.widths(in: room ?? .infinity) {
-                        MacTable(columns: columns, rows: given, order: order, ctx: ctx, widths: widths)
+                        MacTable(columns: columns, rows: given, order: order, chosen: chosen, ctx: ctx, widths: widths)
                             .frame(height: sizes.height(widths, ctx: ctx))
                     } else {
-                        cards(columns, order == nil ? TableOrder.sorted(given, by: local) : given, order)
+                        cards(columns, order == nil ? TableOrder.sorted(given, by: local) : given, order, chosen)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -117,8 +127,8 @@ struct TablePane: View {
                 let rows = order == nil ? TableOrder.sorted(given, by: local) : given
                 // a grid where the box is wide enough for it; else a card per row (a phone)
                 ViewThatFits(in: .horizontal) {
-                    grid(columns, rows, order).fixedSize(horizontal: true, vertical: false)
-                    cards(columns, rows, order)
+                    grid(columns, rows, order, chosen).fixedSize(horizontal: true, vertical: false)
+                    cards(columns, rows, order, chosen)
                 }
                 #endif
                 if let order, let line = order.line {
@@ -152,7 +162,17 @@ struct TablePane: View {
         }
     }
 
-    private func cards(_ columns: [JSON], _ rows: [JSON], _ order: TableOrder?) -> some View {
+    /// The context a row is drawn in: one that holds what is chosen shows its object
+    /// chosen (as a column browser shows its selection: `PaneContext.opened`).
+    private func context(_ row: JSON, _ chosen: Set<JSON>?) -> PaneContext {
+        guard chosen?.contains(row) == true, let object = row.array?.first(where: \.isPresentation)?["object"]?.string
+        else { return ctx }
+        var c = ctx
+        c.opened = object
+        return c
+    }
+
+    private func cards(_ columns: [JSON], _ rows: [JSON], _ order: TableOrder?, _ chosen: Set<JSON>?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             // no headings to press in a column of cards: a menu of them (none where
             // the document draws the table and holds no order to change)
@@ -168,6 +188,8 @@ struct TablePane: View {
             }
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 let cells = row.array ?? []
+                let isChosen = chosen?.contains(row) == true
+                let ctx = context(row, chosen)
                 VStack(alignment: .leading, spacing: 2) {
                     if let head = cells.first { Cell(cell: head, ctx: ctx).font(.body.weight(.medium)) }
                     ForEach(Array(cells.dropFirst().enumerated()), id: \.offset) { i, cell in
@@ -179,12 +201,18 @@ struct TablePane: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
-                .background(RoundedRectangle(cornerRadius: 6).fill(.background))
+                .background {
+                    // the card of what is chosen, as a list marks its selection
+                    RoundedRectangle(cornerRadius: 6).fill(
+                        isChosen ? AnyShapeStyle(Color.accentColor.opacity(0.15)) : AnyShapeStyle(.background))
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
     }
 
-    private func grid(_ columns: [JSON], _ rows: [JSON], _ order: TableOrder?) -> some View {
+    private func grid(_ columns: [JSON], _ rows: [JSON], _ order: TableOrder?, _ chosen: Set<JSON>?) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
             GridRow {
                 ForEach(Array(columns.enumerated()), id: \.offset) { i, c in
@@ -205,6 +233,7 @@ struct TablePane: View {
             }
             Divider()
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                let ctx = context(row, chosen)
                 GridRow {
                     ForEach(Array((row.array ?? []).enumerated()), id: \.offset) { _, cell in Cell(cell: cell, ctx: ctx) }
                 }
