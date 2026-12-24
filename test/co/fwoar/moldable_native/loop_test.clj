@@ -879,3 +879,38 @@
       (is (= {"do" "keep"} (loop/follow-answered (first before) (payload (people "ada") (first before)))))
       (is (= "keep" (get (loop/follow-answered (first before) {"type" "alive"}) "do")))
       (is (= "keep" (get (loop/follow-answered (first before) {"error" "bad query"}) "do"))))))
+
+;; Every pane a session follows comes on one stream (facts#e0a96377, ticket:acf33e88):
+;; the core says what to ask to make it carry what is followed, whose an event is, and
+;; what a refusal means; the port sends the requests and routes by key.
+
+(deftest the-panes-a-session-follows-come-on-one-stream
+  (let [a {"query" "[:find ?x]" "inputs" [] "view" "table"}
+        b {"query" "[:find ?y]" "inputs" [] "view" "stat"}]
+    (testing "nothing followed: nothing asked"
+      (is (= {"requests" [] "held" [] "opening" false} (loop/follow-requests {"followed" {}}))))
+    (testing "no stream: one opened with every source followed, each with its key"
+      (let [out (loop/follow-requests {"followed" {"a" a "b" b}})]
+        (is (= [{"path" "/api/follow" "opens" true
+                 "body" {"sources" [(assoc a "key" "a") (assoc b "key" "b")]}}]
+               (get out "requests")))
+        (is (= ["a" "b"] (get out "held")))
+        (is (true? (get out "opening")))))
+    (testing "while it is opening, nothing more is asked"
+      (is (= [] (get (loop/follow-requests {"followed" {"a" a "b" b "c" b} "held" ["a" "b"] "opening" true}) "requests"))))
+    (testing "once it said its id: what is followed and not carried is subscribed, what is carried and not followed let go"
+      (is (= [{"path" "/api/follow/subscribe" "opens" false "body" {"stream" "s1" "sources" [(assoc b "key" "c")]}}
+              {"path" "/api/follow/unsubscribe" "opens" false "body" {"stream" "s1" "keys" ["a"]}}]
+             (get (loop/follow-requests {"followed" {"b" b "c" b} "held" ["a" "b"] "stream" "s1"}) "requests")))
+      (is (= [] (get (loop/follow-requests {"followed" {"b" b} "held" ["b"] "stream" "s1"}) "requests"))
+          "what it carries already is not asked again"))
+    (testing "an event says whose it is"
+      (is (= {"do" "opened" "stream" "s1"} (loop/follow-event {"type" "open" "stream" "s1"})))
+      (is (= {"do" "route" "key" "a"} (loop/follow-event {"key" "a" "rows" []})))
+      (is (= "keep" (get (loop/follow-event {"type" "alive"}) "do"))))
+    (testing "a refusal: a stream gone is opened again; a source refused is let go; a failure asked again"
+      (is (= "reopen" (loop/follow-refused "/api/follow/subscribe" 410)))
+      (is (= "unfollow" (loop/follow-refused "/api/follow/subscribe" 403)))
+      (is (= "unfollow" (loop/follow-refused "/api/follow" 404)))
+      (is (= "again" (loop/follow-refused "/api/follow/subscribe" 0)))
+      (is (= "again" (loop/follow-refused "/api/follow" 502))))))

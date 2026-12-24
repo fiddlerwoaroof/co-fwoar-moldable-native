@@ -447,8 +447,8 @@ extension Core {
     }
 
     /// What to ask to keep a pane shown current — a view whose source says `:follow`, work
-    /// going on in the background (co.fwoar.moldable.progress) -> {"path" "body" "key"}, to
-    /// POST and read as Server-Sent Events while it is on screen; nil where the pane
+    /// going on in the background (co.fwoar.moldable.progress) -> {"path" "body" "key"}: the
+    /// source carried on the session's one stream while it is on screen; nil where the pane
     /// follows nothing (a page never does). The core's to say (loop/follow-asked).
     public func followAsked(_ pane: JSON) throws -> JSON? {
         let asked = try json("followAsked", [pane.serialized])
@@ -461,6 +461,15 @@ extension Core {
     /// as it goes on, facts#7ac442e1), the browser's too (loop/follow-answered).
     public func followAnswered(pane: JSON, payload: JSON) throws -> JSON {
         try json("followAnswered", [pane.serialized, payload.serialized])
+    }
+
+    /// The session's one stream of followed sources (facts#e0a96377): the requests that make
+    /// it carry what is followed (loop/follow-requests), whose an event is (follow-event),
+    /// what a refusal of `status` means: "reopen", "unfollow", "again" (follow-refused).
+    public func followRequests(_ said: JSON) throws -> JSON { try json("followRequests", [said.serialized]) }
+    public func followEvent(_ event: JSON) throws -> JSON { try json("followEvent", [event.serialized]) }
+    public func followRefused(path: String, status: Int) throws -> String {
+        try string("followRefused", [path, status]) ?? "again"
     }
 
     /// What the sheet naming a wanted object gave ({argument text}; `naming` is what

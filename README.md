@@ -124,11 +124,16 @@ ran on the main thread, for a test to fail by; Instruments shows the same as sig
 (subsystem `co.fwoar.moldable`).
 
 **A followed source.** A view whose source says `:follow` (work going on in the
-background) is kept current while it is on screen: the core says what to ask
-(`followAsked`) and makes the pane again from each event (`followAnswered`, asking
-`interact/underneath` with `follows`); the port opens the stream through its transport
-(`Session.following`: Server-Sent Events, over HTTP or Iroh), draws the pane it is given,
-and lets the stream go when the view goes (`FollowedPane`). A page never says it follows.
+background) is kept current while it is on screen, on the session's one stream of the
+server's (facts#e0a96377): the core says what to ask for a pane (`followAsked`), what
+requests make the stream carry what is followed (`followRequests`: opened once with the
+sources followed, then subscribed to and let go of as panes come and go), whose an event
+is (`followEvent`), what a refusal means (`followRefused`), and makes the pane again from
+each event (`followAnswered`, asking `interact/underneath` with `follows`); the session
+sends the requests through its transport and hands each pane made to what follows its
+key (`Session.following`: Server-Sent Events, over HTTP or Iroh), and a port draws the
+pane it is given, its source let go of when the view goes (`FollowedPane`). A page never
+says it follows.
 
 **The conformance test**: for every document the framework comes with, and one that
 uses each pane drawn natively, the pane tree the core makes (evaluated by node as one

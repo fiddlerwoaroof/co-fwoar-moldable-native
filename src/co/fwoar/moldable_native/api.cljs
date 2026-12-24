@@ -645,6 +645,24 @@
   [pane]
   (out (loop/follow-asked (in pane))))
 
+(defn ^:export follow-requests
+  "JSON string in, JSON out: what the session's stream carries and should -> the
+  requests to make it so ({\"requests\" \"held\" \"opening\"}: loop/follow-requests)."
+  [said]
+  (out (loop/follow-requests (in said))))
+
+(defn ^:export follow-event
+  "JSON string in, JSON out: an event of the session's stream -> what to do with it
+  (loop/follow-event)."
+  [event]
+  (out (loop/follow-event (in event))))
+
+(defn ^:export follow-refused
+  "A request against the stream (its path) and the status it was answered -> \"reopen\",
+  \"unfollow\" or \"again\" (loop/follow-refused)."
+  [path status]
+  (loop/follow-refused path status))
+
 (defn ^:export follow-answered
   "JSON strings in, JSON out: a followed pane and an event of its stream -> {\"do\"
   \"draw\" \"pane\"} or {\"do\" \"keep\" [\"why\"]} (loop/follow-answered)."
@@ -920,6 +938,9 @@
              :underneath   underneath
              :followAsked    follow-asked
              :followAnswered follow-answered
+             :followRequests follow-requests
+             :followEvent    follow-event
+             :followRefused  follow-refused
              :wrote        wrote
              :rebuilt      rebuilt
              :syncAsk      sync-ask
