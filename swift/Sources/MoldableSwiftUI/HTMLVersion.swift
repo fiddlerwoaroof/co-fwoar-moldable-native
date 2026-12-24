@@ -44,13 +44,15 @@ public enum ServerPages {
         return HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: headers)
     }
 
-    /// A body handed over as a stream, read to its end.
+    /// A body handed over as a stream, read to its end: until a read says there is no
+    /// more, never while it says bytes are available — a web view's file body says it has
+    /// none before its first read, and was sent empty (ticket 256e29fc).
     private static func read(_ stream: InputStream) -> Data {
         stream.open()
         defer { stream.close() }
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
-        while stream.hasBytesAvailable {
+        while true {
             let n = stream.read(&buffer, maxLength: buffer.count)
             if n <= 0 { break }
             data.append(buffer, count: n)

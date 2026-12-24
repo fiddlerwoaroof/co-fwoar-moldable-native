@@ -49,6 +49,34 @@ final class HTMLVersionTests: XCTestCase {
         XCTAssertEqual(ServerPages.request(URLRequest(url: URL(string: "moldable-server://server")!))?.path, "/")
     }
 
+    /// A web view hands a file's body over as a stream that may say it has nothing
+    /// available before it is first read (ticket 256e29fc): read to its end all the same,
+    /// or the upload arrives empty.
+    func testABodyStreamIsReadToItsEndThoughNothingIsAvailableAtFirst() throws {
+        final class Late: InputStream {
+            let bytes: [UInt8]
+            var at = 0
+            var opened = false
+            init(_ data: Data) { bytes = [UInt8](data); super.init(data: Data()) }
+            override func open() { opened = true }
+            override func close() {}
+            // (nothing until the first read, as a body still on its way says)
+            override var hasBytesAvailable: Bool { opened && at > 0 && at < bytes.count }
+            override var streamStatus: Stream.Status { at >= bytes.count ? .atEnd : .open }
+            override func read(_ buffer: UnsafeMutablePointer<UInt8>, maxLength len: Int) -> Int {
+                let n = min(len, 1000, bytes.count - at)
+                for i in 0..<n { buffer[i] = bytes[at + i] }
+                at += n
+                return n
+            }
+        }
+        let file = Data((0..<5000).map { UInt8($0 % 251) })
+        var asked = URLRequest(url: URL(string: "moldable-server://server/api/ingest-file?batch=ab12cd34&file=IMG.JPG")!)
+        asked.httpMethod = "POST"
+        asked.httpBodyStream = Late(file)
+        XCTAssertEqual(try XCTUnwrap(ServerPages.request(asked)).body, file)
+    }
+
     func testTheTransportPresentsItsOwnTokenAndNeverThePages() async throws {
         let exchange = RecordingExchange { _ in (404, Data("no such page".utf8)) }
         let transport = HTTPTransport(base: URL(string: "http://iroh/wiki/")!, token: "mine", exchange: exchange)
