@@ -15,6 +15,7 @@
             [co.fwoar.moldable.designing] ; the designer frame's components, as the store loads them: what says a document is the browser's
             [co.fwoar.moldable.files] ; the :files gadget, as the store and the core load it
             [co.fwoar.moldable.layout] ; the semantic combinators, as the store and the core load them
+            [co.fwoar.moldable.progress] ; the workflow view, as they load it
             [co.fwoar.moldable.graph :as g]
             [co.fwoar.moldable.interact :as interact]
             [co.fwoar.moldable.objects :as objects]

@@ -40,6 +40,7 @@ extension FrameManager {
         register("table") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { TablePane(pane: p, ctx: c) }) }
         register("list") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { ListPane(pane: p, ctx: c) }) }
         register("stat") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { StatPane(pane: p) }) }
+        register("workflow") { p, c in AnyView(ViewFigure(pane: p, ctx: c) { WorkflowPane(pane: p) }) }
         register("choose") { p, c in
             // a control: its label says what it is (a source's name is no heading)
             // drawn as a control, not a panel: its label says what it is (a source's name is no
@@ -325,6 +326,20 @@ struct ListPane: View {
                             if let note = item["note"]?.array {
                                 Text(note.map(\.text).joined(separator: " · ")).foregroundStyle(.secondary).font(.callout)
                             }
+                        }
+                    }
+                }
+                // a long list shows its first rows, says how many there are, and asks
+                // for more by the gadget the pane carries (the core's: a command)
+                if let order = pane["order"], let shown = order["shown"]?.number,
+                    let total = order["total"]?.number, total > shown
+                {
+                    HStack(spacing: 8) {
+                        Text("showing \(Int(shown)) of \(Int(total)) rows").font(.caption.monospaced()).foregroundStyle(.secondary)
+                        if let more = order["more"].map(Gadget.init) {
+                            Button(more.label ?? "more") { ctx.activate(more) }
+                                .disabled(!ctx.enabled(more))
+                                .fingerSized()
                         }
                     }
                 }

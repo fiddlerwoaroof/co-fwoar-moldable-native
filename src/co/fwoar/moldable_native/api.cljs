@@ -116,6 +116,7 @@
             [co.fwoar.moldable.db :as d]
             [co.fwoar.moldable.files]
             [co.fwoar.moldable.layout]
+            [co.fwoar.moldable.progress]
             [co.fwoar.moldable.kept :as kept]
             [co.fwoar.moldable.merkle :as merkle]
             [co.fwoar.moldable.routes :as routes]
