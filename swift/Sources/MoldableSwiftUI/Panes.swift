@@ -328,6 +328,20 @@ struct ListPane: View {
                         }
                     }
                 }
+                // a long list shows its first rows, says how many there are, and asks
+                // for more by the gadget the pane carries (the core's: a command)
+                if let order = pane["order"], let shown = order["shown"]?.number,
+                    let total = order["total"]?.number, total > shown
+                {
+                    HStack(spacing: 8) {
+                        Text("showing \(Int(shown)) of \(Int(total)) rows").font(.caption.monospaced()).foregroundStyle(.secondary)
+                        if let more = order["more"].map(Gadget.init) {
+                            Button(more.label ?? "more") { ctx.activate(more) }
+                                .disabled(!ctx.enabled(more))
+                                .fingerSized()
+                        }
+                    }
+                }
             }
         }
     }
