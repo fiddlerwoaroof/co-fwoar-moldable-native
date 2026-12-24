@@ -61,6 +61,10 @@ public final class Session {
     /// How long a drawing the copy cannot make whole waits on the server before the
     /// copy's is shown anyway (nothing waits on the server longer: facts#6191e5bc).
     @ObservationIgnored public var patience: Duration = .milliseconds(800)
+    /// The most a view an inspector left pending is waited for (`view`): then what went
+    /// wrong is said, with a way to ask again — never a sign of waiting for ever. The
+    /// server's answer, when it comes after, is kept for the next asking.
+    @ObservationIgnored public var viewWait: Duration = .seconds(20)
     /// The server being asked for the tree shown, drawn first from the copy or fetched
     /// ahead: its answer, where it differs, is offered (`changed`; nothing waits on it).
     @ObservationIgnored public internal(set) var reconciling: Task<Void, Never>?

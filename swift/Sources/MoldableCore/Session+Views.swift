@@ -1,8 +1,17 @@
 import Foundation
+import os
 
 // MARK: - A view an inspector left pending
 
 extension Session {
+    /// A view the server did not answer for within `viewWait`, the copy having none.
+    public struct ViewNotAnswered: Error, CustomStringConvertible {
+        public let wait: Duration
+        public var description: String {
+            "The server hasn't answered in \(wait.components.seconds) seconds (is the connection slow?)."
+        }
+    }
+
     /// The UI shown, as a view in it is asked for; nil where no document is shown.
     public var drawnUI: DrawnUI? {
         guard case .document(let d) = displayed, let tree = d.tree else { return nil }
@@ -18,6 +27,8 @@ extension Session {
         return nil
     }
 
+    static let views = Logger(subsystem: "co.fwoar.moldable", category: "views")
+
     /// The pane of a view its inspector left pending (`entry`: one of the inspector's
     /// "views", with no "pane"), chosen now -> the pane, or nil where the object has no
     /// such view any more. `drawn` is the UI the inspector is in: the one shown, or one in
@@ -25,7 +36,33 @@ extension Session {
     /// ask the server, or — the UI drawn from the copy — it makes it. A server out of reach
     /// leaves the copy, as for a tree; one that refuses is not gone around. Nothing of
     /// what is shown is drawn again, and no address or history entry is made.
+    ///
+    /// It always ends (ticket:8b8ad441): `viewWait` at most, and then `ViewNotAnswered`
+    /// is thrown, to be said with a way to ask again. Logged (category views).
     public func view(_ entry: JSON, in drawn: DrawnUI? = nil) async throws -> JSON? {
+        let what = Self.naming(entry)
+        let start = ContinuousClock.now
+        let making = Task { try await self.making(entry, in: drawn, what) }
+        let wait = viewWait
+        let made = await withTaskCancellationHandler {
+            await Self.within(wait, Task { await making.result })
+        } onCancel: {
+            making.cancel()
+        }
+        if let made { return try made.get() }
+        try Task.checkCancellation()
+        making.cancel()
+        Self.views.error("\(what, privacy: .public) · given up after \(RequestTiming.ms(RequestLog.since(start)), privacy: .public)")
+        throw ViewNotAnswered(wait: wait)
+    }
+
+    /// A pending view, for the log: "<view> of <object>".
+    private static func naming(_ entry: JSON) -> String {
+        let pending = entry["pending"]
+        return "\(pending?["view"]?.string ?? "?") of \(pending?["object"]?.string ?? "?")"
+    }
+
+    private func making(_ entry: JSON, in drawn: DrawnUI?, _ what: String) async throws -> JSON? {
         guard let ui = drawn ?? drawnUI else { return nil }
         let told = ui.json()
         // (made where drawings are, so no tap waits for it; asked and answered of the same
@@ -33,30 +70,102 @@ extension Session {
         let drawer = ui.graph ?? graph
         let asked = try await drawer.ask { try $0.viewAsked(in: told, entry) }
         let shown = drawn == nil ? drawing : nil
-        if asked["view"] != nil { return await took(asked, of: ui, drawing: shown) }
-        guard let request = asked["request"] else { return await took(try await fromCopy(entry, in: ui), of: ui, drawing: shown) }
-        // (the server waited on `patience` at most where the copy can make the view: then it is
-        // the copy's — facts#6191e5bc)
-        let transport = transport
-        let asking = Task { () -> Result<JSON, Error> in
-            do { return .success(try await transport.view(request)) } catch { return .failure(error) }
+        if asked["view"] != nil {
+            Self.views.info("\(what, privacy: .public) · kept")
+            return await took(asked, of: ui, drawing: shown)
         }
-        let copyMakes = drawsFirst && hasGraph && ui.source != nil
-        guard let answered = copyMakes ? await Self.within(patience, asking) : await asking.value else {
+        guard let request = asked["request"] else {
+            Self.views.info("\(what, privacy: .public) · drawn from the copy, as the UI was")
             return await took(try await fromCopy(entry, in: ui), of: ui, drawing: shown)
         }
-        do {
-            let answer = try answered.get()
-            // what came with it for the copy (the wiki's texts), as with a tree
-            keep(ui.name, PaneTree(.object((answer.object ?? [:]).filter { ["texts", "like"].contains($0.key) })))
-            return await took(try await drawer.ask { try $0.viewAnswered(in: told, entry, answer) }, of: ui, drawing: shown)
-        } catch let refused as HTTPTransport.Refused {
-            throw refused
-        } catch {
+        Self.views.info("\(what, privacy: .public) · asked of the server")
+        // The server's answer is made into the view, and kept, whenever it comes — though
+        // the copy drew the view first, or whoever asked has gone (its tab left, the UI
+        // drawn again): asked for again, the view is at hand.
+        let start = ContinuousClock.now
+        let transport = transport
+        let answering = Task { () -> Result<JSON, Error> in
+            do {
+                let answer = try await transport.view(request)
+                // what came with it for the copy (the wiki's texts), as with a tree
+                self.keep(ui.name, PaneTree(.object((answer.object ?? [:]).filter { ["texts", "like"].contains($0.key) })))
+                let made = try await drawer.ask { try $0.viewAnswered(in: told, entry, answer) }
+                Self.views.info("\(what, privacy: .public) · answered in \(RequestTiming.ms(RequestLog.since(start)), privacy: .public)")
+                return .success(made)
+            } catch {
+                let after = RequestTiming.ms(RequestLog.since(start))
+                Self.views.error(
+                    "\(what, privacy: .public) · not answered after \(after, privacy: .public): \(plainly(error), privacy: .public)")
+                return .failure(error)
+            }
+        }
+        // (the server is waited on `patience` at most where the copy can make the view:
+        // then it is the copy's — facts#6191e5bc)
+        let copyMakes = drawsFirst && hasGraph && ui.source != nil
+        if copyMakes, await Self.within(patience, answering) == nil {
+            try Task.checkCancellation()
+            return try await first(answering, orCopy: entry, in: ui, drawing: shown, what)
+        }
+        return try await settled(await answering.value, entry, in: ui, drawing: shown, what)
+    }
+
+    /// What the server answered: the view, or — the server out of reach, the copy making
+    /// it — the copy's. Where the copy has no such view, what went wrong is said: the
+    /// copy lacks what the server lays over its graph, and "no such view" would be false.
+    private func settled(
+        _ answered: Result<JSON, Error>, _ entry: JSON, in ui: DrawnUI, drawing shown: Int?, _ what: String
+    ) async throws -> JSON? {
+        switch answered {
+        case .success(let made): return await took(made, of: ui, drawing: shown)
+        case .failure(let refused as HTTPTransport.Refused): throw refused
+        case .failure(let error):
             try Task.checkCancellation()
             guard await source(of: ui) != nil, await core(drawing: ui) != nil else { throw error }
-            return await took(try await fromCopy(entry, in: ui), of: ui, drawing: shown)
+            let made = try await fromCopy(entry, in: ui)
+            guard made["view"] != nil else { throw error }
+            Self.views.info("\(what, privacy: .public) · the copy's: the server out of reach")
+            return await took(made, of: ui, drawing: shown)
         }
+    }
+
+    /// The server past `patience`: the copy's view where it makes one (it is drawn
+    /// first), else the server's when it comes — whichever is first. The copy may lack
+    /// the object (what the server lays over its graph), or be slow to load.
+    private func first(
+        _ answering: Task<Result<JSON, Error>, Never>, orCopy entry: JSON, in ui: DrawnUI, drawing shown: Int?,
+        _ what: String
+    ) async throws -> JSON? {
+        enum Came: Sendable {
+            case copy(JSON?)
+            case server(Result<JSON, Error>)
+        }
+        let (came, say) = AsyncStream.makeStream(of: Came.self)
+        let copying = Task { say.yield(.copy(try? await self.fromCopy(entry, in: ui))) }
+        let serving = Task { say.yield(.server(await answering.value)) }
+        defer {
+            copying.cancel()
+            serving.cancel()
+            say.finish()
+        }
+        var copyHasNone = false
+        var failed: Error?
+        for await one in came {
+            switch one {
+            case .copy(let made?) where made["view"] != nil:
+                Self.views.info("\(what, privacy: .public) · drawn first from the copy, the server slow")
+                return await took(made, of: ui, drawing: shown)
+            case .copy:
+                if let failed { throw failed }
+                copyHasNone = true
+                Self.views.info("\(what, privacy: .public) · not in the copy: the server waited for")
+            case .server(.success(let made)):
+                return await took(made, of: ui, drawing: shown)
+            case .server(.failure(let error)):
+                if error is HTTPTransport.Refused || copyHasNone { throw error }
+                failed = error
+            }
+        }
+        throw CancellationError()
     }
 
     /// The view made by the core, over the copy of the graph.

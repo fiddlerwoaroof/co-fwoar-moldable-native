@@ -14,9 +14,17 @@ final class Viewing: Transport, @unchecked Sendable {
     var trees = 0
     var about: [[String]] = []
     var answer: JSON = [:]
+    /// How long a view's answer takes to come (a slow link: Iroh).
+    var slow: Duration?
+    /// The graph the copy is synced from, where it is not the one the server draws over
+    /// (one that lacks what is inspected: an object the server lays over its graph).
+    var copy: String?
     init(_ inner: Transport) { self.inner = inner }
     func listing() async throws -> [UIEntry] { try await inner.listing() }
-    func snapshot() async throws -> String { try await inner.snapshot() }
+    func snapshot() async throws -> String {
+        if let copy { return copy }
+        return try await inner.snapshot()
+    }
     func library() async throws -> [String: String] { try await inner.library() }
     func panes(name: String, state: JSON) async throws -> PaneTree {
         trees += 1
@@ -26,6 +34,7 @@ final class Viewing: Transport, @unchecked Sendable {
     }
     func view(_ request: JSON) async throws -> JSON {
         asked.append(request)
+        if let slow { try await Task.sleep(for: slow) }
         if let fails { throw fails }
         return try await inner.view(request)
     }
@@ -52,13 +61,14 @@ final class PendingViewTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
-    private func session(copied: Bool = false) async throws -> (Session, Viewing) {
+    private func session(copied: Bool = false, copy: String? = nil) async throws -> (Session, Viewing) {
         let inputs = try Fixtures.inputs
         let server = Viewing(
             LocalTransport(
                 core: try Fixtures.core(), documents: ["i": ("I", Self.inspecting)],
                 snapshot: try XCTUnwrap(inputs["snapshot"]).serialized,
                 library: (inputs["library"]?.object ?? [:]).compactMapValues(\.string)))
+        server.copy = copy
         let s = Session(transport: server, core: Core(), cache: OfflineCache(directory: dir))
         if copied { _ = await s.sync() }
         await s.show("i")
@@ -192,6 +202,82 @@ final class PendingViewTests: XCTestCase {
             _ = try await s.view(try views(s)[1])
             XCTFail("there is nothing to draw it from")
         } catch is Flaky.Down {}
+    }
+
+    /// A graph that lacks what the inspector shows (ticket:8b8ad441: an upload, which the
+    /// server lays over its graph and the copy never has).
+    private var lacking: String {
+        get throws { try XCTUnwrap(try Fixtures.json("sync")["copy"]?.string) }
+    }
+
+    /// The view asked for, or nil where it had not ended within `wait`.
+    private func ended(
+        within wait: Duration, _ s: Session, _ entry: JSON
+    ) async -> Result<JSON?, Error>? {
+        let asking = Task { () -> Result<JSON?, Error> in
+            do { return .success(try await s.view(entry)) } catch { return .failure(error) }
+        }
+        return await Session.within(wait, asking)
+    }
+
+    /// Over a slow link the server misses `patience`; where the copy has no such object
+    /// its "no such view" is not the answer: the server's, when it comes, is
+    /// (ticket:8b8ad441).
+    func testAViewTheCopyLacksIsTheServersThoughItComesLate() async throws {
+        let (s, server) = try await session(copied: true, copy: try lacking)
+        s.patience = .milliseconds(20)
+        server.slow = .milliseconds(300)
+        let made = await ended(within: .seconds(10), s, try views(s)[1])
+        let pane = try XCTUnwrap(try XCTUnwrap(made, "it ends").get(), "the server's view, not none")
+        XCTAssertFalse(pane.tag.isEmpty)
+        XCTAssertEqual(server.asked.count, 1)
+    }
+
+    /// A server that never answers: the view ends all the same, saying so — never a
+    /// sign of waiting for ever (ticket:8b8ad441).
+    func testAViewTheServerNeverAnswersEndsInAProblem() async throws {
+        for copy in [nil, try lacking] {
+            let (s, server) = try await session(copied: copy != nil, copy: copy)
+            s.patience = .milliseconds(20)
+            s.viewWait = .milliseconds(300)
+            server.slow = .seconds(30)
+            let made = await ended(within: .seconds(5), s, try views(s)[1])
+            switch try XCTUnwrap(made, "it ends (copy: \(copy != nil))") {
+            case .success(let pane): XCTFail("nothing to draw it from, yet \(String(describing: pane))")
+            case .failure(let error):
+                XCTAssertTrue(error is Session.ViewNotAnswered, "\(error)")
+                XCTAssertFalse(plainly(error).isEmpty)
+            }
+        }
+    }
+
+    /// The server's answer that comes after the copy drew the view first, or after the
+    /// asker went (its tab left, the UI drawn again), is kept: asked for again, the view
+    /// is at hand, and the server is not asked again.
+    func testALateAnswerIsKept() async throws {
+        let (s, server) = try await session(copied: true)
+        s.patience = .milliseconds(20)
+        server.slow = .milliseconds(200)
+        let view = try views(s)[1]
+        let first = try await s.view(view)
+        XCTAssertNotNil(first, "the copy's, drawn first")
+        XCTAssertEqual(server.asked.count, 1)
+        try await Task.sleep(for: .milliseconds(600))
+        let again = try await s.view(view)
+        XCTAssertNotNil(again)
+        XCTAssertEqual(server.asked.count, 1, "the late answer was kept")
+
+        // the asker gone before any answer: what came is kept all the same
+        let (t, other) = try await session(copied: false)
+        other.slow = .milliseconds(200)
+        let gone = Task { try await t.view(try self.views(t)[1]) }
+        try await Task.sleep(for: .milliseconds(50))
+        gone.cancel()
+        _ = try? await gone.value
+        try await Task.sleep(for: .milliseconds(600))
+        let back = await ended(within: .milliseconds(100), t, try views(t)[1])
+        XCTAssertNotNil(try XCTUnwrap(back, "at hand at once").get())
+        XCTAssertEqual(other.asked.count, 1)
     }
 
     func testWhatAViewsCommandsMayDoIsLaidOverWhatTheTreesMay() {
