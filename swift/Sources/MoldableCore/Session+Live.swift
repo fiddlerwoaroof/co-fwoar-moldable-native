@@ -107,9 +107,10 @@ public extension Session {
     /// text, or nil where nothing is said of it.
     func held(_ name: String) -> String? { published(name)?.first?.first?.string }
 
-    /// Everything gadgets hold now, by name (a sheet's values as one map: for a look at
-    /// them all; one is read with `held`).
-    var live: [String: String] {
+    /// What gadgets hold now, by name: what was typed when a command began, kept to
+    /// see what changed since (`Clearing`). One is read with `held`; a port reads no
+    /// other way.
+    internal var heldByGadgets: [String: String] {
         said.reduce(into: [:]) { all, entry in
             if entry.value.held, let value = entry.value.rows?.first?.first?.string { all[entry.key] = value }
         }

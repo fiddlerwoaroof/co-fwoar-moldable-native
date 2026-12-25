@@ -32,18 +32,18 @@ final class EditTests: XCTestCase {
         // given: the command runs with it, and what was held is let go
         await s.commit(live: "held/value")
         XCTAssertEqual(s.state["word"], "=engine")
-        XCTAssertNil(s.live["held/value"])
+        XCTAssertNil(s.held("held/value"))
         XCTAssertEqual(s.editing(live: "held/value")?["value"], "engine")
         XCTAssertEqual(s.editing(live: "held/value")?.children.first?["gadget"]?["value"], "engine")
         XCTAssertFalse(s.uncommitted(live: "held/value"))
         // what it was drawn with, given again, runs nothing
         s.setLive("held/value", "engine")
         await s.commit(live: "held/value")
-        XCTAssertNil(s.live["held/value"])
+        XCTAssertNil(s.held("held/value"))
         // a name no pane edits (a sheet's gadget) is left as it is
         s.setLive("arg-9/value", "x")
         await s.commit(live: "arg-9/value")
-        XCTAssertEqual(s.live["arg-9/value"], "x")
+        XCTAssertEqual(s.held("arg-9/value"), "x")
         XCTAssertEqual(s.state["word"], "=engine")
     }
 
@@ -82,8 +82,8 @@ final class EditTests: XCTestCase {
         await s.acceptSheet()
         let again = try XCTUnwrap(s.asking, "made again, not accepted")
         XCTAssertEqual(again.decided, ["arg-0/value": "ada", "arg-1/value": ":person/born"])
-        XCTAssertEqual(s.live["arg-1/value"], ":person/born")
-        XCTAssertEqual(s.live["arg-2/value"], "1815")
+        XCTAssertEqual(s.held("arg-1/value"), ":person/born")
+        XCTAssertEqual(s.held("arg-2/value"), "1815")
         XCTAssertFalse(s.sheetIsStale)
         s.cancelSheet()
         XCTAssertNil(s.asking)

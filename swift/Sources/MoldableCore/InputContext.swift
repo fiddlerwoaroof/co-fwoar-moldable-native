@@ -359,7 +359,7 @@ extension Session {
     )
         async
     {
-        let typed = live
+        let typed = heldByGadgets
         let name = asking["command"]?.string ?? command[0]?.string ?? ""
         let doc = asking["doc"]?.string ?? name
         let fields = (asking["args"]?.array ?? []).map {
@@ -417,7 +417,7 @@ extension Session {
             $0.asking = sheet.tree
         } _: {
             // what was typed into the sheet while it was being made again stays
-            let since = following ? live.filter { typed[$0.key] != $0.value } : [:]
+            let since = following ? heldByGadgets.filter { typed[$0.key] != $0.value } : [:]
             release()
             for (name, value) in begins.merging(since, uniquingKeysWith: { $1 }) { setLive(name, value) }
             self.asking = sheet

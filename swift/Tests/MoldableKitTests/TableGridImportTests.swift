@@ -237,7 +237,7 @@ final class TableGridImportTests: XCTestCase {
         let send = Gadget(pane["send"]!)
         ctx.change(Gadget(pane["columns"]![0]!["fields"]![0]!), to: "false")
         ctx.change(Gadget(pane["head"]![0]!), to: "poet")
-        let sent = try XCTUnwrap(send.sending { s.live[$0] }?.array)
+        let sent = try XCTUnwrap(send.sending { s.held($0) }?.array)
         XCTAssertEqual(sent.prefix(2), ["import-data", "people.csv"])
         let form = try JSON.parse(try XCTUnwrap(sent.last?["value"]?.string))
         XCTAssertEqual(form, ["type": "poet", "use:born": false, "attr:born": "born"])

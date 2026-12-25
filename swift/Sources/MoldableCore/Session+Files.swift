@@ -57,7 +57,7 @@ public extension Session {
 
     private func clearing(_ outcome: String, _ clears: [String], given: [String: [HeldFile]]) async -> Clearing {
         let held = given.mapValues { $0.map(\.name) }
-        let typed = live
+        let typed = heldByGadgets
         let said = try? await room.ask { try $0.acceptedClears(outcome: outcome, clears: clears, held: held) }
         return Clearing(said: said, given: given, typed: typed, outcome: outcome)
     }
@@ -104,7 +104,7 @@ public extension Session {
         let mine = Accepted(id: acceptances, reads: reads)
         var given: [String: [HeldFile]] = [:]
         for live in Set(clears) { if let files = heldFiles[live], !files.isEmpty { given[live] = files } }
-        let typed = live
+        let typed = heldByGadgets
         // (known from when its turn comes: one accepted before it has its own effects first)
         let ran = await run { _ in
             accepted = mine

@@ -59,7 +59,7 @@ final class PortTests: XCTestCase {
         XCTAssertEqual(s.asking?.fields.map(\.arg), ["slot", "value"])
         XCTAssertEqual(s.asking?.reads, ["slot": "arg-0/value", "value": "arg-1/value"])
         XCTAssertEqual(s.asking?.tree?.root?.children.map(\.tag), ["field", "field"])
-        XCTAssertEqual(s.live["arg-0/value"], "word")
+        XCTAssertEqual(s.held("arg-0/value"), "word")
         XCTAssertNil(s.accepting)
         s.setLive("arg-1/value", "engine")
         await s.acceptSheet()
@@ -92,7 +92,7 @@ final class PortTests: XCTestCase {
         await s.show("own")
         await s.run(["note", .value("lace")])
         let years = options(try XCTUnwrap(s.asking?.tree?.root))
-        let first = try XCTUnwrap(s.live["year-menu/value"])
+        let first = try XCTUnwrap(s.held("year-menu/value"))
         XCTAssertEqual(first, years.first, "nothing kept yet: the first row")
         let other = try XCTUnwrap(years.last)
         XCTAssertNotEqual(other, first)
@@ -100,18 +100,18 @@ final class PortTests: XCTestCase {
         s.setLive("year-menu/value", other)
         s.cancelSheet()
         await s.run(["note", .value("lace")])
-        XCTAssertEqual(s.live["year-menu/value"], first)
+        XCTAssertEqual(s.held("year-menu/value"), first)
         // chosen and accepted: the next sheet begins on it
         s.setLive("year-menu/value", other)
         await s.acceptSheet()
         XCTAssertEqual(Remembered.all, ["note-year": other])
         await s.run(["note", .value("lace")])
-        XCTAssertEqual(s.live["year-menu/value"], other)
+        XCTAssertEqual(s.held("year-menu/value"), other)
         // what is kept but no longer offered is not chosen
         s.cancelSheet()
         Remembered.keep("note-year", "no such year")
         await s.run(["note", .value("lace")])
-        XCTAssertEqual(s.live["year-menu/value"], first)
+        XCTAssertEqual(s.held("year-menu/value"), first)
     }
 
     /// The view that :accepts a command is its sheet: its gadgets hold what they are
@@ -126,8 +126,8 @@ final class PortTests: XCTestCase {
         XCTAssertEqual(asking.reads, ["word": "word-field/value", "year": "year-menu/value"])
         XCTAssertNotNil(asking.tree?.root)
         // the field begins with the word the command had, bare; the menu with its first row
-        XCTAssertEqual(s.live["word-field/value"], "lace")
-        let year = try XCTUnwrap(s.live["year-menu/value"])
+        XCTAssertEqual(s.held("word-field/value"), "lace")
+        let year = try XCTUnwrap(s.held("year-menu/value"))
         XCTAssertFalse(year.isEmpty)
         // a gadget that holds its value keeps what is typed in the session, runs nothing
         let field = Gadget(["class": "text-field", "live": "word-field/value"])

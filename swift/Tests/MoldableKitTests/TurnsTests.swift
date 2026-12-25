@@ -108,7 +108,7 @@ final class TurnsTests: XCTestCase {
         // a view's fields are cleared when its command is done — not of what was typed since
         s.setLive("a/value", "sent")
         s.setLive("b/value", "sent")
-        let typed = s.live
+        let typed = s.heldByGadgets
         s.setLive("b/value", "since")
         s.clear(Clearing(said: ["clear": ["a/value", "b/value"]], given: [:], typed: typed))
         XCTAssertEqual(s.held("a/value"), "")
@@ -124,7 +124,8 @@ final class TurnsTests: XCTestCase {
         for outcome in ["shown", "done"] {
             s.setLive("m/value", "opus")
             s.setLive("t/value", "typed")
-            s.clear(Clearing(said: ["clear": ["m/value", "t/value"]], given: [:], typed: s.live, outcome: outcome, gadgets: drawn))
+            s.clear(
+                Clearing(said: ["clear": ["m/value", "t/value"]], given: [:], typed: s.heldByGadgets, outcome: outcome, gadgets: drawn))
             XCTAssertEqual(s.held("t/value"), "", outcome)
             XCTAssertEqual(s.held("m/value"), outcome == "shown" ? nil : "opus", outcome)
         }

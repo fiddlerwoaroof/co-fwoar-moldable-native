@@ -263,10 +263,10 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(s.rows(of: "word-field/value"), [["lace"]], "one row of one value")
         XCTAssertEqual(s.followed("word-field/value"), ["lace"])
         XCTAssertTrue(s.follows("word-field/value", "lace"))
-        XCTAssertEqual(s.live, ["word-field/value": "lace", "form:reply:1/text": "so"])
+        XCTAssertEqual(s.heldByGadgets, ["word-field/value": "lace", "form:reply:1/text": "so"])
 
         s.publish("route/current", [["route:graph"]])
-        XCTAssertEqual(s.live.count, 2, "what the application says is not a gadget's")
+        XCTAssertEqual(s.heldByGadgets.count, 2, "what the application says is not a gadget's")
 
         // a change to one source draws again what reads it, and nothing that reads another
         var drawn: [String] = []
@@ -295,7 +295,7 @@ final class LiveTests: XCTestCase {
         XCTAssertNil(s.held("form:reply:1/text"))
         XCTAssertEqual(s.held("word-field/value"), "engine")
         s.release()
-        XCTAssertEqual(s.live, [:])
+        XCTAssertEqual(s.heldByGadgets, [:])
         XCTAssertEqual(s.rows(of: "word-field/value"), [])
         XCTAssertEqual(s.followed("route/current"), ["route:graph"], "the application's own stays, its to take back")
         s.publish("route/current", nil)
