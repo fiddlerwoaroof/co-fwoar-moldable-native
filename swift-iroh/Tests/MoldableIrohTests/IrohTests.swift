@@ -4,7 +4,93 @@ import XCTest
 
 @testable import MoldableIroh
 
+/// A stream's receiving side as iroh's behaves: a read is not cancelled when its task
+/// is — it goes on until bytes come or the stream is stopped, and then fails.
+actor Recv {
+    struct Stopped: Error {}
+    private var pieces: [Data]
+    private var waiting: CheckedContinuation<Data, Error>?
+    private(set) var stopped = false
+
+    init(_ texts: [String]) { pieces = texts.map { Data($0.utf8) } }
+
+    func read() async throws -> Data {
+        if stopped { throw Stopped() }
+        if !pieces.isEmpty { return pieces.removeFirst() }
+        return try await withCheckedThrowingContinuation { waiting = $0 }
+    }
+
+    /// Everything until the stream's end, which never comes until it is stopped.
+    func readToEnd() async throws -> Data {
+        var all = Data()
+        while true { all.append(try await read()) }
+    }
+
+    func stop() {
+        stopped = true
+        waiting?.resume(throwing: Stopped())
+        waiting = nil
+    }
+}
+
 final class IrohTests: XCTestCase {
+    func wait(until recv: Recv) async -> Bool {
+        for _ in 0..<300 {
+            if await recv.stopped { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    /// A whole answer given up on (a sheet closed on a page that was still being read)
+    /// stops its stream: iroh's `readToEnd` would read on until the server ended it.
+    func testAWholeAnswerGivenUpOnStopsItsStream() async throws {
+        let recv = Recv(["HTTP/1.1 200 OK\r\n\r\n"])
+        let asking = Task { try await IrohExchange.whole(reading: { try await recv.readToEnd() }, stop: { await recv.stop() }) }
+        try await Task.sleep(for: .milliseconds(50))
+        asking.cancel()
+        let stopped = await wait(until: recv)
+        XCTAssertTrue(stopped, "the stream is stopped")
+        do {
+            _ = try await asking.value
+            XCTFail("answered")
+        } catch {}
+    }
+
+    /// An answer as it arrives, given up on before its head has come, stops its stream.
+    func testAnArrivingAnswerGivenUpOnBeforeItsHeadStopsItsStream() async throws {
+        let recv = Recv(["HTTP/1.1 200 OK\r\nContent-Type: te"])
+        let asking = Task { try await IrohExchange.arriving(reading: { try await recv.read() }, stop: { await recv.stop() }) }
+        try await Task.sleep(for: .milliseconds(50))
+        asking.cancel()
+        let stopped = await wait(until: recv)
+        XCTAssertTrue(stopped, "the stream is stopped")
+    }
+
+    /// Its body let go of before its end (the web view stopped the request) stops it too;
+    /// read to its end, it is not stopped.
+    func testAnArrivingAnswerLetGoOfStopsItsStream() async throws {
+        let recv = Recv(["HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n", "data: {\"type\":\"open\"}\n\n"])
+        let answer = try await IrohExchange.arriving(reading: { try await recv.read() }, stop: { await recv.stop() })
+        XCTAssertEqual(answer.status, 200)
+        var pieces = answer.body.makeAsyncIterator()
+        let first = try await pieces.next()
+        XCTAssertEqual(first, Data("data: {\"type\":\"open\"}\n\n".utf8), "the first event, while the stream goes on")
+        let still = await recv.stopped
+        XCTAssertFalse(still)
+        let reading = Task { for try await _ in answer.body {} }
+        try await Task.sleep(for: .milliseconds(50))
+        reading.cancel()
+        let stopped = await wait(until: recv)
+        XCTAssertTrue(stopped, "the stream is stopped")
+
+        let ended = Recv(["HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"])
+        let whole = try await IrohExchange.arriving(reading: { try await ended.read() }, stop: { await ended.stop() }).whole()
+        XCTAssertEqual(whole.body, Data("ok".utf8))
+        let stoppedWhole = await ended.stopped
+        XCTAssertFalse(stoppedWhole, "an answer read to its end is not stopped")
+    }
+
     // (none of these binds an endpoint: nothing is asked of the network)
 
     func testOnlyARequestThatReadsIsSentTwice() {

@@ -35,13 +35,19 @@ public enum ServerPages {
     }
 
     /// An answer as the web view is given it: the status and headers the server sent,
-    /// without those that described the bytes on the wire (the body arrives whole and
-    /// inflated).
-    public static func response(to url: URL, _ answer: HTTPAnswer) -> HTTPURLResponse? {
+    /// without those that described the bytes on the wire (the body arrives inflated).
+    /// Its length is said only where it is known before the body is handed over: an
+    /// answer still arriving (a stream of events) says none, and is read to its end.
+    public static func response(to url: URL, _ answer: HTTPArriving) -> HTTPURLResponse? {
         let wire: Set<String> = ["content-encoding", "content-length", "transfer-encoding", "connection"]
         var headers = answer.headers.filter { !wire.contains($0.key.lowercased()) }
-        headers["content-length"] = String(answer.body.count)
+        if let length = answer.length { headers["content-length"] = String(length) }
         return HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: headers)
+    }
+
+    /// The same of an answer had whole.
+    public static func response(to url: URL, _ answer: HTTPAnswer) -> HTTPURLResponse? {
+        response(to: url, HTTPArriving(whole: answer))
     }
 
     /// A body handed over as a stream, read to its end: until a read says there is no
@@ -61,11 +67,15 @@ public enum ServerPages {
     }
 }
 
-/// Answers the web view's requests for the server's pages through a transport.
+/// Answers the web view's requests for the server's pages through a transport, each as
+/// it arrives: the head when it comes, then each piece of the body (a stream of events
+/// event by event — `/api/follow`'s, which lasts as long as the page follows anything).
 @MainActor
 final class ServerSchemeHandler: NSObject, WKURLSchemeHandler {
     private let transport: Transport
-    /// The requests still wanted: one the web view stopped must be told nothing more.
+    /// The requests still wanted: one the web view stopped is told nothing more (WebKit
+    /// raises an exception for a task told anything after it stopped), and its answer is
+    /// let go of — the carrier stops it (over Iroh, the stream is stopped).
     private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     init(transport: Transport) { self.transport = transport }
@@ -78,23 +88,31 @@ final class ServerSchemeHandler: NSObject, WKURLSchemeHandler {
         let key = ObjectIdentifier(task)
         let transport = self.transport
         running[key] = Task { @MainActor [weak self] in
-            let result: Result<HTTPAnswer, Error>
-            do { result = .success(try await transport.answer(asked)) } catch { result = .failure(error) }
-            guard let self, self.running.removeValue(forKey: key) != nil else { return }
-            switch result {
-            case .success(let answer):
+            // (each time the task is about to be told something: whether it is still wanted)
+            do {
+                let answer = try await transport.arriving(asked)
+                guard self?.wanted(key) == true else { return }
                 guard let response = ServerPages.response(to: url, answer) else {
-                    task.didFailWithError(URLError(.badServerResponse))
+                    if self?.over(key) == true { task.didFailWithError(URLError(.badServerResponse)) }
                     return
                 }
                 task.didReceive(response)
-                task.didReceive(answer.body)
-                task.didFinish()
-            case .failure(let error):
-                task.didFailWithError(error)
+                for try await piece in answer.body {
+                    guard self?.wanted(key) == true else { return }
+                    task.didReceive(piece)
+                }
+                if self?.over(key) == true { task.didFinish() }
+            } catch {
+                if self?.over(key) == true { task.didFailWithError(error) }
             }
         }
     }
+
+    /// Whether a request is still wanted.
+    private func wanted(_ key: ObjectIdentifier) -> Bool { running[key] != nil && !Task.isCancelled }
+
+    /// Whether a request is still wanted, now that it is over: no longer running either way.
+    private func over(_ key: ObjectIdentifier) -> Bool { running.removeValue(forKey: key) != nil && !Task.isCancelled }
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         running.removeValue(forKey: ObjectIdentifier(task))?.cancel()

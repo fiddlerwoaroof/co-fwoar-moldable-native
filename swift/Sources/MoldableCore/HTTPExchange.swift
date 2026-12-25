@@ -16,6 +16,45 @@ public struct HTTPAnswer: Sendable {
     }
 }
 
+/// An answer as it arrives: its status and headers once its head has come, then its
+/// body in the pieces it comes in — a stream of events handed over event by event, not
+/// at its end (what a web view showing the server's pages is given, ticket e9fbf158).
+/// Whoever reads the body and stops before its end (a stream let go of, a task
+/// cancelled) stops the answer: the carrier tells the server to stop sending.
+public struct HTTPArriving: Sendable {
+    public var status: Int
+    /// The headers, their names lower-cased, as the server sent them.
+    public var headers: [String: String]
+    /// The body's length, where the carrier had it whole before handing it over (it was
+    /// compressed, or the carrier reads no other way); nil where it is still arriving.
+    public var length: Int?
+    public var body: AsyncThrowingStream<Data, Error>
+
+    public init(status: Int, headers: [String: String] = [:], length: Int? = nil, body: AsyncThrowingStream<Data, Error>) {
+        self.status = status
+        self.headers = headers
+        self.length = length
+        self.body = body
+    }
+
+    /// An answer had whole, handed over as one that arrived in one piece.
+    public init(whole answer: HTTPAnswer) {
+        self.init(
+            status: answer.status, headers: answer.headers, length: answer.body.count,
+            body: AsyncThrowingStream { c in
+                if !answer.body.isEmpty { c.yield(answer.body) }
+                c.finish()
+            })
+    }
+
+    /// The body read to its end -> the answer whole.
+    public func whole() async throws -> HTTPAnswer {
+        var data = Data()
+        for try await piece in body { data.append(piece) }
+        return HTTPAnswer(status: status, headers: headers, body: data)
+    }
+}
+
 public protocol HTTPExchange: Sendable {
     /// Send one request -> (status, body).
     func send(_ request: URLRequest) async throws -> (status: Int, body: Data)
@@ -23,6 +62,9 @@ public protocol HTTPExchange: Sendable {
     func respond(_ request: URLRequest) async throws -> HTTPAnswer
     /// Send one request -> (status, its body's lines as they arrive): a stream of events.
     func lines(_ request: URLRequest) async throws -> (status: Int, lines: AsyncThrowingStream<String, Error>)
+    /// Send one request -> its answer as it arrives: the head once it has come, the body
+    /// in pieces as they do (whatever the body is: a page, a stream of events).
+    func arriving(_ request: URLRequest) async throws -> HTTPArriving
     /// Ready whatever a first request would wait on (a connection to make), so it does not.
     func warm() async
     /// Let go of any connection, endpoint or port mapping held by the carrier.
@@ -34,6 +76,11 @@ extension HTTPExchange {
     public func respond(_ request: URLRequest) async throws -> HTTPAnswer {
         let (status, body) = try await send(request)
         return HTTPAnswer(status: status, body: body)
+    }
+
+    /// A carrier that cannot hand over a body as it arrives hands it over whole.
+    public func arriving(_ request: URLRequest) async throws -> HTTPArriving {
+        HTTPArriving(whole: try await respond(request))
     }
 
     /// A carrier with nothing to ready (the network's own: URLSession) does nothing.
@@ -100,6 +147,45 @@ public struct URLSessionExchange: HTTPExchange {
                 c.onTermination = { _ in task.cancel() }
             }
         )
+    }
+}
+
+extension URLSessionExchange {
+    /// The most of a body held before it is handed over.
+    static let piece = 64 * 1024
+
+    /// The answer as URLSession hands its bytes over. A body whose length is not said (a
+    /// stream of events, an answer still being made) is handed over at each line's end
+    /// as well, so that an event is not held back until more follows it; one whose
+    /// length is said, in pieces. Cancelled, or let go of, the request is cancelled.
+    public func arriving(_ request: URLRequest) async throws -> HTTPArriving {
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let http = response as? HTTPURLResponse
+        var headers: [String: String] = [:]
+        for (name, value) in http?.allHeaderFields ?? [:] {
+            if let name = name as? String { headers[name.lowercased()] = "\(value)" }
+        }
+        let byLine = response.expectedContentLength < 0
+        let body = AsyncThrowingStream<Data, Error> { c in
+            let task = Task {
+                do {
+                    var held = Data()
+                    for try await byte in bytes {
+                        held.append(byte)
+                        if held.count >= Self.piece || (byLine && byte == 0x0A) {
+                            c.yield(held)
+                            held = Data()
+                        }
+                    }
+                    if !held.isEmpty { c.yield(held) }
+                    c.finish()
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+        return HTTPArriving(status: http?.statusCode ?? 0, headers: headers, body: body)
     }
 }
 
@@ -188,6 +274,25 @@ public enum HTTP1 {
         reading read: @escaping @Sendable () async throws -> Data,
         stopped: (@Sendable () -> Void)? = nil
     ) async throws -> (status: Int, headers: [String: String], lines: AsyncThrowingStream<String, Error>) {
+        let begun = try await head(headLimit: headLimit, reading: read)
+        let (buffer, status, headers, bodyStart) = (begun.read, begun.status, begun.headers, begun.body)
+        if headers["content-length"] != nil || headers["content-encoding"] != nil {
+            return (status, headers, try await wholeLines(buffer, reading: read))
+        }
+        return (status, headers, arrivingLines(Data(buffer[bodyStart...]), reading: read, stopped: stopped))
+    }
+
+    /// A response's head as it was read: what was read, the status, the headers, and
+    /// where in what was read its body begins.
+    private struct Head {
+        let read: Data
+        let status: Int
+        let headers: [String: String]
+        let body: Data.Index
+    }
+
+    /// A response's head, read as it arrives.
+    private static func head(headLimit: Int, reading read: @Sendable () async throws -> Data) async throws -> Head {
         var buffer = Data()
         while buffer.range(of: headEnd) == nil {
             guard buffer.count <= headLimit else { throw Malformed(description: "no end to the response's head") }
@@ -196,10 +301,82 @@ public enum HTTP1 {
             buffer.append(more)
         }
         let (status, headers, bodyStart) = try head(buffer)
-        if headers["content-length"] != nil || headers["content-encoding"] != nil {
-            return (status, headers, try await wholeLines(buffer, reading: read))
+        return Head(read: buffer, status: status, headers: headers, body: bodyStart)
+    }
+
+    /// A response read as it arrives -> its status and headers once its head has come,
+    /// and its body in the pieces it comes in, as the server's bridge writes it: of the
+    /// length it says (Content-Length), or until the stream ends (a stream of events,
+    /// which says none). A compressed one is read to its end and inflated, and handed
+    /// over whole (the bridge compresses only an answer it has whole). `read` gives the
+    /// next bytes, none at the end; `stopped` is told when whoever reads the body stops
+    /// before its end.
+    public static func arriving(
+        headLimit: Int = 64 * 1024,
+        reading read: @escaping @Sendable () async throws -> Data,
+        stopped: (@Sendable () -> Void)? = nil
+    ) async throws -> HTTPArriving {
+        let begun = try await head(headLimit: headLimit, reading: read)
+        let (buffer, status, headers, bodyStart) = (begun.read, begun.status, begun.headers, begun.body)
+        if headers["transfer-encoding"] != nil {
+            throw Malformed(description: "a Transfer-Encoding (\(headers["transfer-encoding"] ?? "")) not read here")
         }
-        return (status, headers, arrivingLines(Data(buffer[bodyStart...]), reading: read, stopped: stopped))
+        if headers["content-encoding"] != nil {
+            var whole = buffer
+            while true {
+                let more = try await read()
+                if more.isEmpty { break }
+                whole.append(more)
+            }
+            let (status, headers, body) = try decode(whole)
+            return HTTPArriving(whole: HTTPAnswer(status: status, headers: headers, body: body))
+        }
+        var length: Int?
+        if let raw = headers["content-length"] {
+            guard let n = Int(raw), n >= 0 else { throw Malformed(description: "invalid Content-Length (\(raw))") }
+            length = n
+        }
+        let body = arrivingBody(Data(buffer[bodyStart...]), length: length, reading: read, stopped: stopped)
+        return HTTPArriving(status: status, headers: headers, body: body)
+    }
+
+    /// A body as it arrives, `first` being what of it came with the head: `length` bytes
+    /// of it where that is said, else all there is until the end.
+    private static func arrivingBody(
+        _ first: Data, length: Int?, reading read: @escaping @Sendable () async throws -> Data,
+        stopped: (@Sendable () -> Void)?
+    ) -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { c in
+            let task = Task {
+                var left = length
+                func hand(_ piece: Data) {
+                    let given = left.map { Data(piece.prefix($0)) } ?? piece
+                    if let n = left { left = n - given.count }
+                    if !given.isEmpty { c.yield(given) }
+                }
+                do {
+                    hand(first)
+                    while left.map({ $0 > 0 }) ?? true {
+                        try Task.checkCancellation()
+                        let more = try await read()
+                        if more.isEmpty {
+                            if let left, let length, left > 0 {
+                                throw Malformed(description: "truncated HTTP/1.1 body (\(length - left) of \(length) bytes)")
+                            }
+                            break
+                        }
+                        hand(more)
+                    }
+                    c.finish()
+                } catch {
+                    c.finish(throwing: error)
+                }
+            }
+            c.onTermination = { reason in
+                task.cancel()
+                if case .cancelled = reason { stopped?() }
+            }
+        }
     }
 
     /// The lines of a response that is no stream: the rest of it read, its body's lines

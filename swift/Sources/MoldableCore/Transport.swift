@@ -67,6 +67,12 @@ public protocol Transport: Sendable {
     /// same carrier and under the same token as everything else. A transport with no
     /// server refuses.
     func answer(_ asked: ServerRequest) async throws -> HTTPAnswer
+    /// The same, its answer as it arrives: the head once it has come, the body in the
+    /// pieces it comes in — what a web view is given, so that a page's stream of events
+    /// (`/api/follow`, an answer being written) reaches it as it goes, not at its end.
+    /// Stopped reading, the request is stopped. A transport that has no answer but a
+    /// whole one hands that over in one piece.
+    func arriving(_ asked: ServerRequest) async throws -> HTTPArriving
 }
 
 /// A request of the server's, said without where the server is: a transport knows that.
@@ -121,6 +127,9 @@ extension Transport {
     public func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON { throw NotWritable() }
     public func stream(_ path: String, _ body: JSON) async throws -> AsyncThrowingStream<JSON, Error> { throw NotWritable() }
     public func answer(_ asked: ServerRequest) async throws -> HTTPAnswer { throw NotWritable() }
+    public func arriving(_ asked: ServerRequest) async throws -> HTTPArriving {
+        HTTPArriving(whole: try await answer(asked))
+    }
 }
 
 /// Server-Sent Events, read: each `data:` line's JSON, as the lines arrive.
@@ -268,6 +277,10 @@ public struct HTTPTransport: Transport {
 
     public func answer(_ asked: ServerRequest) async throws -> HTTPAnswer {
         try await exchange.respond(request(for: asked))
+    }
+
+    public func arriving(_ asked: ServerRequest) async throws -> HTTPArriving {
+        try await exchange.arriving(request(for: asked))
     }
 
     public func warm() async { await exchange.warm() }

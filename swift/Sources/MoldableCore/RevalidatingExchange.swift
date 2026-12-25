@@ -55,6 +55,19 @@ public struct RevalidatingExchange: HTTPExchange {
         try await inner.lines(request)
     }
 
+    /// What would be kept is asked as `respond` asks it, and handed over whole; anything
+    /// else — a write, a stream of events — as it arrives.
+    public func arriving(_ request: URLRequest) async throws -> HTTPArriving {
+        guard (request.httpMethod ?? "GET").uppercased() == "GET",
+            request.value(forHTTPHeaderField: "If-None-Match") == nil,
+            request.value(forHTTPHeaderField: "Cache-Control")?.contains("no-store") != true,
+            request.value(forHTTPHeaderField: "Accept")?.contains("text/event-stream") != true
+        else {
+            return try await inner.arriving(request)
+        }
+        return HTTPArriving(whole: try await respond(request))
+    }
+
     public func warm() async { await inner.warm() }
 
     public func close() async { await inner.close() }

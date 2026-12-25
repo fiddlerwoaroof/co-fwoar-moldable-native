@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 
 @testable import MoldableCore
@@ -22,6 +23,75 @@ final class TypedExchange: HTTPExchange, @unchecked Sendable {
         lock.withLock { sent.append(request) }
         let (status, type, body) = answer(request)
         return HTTPAnswer(status: status, headers: ["content-type": type], body: body)
+    }
+}
+
+/// A transport whose one answer arrives as the test says: its head, then each piece the
+/// test hands over, and it sees whether its body was let go of before its end.
+final class ArrivingTransport: Transport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var body: AsyncThrowingStream<Data, Error>.Continuation?
+    private var ended: AsyncThrowingStream<Data, Error>.Continuation.Termination?
+    private var asked: [ServerRequest] = []
+
+    func listing() async throws -> [UIEntry] { [] }
+    func panes(name: String, state: JSON) async throws -> PaneTree { throw NotWritable() }
+    func snapshot() async throws -> String { "" }
+    func library() async throws -> [String: String] { [:] }
+
+    var requests: [ServerRequest] { lock.withLock { asked } }
+    /// How its body ended, if it has: `.cancelled` where the reader let it go.
+    var termination: AsyncThrowingStream<Data, Error>.Continuation.Termination? { lock.withLock { ended } }
+    var stopped: Bool {
+        if case .cancelled = termination { return true }
+        return false
+    }
+
+    func arriving(_ asked: ServerRequest) async throws -> HTTPArriving {
+        let (stream, c) = AsyncThrowingStream<Data, Error>.makeStream()
+        c.onTermination = { [weak self] how in self?.lock.withLock { self?.ended = how } }
+        lock.withLock {
+            self.asked.append(asked)
+            body = c
+        }
+        c.yield(Data("data: {\"type\":\"open\",\"stream\":\"s1\"}\n\n".utf8))
+        return HTTPArriving(status: 200, headers: ["content-type": "text/event-stream", "content-length": "9999"], body: stream)
+    }
+
+    func hand(_ text: String) { _ = lock.withLock { body }?.yield(Data(text.utf8)) }
+    func finish() { lock.withLock { body }?.finish() }
+}
+
+/// A web view's request, as WebKit hands one to a scheme handler: what it is told is kept.
+@MainActor
+final class SchemeTask: NSObject, @preconcurrency WKURLSchemeTask {
+    let request: URLRequest
+    var response: URLResponse?
+    var pieces: [Data] = []
+    var finished = false
+    var failed: Error?
+    /// Whether it was told anything after it was stopped: WebKit raises for that.
+    var toldAfterStop = false
+    var stopped = false
+
+    init(_ url: String) { request = URLRequest(url: URL(string: url)!) }
+
+    private func told() { if stopped { toldAfterStop = true } }
+    func didReceive(_ response: URLResponse) {
+        told()
+        self.response = response
+    }
+    func didReceive(_ data: Data) {
+        told()
+        pieces.append(data)
+    }
+    func didFinish() {
+        told()
+        finished = true
+    }
+    func didFailWithError(_ error: any Error) {
+        told()
+        failed = error
     }
 }
 
@@ -181,6 +251,68 @@ final class HTMLVersionTests: XCTestCase {
         let scheme = try await page.web.evaluateJavaScript("location.protocol") as? String
         XCTAssertEqual(scheme, ServerPages.scheme + ":")
         XCTAssertLessThan(Date().timeIntervalSince(began), 30, "and is at rest soon after")
+    }
+
+    /// A stream of events reaches the web view as it goes (ticket e9fbf158): the head and
+    /// the first event while the second is still to come — `/api/follow`'s "open" event,
+    /// which the page waits on before it subscribes to anything.
+    @MainActor
+    func testAnAnswerReachesTheWebViewAsItArrives() async throws {
+        let transport = ArrivingTransport()
+        let handler = ServerSchemeHandler(transport: transport)
+        let task = SchemeTask("moldable-server://server/api/follow")
+        handler.webView(WKWebView(), start: task)
+        for _ in 0..<200 where task.pieces.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let response = try XCTUnwrap(task.response as? HTTPURLResponse)
+        XCTAssertEqual(response.statusCode, 200)
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Type"), "text/event-stream")
+        XCTAssertNil(response.value(forHTTPHeaderField: "Content-Length"), "not known of a body still arriving")
+        XCTAssertEqual(task.pieces, [Data("data: {\"type\":\"open\",\"stream\":\"s1\"}\n\n".utf8)])
+        XCTAssertFalse(task.finished, "the first event is handed over before the second is sent")
+        transport.hand("data: {\"rows\":[]}\n\n")
+        transport.finish()
+        for _ in 0..<200 where !task.finished { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(task.pieces.count, 2)
+        XCTAssertTrue(task.finished)
+        XCTAssertNil(task.failed)
+        XCTAssertFalse(transport.stopped, "read to its end")
+    }
+
+    /// A request the web view stops (a sheet closed on a followed view) stops its answer —
+    /// the transport sees its body let go of, and over Iroh the stream is stopped — and the
+    /// web view's task is told nothing more.
+    @MainActor
+    func testARequestTheWebViewStopsStopsItsAnswer() async throws {
+        let transport = ArrivingTransport()
+        let handler = ServerSchemeHandler(transport: transport)
+        let task = SchemeTask("moldable-server://server/api/follow")
+        handler.webView(WKWebView(), start: task)
+        for _ in 0..<200 where task.pieces.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(task.pieces.count, 1)
+        task.stopped = true
+        handler.webView(WKWebView(), stop: task)
+        for _ in 0..<200 where !transport.stopped { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(transport.stopped, "the answer is let go of: \(String(describing: transport.termination))")
+        transport.hand("data: late\n\n")
+        transport.finish()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(task.toldAfterStop, "nothing is said to a task once it has stopped")
+        XCTAssertFalse(task.finished)
+        XCTAssertNil(task.failed)
+    }
+
+    /// A carrier that has an answer only whole (the default) hands it over in one piece,
+    /// its length said.
+    func testAWholeAnswerArrivesInOnePieceItsLengthSaid() async throws {
+        let transport = HTTPTransport(
+            base: URL(string: "http://iroh")!,
+            exchange: TypedExchange { _ in (200, "text/html", Data("<p>hello!</p>".utf8)) })
+        let answer = try await transport.arriving(ServerRequest(path: "/log"))
+        XCTAssertEqual(answer.length, 13)
+        let response = try XCTUnwrap(ServerPages.response(to: URL(string: "moldable-server://server/log")!, answer))
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Length"), "13")
+        let body = try await answer.whole().body
+        XCTAssertEqual(body, Data("<p>hello!</p>".utf8))
     }
 
     func testATransportWithNoServerRefuses() async throws {

@@ -368,11 +368,15 @@ public actor IrohExchange: HTTPExchange {
             sent = true
             try await stream.send().writeAll(buf: HTTP1.encode(request))
             try await stream.send().finish()
+            let recv = stream.recv()
+            let limit = limit
             do {
-                answer = try await stream.recv().readToEnd(sizeLimit: limit)
+                answer = try await Self.whole(
+                    reading: { try await recv.readToEnd(sizeLimit: limit) },
+                    stop: { try? await recv.stop(errorCode: 0) })
             } catch {
                 if let malformed = Self.oversized(error, limit: limit) {
-                    try? await stream.recv().stop(errorCode: 0)
+                    try? await recv.stop(errorCode: 0)
                     throw malformed
                 }
                 throw error
@@ -394,6 +398,19 @@ public actor IrohExchange: HTTPExchange {
                 rtt: path.map { Double(max($0.rttMs, $0.stats.rttMs)) },
                 window: path.map { Int($0.stats.cwnd) }, detail: RequestLog.detail(of: request)))
         return HTTPAnswer(status: status, headers: headers, body: body)
+    }
+
+    /// An answer read whole, `reading` it to its end: the asker giving up stops the
+    /// stream (`stop`), so the server stops sending — iroh's reads go on, asked to stop
+    /// or not, until the stream ends, and a stream of events may not end for an hour.
+    static func whole(
+        reading read: @Sendable () async throws -> Data, stop: @escaping @Sendable () async -> Void
+    ) async throws -> Data {
+        try await withTaskCancellationHandler {
+            try await read()
+        } onCancel: {
+            Task { await stop() }
+        }
     }
 
     /// Close the connection and the endpoint.
@@ -443,10 +460,14 @@ extension IrohExchange {
             try await stream.send().writeAll(buf: HTTP1.encode(request))
             try await stream.send().finish()
             let recv = stream.recv()
-            let answer = try await HTTP1.lines(
-                reading: { try await recv.read(sizeLimit: 64 * 1024) },
-                // whoever was reading stopped: the server is told to stop sending
-                stopped: { Task { try? await recv.stop(errorCode: 0) } })
+            // whoever was reading stopped, or the asker gave up before the head came:
+            // the server is told to stop sending
+            let stopped: @Sendable () -> Void = { Task { try? await recv.stop(errorCode: 0) } }
+            let answer = try await withTaskCancellationHandler {
+                try await HTTP1.lines(reading: { try await recv.read(sizeLimit: 64 * 1024) }, stopped: stopped)
+            } onCancel: {
+                stopped()
+            }
             // (timed to the answer's head: the rest comes as the answer is made)
             RequestLog.record(
                 RequestTiming(
@@ -455,6 +476,81 @@ extension IrohExchange {
                     server: RequestLog.serverTiming(answer.headers["server-timing"]),
                     detail: RequestLog.detail(of: request)))
             return (answer.status, answer.lines)
+        } catch let malformed as HTTP1.Malformed {
+            throw malformed
+        } catch {
+            throw Failed(epoch: seen, sent: sent, error: error)
+        }
+    }
+}
+
+extension IrohExchange {
+    /// A request's answer as it arrives (what a web view is given): its head, then its
+    /// body piece by piece — a stream of events event by event. Made again on a new
+    /// connection only where none of it was sent, as `lines` is.
+    public func arriving(_ request: URLRequest) async throws -> HTTPArriving {
+        var tries = 0
+        while true {
+            do {
+                return try await begun(request)
+            } catch let failed as Failed {
+                if Task.isCancelled { throw CancellationError() }
+                tries += 1
+                if failed.epoch == epoch { await reset() }
+                if failed.sent || failed.error is Unreachable || tries >= 3 {
+                    if let unreachable = failed.error as? Unreachable { throw unreachable }
+                    throw Unreachable(description: "the server couldn't be reached over Iroh (\(failed.error))")
+                }
+            }
+        }
+    }
+
+    /// An answer read from a stream as it arrives, `read` giving its next bytes: the
+    /// asker giving up before the head has come, or the reader of the body letting it go
+    /// before its end, stops the stream (`stop`) — iroh's reads are not cancelled, and the
+    /// server would go on sending, and making what it sends, until the stream's end.
+    static func arriving(
+        reading read: @escaping @Sendable () async throws -> Data, stop: @escaping @Sendable () async -> Void
+    ) async throws -> HTTPArriving {
+        let stopped: @Sendable () -> Void = { Task { await stop() } }
+        return try await withTaskCancellationHandler {
+            try await HTTP1.arriving(reading: read, stopped: stopped)
+        } onCancel: {
+            stopped()
+        }
+    }
+
+    private func begun(_ asked: URLRequest) async throws -> HTTPArriving {
+        var request = asked
+        // compressed as `respond`'s are: the server's bridge compresses only an answer it
+        // has whole (never a stream it writes as it goes), which comes whole either way
+        if request.value(forHTTPHeaderField: "Accept-Encoding") == nil,
+            request.value(forHTTPHeaderField: "Accept")?.contains("text/event-stream") != true
+        {
+            request.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
+        }
+        let start = ContinuousClock.now
+        let seen = epoch
+        let conn: Connection
+        do { conn = try await connected() } catch { throw Failed(epoch: seen, sent: false, error: error) }
+        var sent = false
+        do {
+            let stream = try await conn.openBi()
+            sent = true
+            try await stream.send().writeAll(buf: HTTP1.encode(request))
+            try await stream.send().finish()
+            let recv = stream.recv()
+            let answer = try await Self.arriving(
+                reading: { try await recv.read(sizeLimit: 64 * 1024) },
+                stop: { try? await recv.stop(errorCode: 0) })
+            // (timed to the answer's head: the rest comes as the answer is made)
+            RequestLog.record(
+                RequestTiming(
+                    method: request.httpMethod ?? "GET", path: request.url?.path ?? "", status: answer.status,
+                    bytes: 0, total: RequestLog.since(start),
+                    server: RequestLog.serverTiming(answer.headers["server-timing"]),
+                    detail: RequestLog.detail(of: request)))
+            return answer
         } catch let malformed as HTTP1.Malformed {
             throw malformed
         } catch {

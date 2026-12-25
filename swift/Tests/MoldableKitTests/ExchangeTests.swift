@@ -93,6 +93,61 @@ final class ExchangeTests: XCTestCase {
         } catch is HTTP1.Malformed {}
     }
 
+    /// What a web view is given (ticket e9fbf158): the head as soon as it has come, and
+    /// the body's pieces as they come, the second held back while the first is read.
+    func testAnAnswerArrivesPieceByPiece() async throws {
+        let pieces = Pieces(
+            ["HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: first\n\n", "data: second\n\n"], holdAfter: 1)
+        let answer = try await HTTP1.arriving(reading: { await pieces.next() })
+        XCTAssertEqual(answer.status, 200)
+        XCTAssertEqual(answer.headers["content-type"], "text/event-stream")
+        XCTAssertNil(answer.length, "a stream says no length")
+        var iterator = answer.body.makeAsyncIterator()
+        let first = try await iterator.next()
+        XCTAssertEqual(first, Data("data: first\n\n".utf8), "without waiting for what is still to come")
+        await pieces.release()
+        var rest = Data()
+        while let piece = try await iterator.next() { rest.append(piece) }
+        XCTAssertEqual(rest, Data("data: second\n\n".utf8))
+    }
+
+    func testAnAnswerOfASaidLengthEndsThereAndATruncatedOneFails() async throws {
+        let pieces = Pieces(["HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nhello", " world and what follows"])
+        let whole = try await HTTP1.arriving(reading: { await pieces.next() }).whole()
+        XCTAssertEqual(String(decoding: whole.body, as: UTF8.self), "hello world")
+        let short = Pieces(["HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nhello"])
+        do {
+            _ = try await HTTP1.arriving(reading: { await short.next() }).whole()
+            XCTFail("a body shorter than it says is refused")
+        } catch is HTTP1.Malformed {}
+    }
+
+    func testACompressedAnswerArrivesWholeAndInflated() async throws {
+        // "hello\n", gzipped
+        let gzipped = Data(base64Encoded: "H4sIAAAAAAAAA8tIzcnJ5wIAIDA6NgYAAAA=")!
+        let head = Data("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: \(gzipped.count)\r\n\r\n".utf8)
+        let pieces = Pieces(bytes: [head + gzipped.prefix(5), gzipped.dropFirst(5)])
+        let answer = try await HTTP1.arriving(reading: { await pieces.next() })
+        XCTAssertEqual(answer.length, 6)
+        let body = try await answer.whole().body
+        XCTAssertEqual(body, Data("hello\n".utf8))
+    }
+
+    /// Whoever reads the body letting it go before its end is told to the carrier, which
+    /// stops the stream (over Iroh: `recv.stop`).
+    func testAnAnswerLetGoOfBeforeItsEndIsStopped() async throws {
+        let pieces = Pieces(["HTTP/1.1 200 OK\r\n\r\ndata: first\n\n", "data: second\n\n"], holdAfter: 1)
+        let stopped = expectation(description: "stopped")
+        let answer = try await HTTP1.arriving(reading: { await pieces.next() }, stopped: { stopped.fulfill() })
+        let reader = Task {
+            for try await _ in answer.body {}
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        reader.cancel()
+        await fulfillment(of: [stopped], timeout: 5)
+        await pieces.release()
+    }
+
     func testARequestIsWrittenAsHTTP1() throws {
         var request = URLRequest(url: URL(string: "http://iroh/api/ui/page?format=panes&state=%7B%7D")!)
         request.httpMethod = "POST"

@@ -159,6 +159,10 @@ public struct BackoffExchange: HTTPExchange {
         try await carried(request) { try await inner.lines(request) }
     }
 
+    public func arriving(_ request: URLRequest) async throws -> HTTPArriving {
+        try await carried(request) { try await inner.arriving(request) }
+    }
+
     /// Readied only while the server is taken to answer: warming is not a way of asking
     /// whether it does.
     public func warm() async {
