@@ -26,9 +26,12 @@
   (:require [clojure.string :as str]
             [co.fwoar.moldable.interact :as interact]
             [co.fwoar.moldable.kept :as kept]
+            [co.fwoar.moldable.outbox :as outbox]
             [co.fwoar.moldable.progress :as progress]
             [co.fwoar.moldable.routes :as routes]
-            [co.fwoar.moldable.toolbar :as toolbar]))
+            [co.fwoar.moldable.sync :as sync]
+            [co.fwoar.moldable.toolbar :as toolbar]
+            [co.fwoar.moldable.trace :as trace]))
 
 (def presentation interact/presentation)
 
@@ -826,3 +829,253 @@
            "forward" (pop forward)}))
 
       nil)))
+
+;; ------------------------------------------------------- writes: the device's outbox
+;;
+;; A write a command makes is not sent by the port: it is handed to the device's outbox
+;; (co.fwoar.moldable.outbox), which says what to send and when, whether or not the
+;; server is there. The port keeps the outbox (plain data, one for a connection), makes
+;; each write's id, carries the requests it is told to and hands the answers back. What
+;; a write is, when it is sent again and what becomes of one not taken are decided here.
+
+(defn- plain-arg
+  "An effect's argument as the browser's loop reads one: a value's text, an object's
+  ref, a literal (\"=\" its mark of a value) — and nothing as nothing."
+  [x]
+  (cond (and (map? x) (string? (get x "value")))   (get x "value")
+        (and (map? x) (contains? x "object"))      (get x "object")
+        (and (string? x) (str/starts-with? x "=")) (subs x 1)
+        :else x))
+
+(defn write-effect
+  "An effect `run` handed back ([name argument ...]) -> what a port does with it where it
+  is the outbox's, or nil for any other effect:
+
+    {\"step\" {\"op\" \"write\" \"write\" request}}        an effect that writes
+    {\"step\" {\"op\" \"redo\"|\"discard\" \"draft\" id}}  a draft sent again, or let go of
+    {\"lacks\" why}                                   a write that cannot be made as it
+                                                    is (a reply with no text): said,
+                                                    and nothing is queued
+
+  A step is handed to `outbox-step` with an \"id\" the port makes for it — a random
+  UUID, which names no device and no person."
+  [effect]
+  (let [[effect-name & args] effect
+        args (mapv plain-arg args)]
+    (case effect-name
+      "outbox-redo"    {"step" {"op" "redo" "draft" (str (first args))}}
+      "outbox-discard" {"step" {"op" "discard" "draft" (str (first args))}}
+      (when-let [request (outbox/request (into [effect-name] args))]
+        (if-let [lacks (get request "lacks")]
+          {"lacks" lacks}
+          {"step" {"op" "write" "write" request}})))))
+
+(defn- told
+  "What is said to the person of a write the server did not take: what it was, what
+  the server said, and that it is kept."
+  [{:strs [write outcome said status]}]
+  (str "Not made: " (get write "doc" "a change") " — "
+       (cond (#{401 403} status)   "this device may no longer write here"
+             (seq said)            said
+             (= "conflict" outcome) "the server holds something else"
+             :else                  "the server refused it")
+       ". It is kept as a draft."))
+
+(defn outbox-step
+  "One step of the device's outbox (co.fwoar.moldable.outbox/step: `outbox` as the port
+  holds it, nil for none yet; `step` as there) -> what the port does next:
+
+    \"state\"    the outbox to hold from now on
+    \"keep\"     where it is there, what to keep durably — before anything else is done
+    \"send\"     where it is there, the request to carry: {\"id\" \"method\" \"path\"
+               \"headers\" \"body\" \"under\"} — its headers as they are (its id, the
+               pairing it names). Its answer is handed back as the step {\"op\"
+               \"answer\" \"id\" \"under\" (the request's own, which says which
+               sending is answered) \"status\" \"outcome\" (the Write-Outcome header)
+               \"pairing\" (the Write-Pairing header) \"body\"}; no answer as {\"op\"
+               \"answer\" \"id\" \"under\" \"error\" text}. What any other answer
+               of the server says of the pairing (the same header, or none) is handed
+               on as it is heard, with the pairing the device was on when it made that
+               request (\"pairing\" of the outbox it held then, 0 where it had none):
+               {\"op\" \"paired\" \"name\" header \"under\" n}
+    \"ask\"      where it is there (in \"send\"'s place: the device cannot name the
+               pairing it is on, and sends no write until it can), a read to carry
+               for what its answer says of the pairing and nothing else: {\"method\"
+               \"path\" \"under\"}. Its answer is handed back as the step {\"op\"
+               \"asked\" \"under\" (the ask's own) \"status\" \"pairing\" (the
+               Write-Pairing header, or none)}; no answer as {\"op\" \"asked\"
+               \"under\" \"error\" text}. Its body is dropped: the copy is not
+               brought along by it
+    \"did\"      what the step came to (as there), with \"id\" and \"why\"
+    \"holds\"    whether a write is queued: the copy is not brought along while one is
+    \"settled\"  the ids of the writes applied and not known to be in the copy yet: given
+               to a catching up as it begins (`catch-up`), which says at its end which
+               of them the copy has
+    \"refresh\"  the last queued write was answered: bring the copy along now
+    \"again\"    a write stays queued unanswered, or the ask was not answered with a
+               name: ask `{\"op\" \"send\"}` when the server may be there again (the
+               port's own waiting: it backs off)
+    \"tell\"     a line to say to the person now (a write the server did not take)
+    \"note\"     where anything waits or is kept as a draft, the discreet note saying so
+               and the command that shows it: {\"text\" \"command\" \"label\"}"
+  [outbox step]
+  (let [out   (outbox/step outbox step)
+        after (get out "state")
+        did   (get out "did")
+        says  (outbox/says after)]
+    (cond-> (assoc out "holds" (outbox/holds? after) "settled" (outbox/settled after))
+      (get out "send")              (update "send" (fn [r] (assoc r "path" (str "/api/" (get r "route")))))
+      (get out "ask")               (update "ask" (fn [r] (assoc r "path" (str "/api/" (get r "route")))))
+      (and (#{"applied" "conflict" "refused"} did) (not (outbox/holds? after)))
+      (assoc "refresh" true)
+      (= "again" did)               (assoc "again" true)
+      (get out "draft")             (assoc "tell" (told (get out "draft")))
+      (and (= "refused" did) (nil? (get out "draft"))) (assoc "tell" (get out "why"))
+      says                          (assoc "note" {"text" says "command" ["show-outbox"] "label" "Show"}))))
+
+(defn pending-objects
+  "The objects the outbox's queued writes are about -> a set of refs: what shows one is
+  marked as showing something not yet the server's."
+  [outbox]
+  (into #{} (comp (keep #(get % "about")) (filter seq)) (get outbox "queue")))
+
+(defn mark-pending
+  "A pane tree with every pane that presents an object a queued write is about marked
+  (\"unsent\" true): a port draws its discreet mark there. The tree as it is where
+  nothing is queued."
+  [tree outbox]
+  (let [about (pending-objects outbox)
+        mark  (fn mark [x]
+                (cond
+                  (map? x)    (let [x (reduce-kv (fn [m k v] (let [v' (mark v)] (if (identical? v v') m (assoc m k v')))) x x)]
+                                (if (and (sequential? (get x "presents"))
+                                         (some #(and (map? %) (not (get % "value")) (about (get % "object"))) (get x "presents")))
+                                  (assoc x "unsent" true)
+                                  x))
+                  (vector? x) (let [v (mapv mark x)] (if (every? true? (map identical? v x)) x v))
+                  :else       x))]
+    (if (seq about) (mark tree) tree)))
+
+;; ------------------------------------------------------- the copy brought along
+;;
+;; What the copy asks the server and what it does with each answer (co.fwoar.moldable.sync
+;; reads the answers; this says what follows): when to ask for the whole, how long a walk
+;; may go on, what a refusal ends. The port carries each request and hands back what came.
+
+(def walk-rounds "The requests one walk may make before the copy asks for the whole instead." 32)
+
+(defn- ask-whole
+  [state why]
+  ;; (spec/sync, CatchUp: the copy says it holds nothing)
+  (trace/emit! {:act "Hello" :root nil :meta nil})
+  {"state" (assoc state "phase" "whole")
+   "why"   why
+   "ask"   {"method" "GET" "path" "/api/sync" "query" {"whole" "1"}}})
+
+(defn- kept-whole [mark]
+  (let [{:keys [root meta]} (sync/read-mark mark)]
+    (trace/emit! {:act "RecvWhole" :root root :meta meta :taken true :more false})
+    {"do" "whole" "version" mark}))
+
+(defn- refusal [status message]
+  (when (#{401 403} status) (trace/emit! {:act "RecvRefused"}))
+  {"do" "refused" "status" status "message" (or message "")})
+
+(defn catch-up
+  "The device's copy brought to the server's, a step at a time. `state` is what the last
+  step answered as \"state\" (nil to begin); `said` what happened:
+
+    {\"op\" \"begin\" \"version\" v \"holds\" bool \"settled\" ids}
+                                               begin: the version the copy is kept
+                                               at (nil: none is kept), and what the
+                                               outbox said last of itself: whether it
+                                               holds a write, and what is settled
+                                               (`outbox-step`)
+    {\"op\" \"answer\" \"status\" n \"kind\" k \"mark\" m [\"behind\" bool] [\"error\" text]}
+                                               the server's answer to what was asked:
+                                               its status, its graph-sync and graph-mark
+                                               headers, whether it has a graph-behind
+                                               header, its \"error\" where it gave one
+    {\"op\" \"take\" \"body\" text \"version\" v}   the body of the answer the last step
+                                               said to take (\"take\"), in a core that
+                                               has the copy loaded, and the version
+                                               that copy is kept at (nil: no copy)
+    {\"op\" \"failed\" \"error\" text}              the request did not come back
+
+  `take` is (fn [body version]) -> what the copy made of an answer's body
+  ({\"ask\"} | {\"done\" {\"version\"}} | {\"same\" …} | {\"whole\" why}: the core's
+  `syncTake`). -> {\"state\" …} and one of
+
+    \"ask\"   the next request ({\"method\" \"path\" [\"query\"] [\"body\"]}): carry it and
+            hand back {\"op\" \"answer\" …} — in a walk (\"walk\" true) with its
+            \"body\" too, to the core that has the copy
+    \"take\"  load the copy in a core and hand it {\"op\" \"take\" \"body\" …}
+    \"do\"    it is over: \"held\" (a write is queued: the copy waits for the outbox),
+            \"none\" (the server has no such route), \"same\" (the copy is current),
+            \"whole\" (keep the answer's body as the copy, at \"version\"), \"adopt\"
+            (keep what the core now holds — `syncSnapshot` — at \"version\"),
+            \"refused\" (\"status\" \"message\") or \"failed\" (\"error\"). Of a copy
+            brought along or found current (\"whole\" \"adopt\" \"same\"), given
+            \"settled\" at the beginning: \"refreshed\", the step to hand the outbox
+            once the copy is kept — which of the device's own writes the copy has now:
+            those settled when it was asked for, or none where the server's graph was
+            not built since its last write (graph-behind), and then \"again\": bring
+            the copy along once more in a while"
+  [state said take]
+  (let [{:strs [op status kind mark]} said
+        ;; (of the answers to one catching up, the last to say what is sent: the first, or
+        ;; the whole)
+        state (cond-> state
+                (and (= "answer" op) (get state "settled") (#{"first" "whole"} (get state "phase")))
+                (assoc "behind" (boolean (get said "behind"))))
+        {:strs [phase version rounds settled behind]} state
+        over (fn [out]
+               (cond-> out
+                 settled              (assoc "refreshed" {"op" "refreshed" "ids" (if behind [] settled)})
+                 (and settled behind) (assoc "again" true)))
+        took (fn [state out]
+               (cond
+                 (get out "ask")  (if (>= (or rounds 0) walk-rounds)
+                                    (ask-whole state "the walk went on too long")
+                                    {"state" (assoc state "phase" "walk" "rounds" (inc (or rounds 0)))
+                                     "walk"  true
+                                     "ask"   (get out "ask")})
+                 (get out "done") (over {"do" "adopt" "version" (get-in out ["done" "version"])})
+                 (get out "same") (over {"do" "same"})
+                 :else            (ask-whole state (str (get out "whole")))))]
+    (case op
+      "begin"  (if (get said "holds")
+                 {"do" "held"}
+                 {"state" (cond-> {"phase" "first" "version" (get said "version") "rounds" 0}
+                            (get said "settled") (assoc "settled" (vec (get said "settled"))))
+                  "ask"   (assoc (sync/asking (get said "version")) "method" "GET")})
+      ;; (spec/sync, CatchUp: the device gives up on what it asked)
+      "failed" (do (trace/emit! {:act "Timeout"})
+                   {"do" "failed" "error" (str (get said "error"))})
+      ;; (the copy and the version it is at are read together, as it is loaded)
+      "take"   (let [version (get said "version")
+                     state   (assoc state "version" version)]
+                 (if (nil? version)
+                   (ask-whole state "no copy is kept")
+                   (took state (take (get said "body") version))))
+      "answer" (case phase
+                 "first" (cond
+                           (= 404 status)     {"do" "none"}
+                           (not= 200 status)  (refusal status (get said "error"))
+                           (= "whole" kind)   (over (kept-whole mark))
+                           (= "same" kind)    (let [{:keys [root meta]} (sync/read-mark version)]
+                                                (trace/emit! {:act "RecvSame" :root root :meta meta :taken false :more false})
+                                                (over {"do" "same"}))
+                           (#{"difference" "walk"} kind) {"state" (assoc state "phase" "taking") "take" true}
+                           :else              {"do" "none"})
+                 ;; (409: the server let the tree go meanwhile)
+                 "walk"  (cond
+                           (= 200 status) (took state (take (get said "body") version))
+                           :else          (do (trace/emit! {:act (if (#{401 403} status) "RecvRefused" "RecvGone")})
+                                              (ask-whole state (str "the server answered " status))))
+                 "whole" (cond
+                           (and (= 200 status) (= "whole" kind)) (over (kept-whole mark))
+                           (and (number? status) (not (#{200 404} status))) (refusal status (get said "error"))
+                           :else (refusal 0 "the server did not send the whole graph"))
+                 {"do" "failed" "error" "an answer to nothing asked"})
+      {"do" "failed" "error" (str "no such step: " op)})))

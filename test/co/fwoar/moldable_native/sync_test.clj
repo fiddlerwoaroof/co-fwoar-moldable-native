@@ -33,14 +33,17 @@
     (assoc snap :tree (merkle/tree db) :meta meta :meta-hash (sync/meta-hash meta) :commit commit)))
 
 (defn- in-the-core
-  "The bundle given a copy of `was` and the server's first answer to it from `now`."
-  [was now earlier]
+  "The bundle given a copy of `was` and the server's first answer to it from `now` —
+  with `abandon`, the attempt given up on after that many rounds of its walk and begun
+  again over the same core."
+  [was now earlier & [abandon]]
   (let [version (sync/mark (:root (:tree was)) (:meta-hash was) "c1")
         first   (sync/answer now earlier (let [{:keys [root meta]} (sync/read-mark version)]
                                            {:root root :meta meta :chunking merkle/chunking}))
         inputs  (java.io.File/createTempFile "sync" ".json")]
     (spit inputs (json/write-str {"snapshot" (sync/snapshot-data was) "version" version
                                   "first" (json/read-str (:body first))
+                                  "abandon" abandon
                                   "nodes" (into {} (for [[h n] (:nodes (:tree now))] [h (merkle/node-data n)]))}))
     (let [{:keys [exit out err]} (sh/sh "node" "test/sync.mjs" "resources/co/fwoar/moldable_native/moldable-core.js" (str inputs))]
       (.delete inputs)
@@ -64,6 +67,11 @@
         (is (= "walk" (get out "kind")))
         (is (<= 1 (get out "rounds") 5))
         (is (= (:root (:tree now)) (kept-root out)))))
+    (testing "a walk given up on is not gone on with: the next attempt's first answer begins anew, the copy not loaded again"
+      (doseq [after [0 1]]
+        (let [out (in-the-core was now [] after)]
+          (is (= {"version" (sync/mark (:root (:tree now)) (:meta-hash now) "c2")} (get-in out ["said" "done"])) (str "after " after))
+          (is (= (:root (:tree now)) (kept-root out))))))
     (testing "what it asks first"
       (is (= {"path" "/api/sync" "query" {"chunking" merkle/chunking "root" (:root (:tree was)) "meta" (:meta-hash was) "commit" "c1"}}
              (get (in-the-core was now []) "ask"))))))

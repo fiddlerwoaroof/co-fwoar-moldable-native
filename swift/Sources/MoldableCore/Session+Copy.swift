@@ -24,6 +24,7 @@ extension Session {
     /// What makes one drawing of several questions asks them all of the core this gave: the
     /// next may hold another graph.
     func readied() async -> CoreRoom? {
+        await outbox.load(carrier)
         if loaded == nil {
             takeUp()
             await takingUp?.value
@@ -97,8 +98,10 @@ extension Session {
         guard let cache else { return 0 }
         do {
             // brought to the server's by difference (`caughtUp`); where the server speaks
-            // none, asked for whole by the version kept: unchanged, it is not sent again
-            if try await caughtUp(cache) == nil {
+            // none, asked for whole by the version kept: unchanged, it is not sent again. (While
+            // a write waits the copy's graph is left as it is: `held`.)
+            if try await caughtUp(cache) == .absent {
+                let settled = outbox.said.withLock { $0.settled }
                 let snapshot = try await transport.snapshot(holding: await cache.ask { $0.hasSnapshot ? $0.snapshotVersion : nil })
                 try await cache.ask {
                     if let text = snapshot.text {
@@ -107,6 +110,8 @@ extension Session {
                         $0.snapshotIsCurrent()
                     }
                 }
+                // (the graph as it is, the device's own applied writes in it)
+                if settled != [] { await outbox.step(["op": "refreshed", "ids": settled], by: carrier) }
             }
             let library = try await transport.library()
             let listing = try await transport.listing()

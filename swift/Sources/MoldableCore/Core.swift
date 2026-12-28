@@ -137,9 +137,14 @@ public final class Core {
             host = JSValue(newObjectIn: context)
             context.setObject(host, forKeyedSubscript: "moldableHost" as NSString)
         }
-        let block: @convention(block) (JSValue?) -> Any = { arg in
+        let said: (JSValue?) -> Any = { arg in
             answer(arg.flatMap { $0.isString ? $0.toString() : nil }) ?? NSNull()
         }
+        #if canImport(ObjectiveC)
+        let block: @convention(block) (JSValue?) -> Any = said
+        #else
+        let block = said  // (a block takes no JSValue where there is no Objective-C)
+        #endif
         host.setObject(block, forKeyedSubscript: name as NSString)
     }
 

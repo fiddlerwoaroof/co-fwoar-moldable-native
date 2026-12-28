@@ -456,8 +456,11 @@
         resp))))
 
 (defn- run-handler
-  [handler request endpoint token keep-auth? t0]
-  (let [r    (ring-request request endpoint token keep-auth?)
+  [handler request endpoint token keep-auth? t0 under]
+  (let [r    (assoc (ring-request request endpoint token keep-auth?)
+                    ;; the pairing the endpoint had when the request arrived: a handler that
+                    ;; acts later asks whether it is still the one (held here, written nowhere)
+                    :co.fwoar.moldable/pairing (:pairing under))
         resp (handler r)]
     (if (fn? (:co.fwoar.moldable/stream resp))
       (timed resp t0)
@@ -465,19 +468,23 @@
 
 (defn handle-request
   "Dispatch a parsed HTTP/1.1 request from `endpoint` -> Ring response map (whose body
-  is bytes unless `:co.fwoar.moldable/stream` is a streaming fn of OutputStream)."
-  [{:keys [handler authorize open accept-client-auth?]} endpoint request]
+  is bytes unless `:co.fwoar.moldable/stream` is a streaming fn of OutputStream).
+  `under` is what `authorize` said of the endpoint when the request arrived (it is
+  handled later: its body is read first), where the caller knows; the handler is given
+  that pairing with the request (`:co.fwoar.moldable/pairing`)."
+  [{:keys [handler authorize open accept-client-auth?]} endpoint request & [under]]
   (try
     (let [t0        (System/nanoTime)
           known     (authorize endpoint)
+          under     (or under known)
           open?     (contains? (set open) (:path request))
           has-auth? (or (not-empty (get-in request [:headers "authorization"]))
                         (not-empty (get-in request [:headers "cookie"])))]
       (cond
         (nil? request) (refusal 400 "not an HTTP/1.1 request")
-        open? (run-handler handler request endpoint nil true t0)
-        known (run-handler handler request endpoint (:token known) false t0)
-        (and accept-client-auth? has-auth?) (run-handler handler request endpoint nil true t0)
+        open? (run-handler handler request endpoint nil true t0 under)
+        known (run-handler handler request endpoint (:token known) false t0 under)
+        (and accept-client-auth? has-auth?) (run-handler handler request endpoint nil true t0 under)
         :else (refusal 403 "this device is not paired with this server")))
     (catch Throwable t
       (refusal (or (:status (ex-data t)) 500) (or (ex-message t) "error")))))
@@ -514,10 +521,12 @@
                  (try
                    (let [recv    (invoke bi "recv")
                          send    (invoke bi "send")
+                         ;; (the pairing the request arrives under, before its body is read)
+                         under   (or (try ((:authorize opts) endpoint) (catch Throwable _ nil)) {})
                          req     (try (read-http-request (recv-input-stream recv) max-req)
                                       (catch clojure.lang.ExceptionInfo e
                                         {::error (refusal (or (:status (ex-data e)) 400) (ex-message e))}))
-                         resp    (or (::error req) (handle-request opts endpoint req))]
+                         resp    (or (::error req) (handle-request opts endpoint req under))]
                      (write-http-response! (send-output-stream send) resp)
                      (await send "finish"))
                    (catch Throwable _ nil))))
@@ -536,9 +545,11 @@
 
 (defn serve!
   "Serve `handler` over Iroh -> {:id :ticket :endpoint :stop (fn [])}. opts: :handler,
-  :authorize (fn [endpoint-id] -> {:token} or nil), :open (paths an unknown endpoint
-  may ask: pairing), :secret-key, :bind, :preset (see `endpoint`), :on-relay (fn [url]:
-  the relay the endpoint is at home on, when it is known and whenever it changes)."
+  :authorize (fn [endpoint-id] -> {:token} or nil; with :pairing, what names the
+  pairing the token is of, a request is given the one its endpoint had as it arrived:
+  `handle-request`), :open (paths an unknown endpoint may ask: pairing), :secret-key,
+  :bind, :preset (see `endpoint`), :on-relay (fn [url]: the relay the endpoint is at
+  home on, when it is known and whenever it changes)."
   [{:keys [preset on-relay] :as opts}]
   (let [ep    (endpoint (assoc opts :alpns [alpn] :preset (or preset :local)))
         watch (when on-relay (watch-relay ep on-relay))]

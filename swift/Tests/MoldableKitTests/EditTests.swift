@@ -62,7 +62,8 @@ final class EditTests: XCTestCase {
         // given, it is the change effect: here there is no server to post it to, and
         // that is said rather than written without its scope (ticket 0a13abf5)
         await s.commit(live: "year/value")
-        XCTAssertEqual(s.notice, "not changed: No server here: this needs the server.")
+        await s.outbox.quiet()
+        XCTAssertTrue(s.notice?.contains("no server here: this needs the server") == true, s.notice ?? "nothing said")
     }
 
     /// The sheet that asks for a change follows the fields that decide how its new value

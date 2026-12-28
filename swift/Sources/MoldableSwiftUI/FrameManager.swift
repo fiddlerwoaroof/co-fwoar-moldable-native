@@ -181,7 +181,8 @@ public final class FrameManager {
 
     public func view(for pane: JSON, in ctx: PaneContext) -> AnyView {
         // what a view drew of an object presents it, all of it ("presents", the innermost first)
-        let made = (pane["presents"]?.array ?? []).filter(\.isPresentation).reduce(drawn(pane, in: ctx)) {
+        let own = pane["unsent"]?.bool == true ? AnyView(drawn(pane, in: ctx).modifier(Unsent())) : drawn(pane, in: ctx)
+        let made = (pane["presents"]?.array ?? []).filter(\.isPresentation).reduce(own) {
             AnyView($0.modifier(Region(presentation: $1, ctx: ctx)))
         }
         guard ctx.saysPlaces, let path = pane["path"], path.array != nil else { return made }

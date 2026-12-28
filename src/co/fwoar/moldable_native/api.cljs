@@ -93,6 +93,34 @@
                                                    request) or {whole}
     syncSnapshot()                                 the graph loaded, as a snapshot's text
     syncRoot()                                     the root of the tree of its facts
+    syncStep(state, said)                          the catching up itself, a step at a
+                                                   time: what to ask next, when to ask
+                                                   for the whole, when it is over
+                                                   (loop/catch-up) — a port carries the
+                                                   requests and decides nothing
+
+  writes, which go through the device's outbox whether or not the server is there
+  (co.fwoar.moldable.outbox; loop/write-effect, loop/outbox-step), every argument and
+  answer a JSON string. The port holds the outbox — plain data, one for a connection,
+  kept durably — and this says what becomes of it:
+
+    outboxEffect(effect)                           an effect `run` handed back -> the
+                                                   outbox's step it is ({step} — the
+                                                   port adds the id it makes for it),
+                                                   {lacks} or null (not the outbox's)
+    outboxStep(outbox, step)                       a step taken -> {state [keep] [send]
+                                                   [ask] did holds settled [refresh] [again]
+                                                   [tell] [note]}
+    traced(f)                                      every step the sync and the outbox
+                                                   take, said to f as JSON text (the
+                                                   specification's actions: a run to
+                                                   be checked against spec/sync)
+
+  While the port's host object answers `outbox()` (the outbox it holds, as JSON text),
+  what is drawn here is drawn over the copy with the device's own writes laid over it,
+  the panes that present what a queued write is about are marked (\"unsent\"), and the
+  document `outbox` lists what waits. The graph loaded is never changed by it: what
+  the sync reads and `syncSnapshot` writes is the copy as the server sent it.
 
   What an object is, this does not say: an application's core is a namespace that
   tells the framework (co.fwoar.moldable.graph/adapt!), may `configure!` what its
@@ -115,13 +143,17 @@
             [co.fwoar.moldable.cut :as cut]
             [co.fwoar.moldable.db :as d]
             [co.fwoar.moldable.files]
+            [co.fwoar.moldable.graph :as graph]
             [co.fwoar.moldable.layout]
+            [co.fwoar.moldable.outbox :as outbox]
+            [co.fwoar.moldable.outbox-view]
             [co.fwoar.moldable.progress]
             [co.fwoar.moldable.kept :as kept]
             [co.fwoar.moldable.merkle :as merkle]
             [co.fwoar.moldable.routes :as routes]
             [co.fwoar.moldable.snapshot :as sent]
             [co.fwoar.moldable.sync :as sync]
+            [co.fwoar.moldable.trace :as trace]
             [co.fwoar.moldable.ui :as ui]))
 
 (defonce ^:private loaded (atom {:snapshot nil :library {}}))
@@ -149,11 +181,53 @@
       (let [out (.apply f h (to-array args))]
         (when (some? out) out)))))
 
-(defn snapshot
-  "The graph loaded ({:db :built :stats :schema}), or nil: for what an application's
-  core offers its port (`offer!`) that reads it."
+(defonce ^{:private true
+           :doc "The outbox the host last answered with, read, and the copy with it laid over:
+  [text outbox base shown]."}
+  laid (atom nil))
+
+(defn- held-outbox
+  "The outbox the port holds (its host object's `outbox()`: JSON text), read — or nil
+  where the host has none to say."
   []
-  (:snapshot @loaded))
+  (let [text (host "outbox")]
+    (when (and (string? text) (seq text))
+      (if (= text (first @laid))
+        (second @laid)
+        (let [read (outbox/loaded (try (js->clj (js/JSON.parse text)) (catch :default _ nil)))]
+          (reset! laid [text read nil nil])
+          read)))))
+
+(defn- shown
+  "The graph as it is drawn: the copy loaded with the device's own writes — those the
+  outbox holds — laid over it (co.fwoar.moldable.outbox/lay). The copy itself where
+  nothing is laid; what is loaded is never changed."
+  []
+  (let [base (:snapshot @loaded)
+        held (held-outbox)]
+    (if (or (nil? base) (nil? held))
+      base
+      (let [[text read was over] @laid]
+        (if (identical? was base)
+          over
+          (let [db   (outbox/lay (:db base) (:ident @graph/host) held)
+                over (if (identical? db (:db base)) base (assoc base :db db))]
+            (reset! laid [text read base over])
+            over))))))
+
+(defn- drawn-with
+  "What a drawing is given: the application's (`configure!`'s :given, asked with the
+  graph as it is drawn) and the outbox the port holds."
+  [snapshot]
+  (let [held (held-outbox)]
+    (cond-> ((:given @application) snapshot) held (assoc :outbox held))))
+
+(defn snapshot
+  "The graph as it is drawn ({:db :built :stats :schema}: the copy loaded, the device's
+  own writes laid over it), or nil: for what an application's core offers its port
+  (`offer!`) that reads it."
+  []
+  (shown))
 
 (defn- as-js [x] (if (string? x) (js/JSON.parse x) x))
 
@@ -186,21 +260,26 @@
     (if f (ui/in-frame doc f) doc)))
 
 (defn- tree [source state frame]
-  (let [{:keys [snapshot library cache] :or {cache (ui/make-output-cache)}} @loaded
-        {:keys [given around]} @application]
+  (let [{:keys [library cache] :or {cache (ui/make-output-cache)}} @loaded
+        {:keys [around]} @application
+        snapshot (shown)
+        held     (held-outbox)]
     (when-not (:cache @loaded)
       (swap! loaded assoc :cache cache))
-    (around
-     #(ui/panes snapshot (framing source frame)
-                (merge (given snapshot)
-                       {:library     library
-                        :cache       cache
-                        ;; what the capabilities answer from is the host's: a pane
-                        ;; that reads it is kept until the host says it holds
-                        ;; something else (its `version`; a host that says none
-                        ;; holds one thing for as long as the graph stands)
-                        :cap-version (or (host "version") :local)
-                        :state       (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})))))
+    (cond->
+     (around
+      #(ui/panes snapshot (framing source frame)
+                 (merge (drawn-with snapshot)
+                        {:library     library
+                         :cache       cache
+                         ;; what the capabilities answer from is the host's: a pane
+                         ;; that reads it is kept until the host says it holds
+                         ;; something else (its `version`; a host that says none
+                         ;; holds one thing for as long as the graph stands) — and
+                         ;; the outbox it holds is one of the things it answers from
+                         :cap-version (cond-> (or (host "version") :local) held (vector (first @laid)))
+                         :state       (into {} (for [[k v] (js->clj (as-js (or state #js {})))] [(keyword k) v]))})))
+      held (loop/mark-pending held))))
 
 (defn ^:export panes
   "A UI document (its EDN text) in a state -> its pane tree, as an object; with the
@@ -322,11 +401,12 @@
   (let [{:strs [source state]} (read-json drawn)
         entry (read-json entry)
         {:strs [object view type]} (get entry "pending")
-        {:keys [snapshot library]} @loaded
-        {:keys [given around]} @application]
+        {:keys [library]} @loaded
+        {:keys [around]} @application
+        snapshot (shown)]
     (view-said (:pane (around
                        #(ui/view-drawing snapshot (ui/parse source)
-                                         (merge (given snapshot) {:library library :form :pane :state (slots state)})
+                                         (merge (drawn-with snapshot) {:library library :form :pane :state (slots state)})
                                          object view (presented-as object type))))
                entry)))
 
@@ -512,11 +592,12 @@
   is drawn as a button, and asks for its value in its sheet."
   ([table] (choices table nil))
   ([table state]
-   (let [{:keys [snapshot library]} @loaded
-         {:keys [given around]} @application]
+   (let [{:keys [library]} @loaded
+         {:keys [around]} @application
+         snapshot (shown)]
      (out (into {}
                 (for [[command kind value] (loop/choosing (in-table table) (in (or state "{}")))
-                      :let [offered (around #(loop/choice-of (ui/edit-panes snapshot library kind value (given snapshot))))]
+                      :let [offered (around #(loop/choice-of (ui/edit-panes snapshot library kind value (drawn-with snapshot))))]
                       :when offered]
                   [command offered]))))))
 
@@ -587,6 +668,30 @@
   [version]
   (out (sync/asking (when (string? version) version))))
 
+(defn- taken
+  "`sync-take`, as data."
+  [answer version]
+  (let [{:keys [snapshot tree walking]} @loaded
+        answer  (in answer)
+        ;; (an answer that says its kind is the first of an attempt, never a round of a
+        ;; walk: a walk kept from an attempt given up on is dropped, not gone on with —
+        ;; a walk's first answer carries its root node as a round carries nodes)
+        walking (when-not (and (map? answer) (contains? answer "sync")) walking)
+        said (if (nil? snapshot)
+               {:whole "no graph is loaded"}
+               (sync/take-answer {:snapshot snapshot :mine tree :walking walking
+                                  :version (when (string? version) version)}
+                                 answer))]
+    (cond
+      (:ask said)
+      (do (swap! loaded assoc :walking (:walking said) :tree (:mine (:walking said)))
+          {"ask" (:ask said)})
+      (:snapshot said)
+      (do (swap! loaded assoc :snapshot (:snapshot said) :tree (:tree said) :walking nil)
+          {"done" {"version" (:mark said)}})
+      (:same said) (do (swap! loaded assoc :walking nil) {"same" {"version" (:mark said)}})
+      :else (do (swap! loaded assoc :walking nil) {"whole" (:whole said)}))))
+
 (defn ^:export sync-take
   "An answer of the server's to the copy (its JSON text: GET /api/sync's, or POST
   /api/sync-nodes's) taken over the graph loaded, whose version is `version` (a
@@ -595,23 +700,24 @@
   mark; {\"same\" {\"version\"}}; {\"ask\" {\"method\" \"path\" \"body\"}}, the next
   request of a walk; {\"whole\" why}, the copy cannot follow and asks for the whole.
   What a walk has been sent is kept here between its steps, and the tree of the copy once
-  it is made (co.fwoar.moldable.sync/take-answer)."
+  it is made (co.fwoar.moldable.sync/take-answer). A walk is kept only for its own
+  rounds: the first answer of another attempt (one that says its kind) begins anew,
+  whether or not the port loaded the copy again."
   [answer version]
-  (let [{:keys [snapshot tree walking]} @loaded
-        said (if (nil? snapshot)
-               {:whole "no graph is loaded"}
-               (sync/take-answer {:snapshot snapshot :mine tree :walking walking
-                                  :version (when (string? version) version)}
-                                 (in answer)))]
-    (cond
-      (:ask said)
-      (do (swap! loaded assoc :walking (:walking said) :tree (:mine (:walking said)))
-          (out {"ask" (:ask said)}))
-      (:snapshot said)
-      (do (swap! loaded assoc :snapshot (:snapshot said) :tree (:tree said) :walking nil)
-          (out {"done" {"version" (:mark said)}}))
-      (:same said) (do (swap! loaded assoc :walking nil) (out {"same" {"version" (:mark said)}}))
-      :else (do (swap! loaded assoc :walking nil) (out {"whole" (:whole said)})))))
+  (out (taken answer version)))
+
+(defn ^:export sync-step
+  "JSON strings in, JSON out: the copy's catching up, a step at a time (loop/catch-up:
+  `state` what the last step answered, null to begin; `said` what happened) -> what the
+  port does next. An answer's body is taken over the graph loaded here (`syncTake`), so
+  the steps that carry one — \"take\", and a walk's answers — are asked of the core that
+  has the copy loaded."
+  [state said]
+  (let [said (in said)]
+    ;; (an attempt given up on leaves no walk behind)
+    (when (= "failed" (get said "op")) (swap! loaded assoc :walking nil))
+    (out (loop/catch-up (when (seq state) (in state)) said
+                        (fn [body version] (taken body version))))))
 
 (defn ^:export sync-root
   "The root of the tree of the facts of the graph loaded (co.fwoar.moldable.merkle), made
@@ -631,6 +737,30 @@
         db (d/serializable (:db s))]
     (unchecked-set o "db" (if (map? db) (clj->js db) db))
     (js/JSON.stringify o)))
+
+(defn ^:export outbox-effect
+  "A JSON string in, JSON out: an effect `run` handed back ([name argument ...]) -> the
+  step of the outbox it is ({\"step\" …}: the port adds the \"id\" it makes for it and
+  hands it to `outboxStep`), {\"lacks\" why} for a write that cannot be made as it is,
+  or null for an effect that is not the outbox's (loop/write-effect)."
+  [effect]
+  (out (loop/write-effect (in effect))))
+
+(defn ^:export outbox-step
+  "JSON strings in, JSON out: the outbox the port holds (null: none yet) and a step ->
+  what the port does next ({\"state\" [\"keep\"] [\"send\"] \"did\" \"holds\" …}:
+  loop/outbox-step)."
+  [held step]
+  (out (loop/outbox-step (when (seq held) (in held)) (in step))))
+
+(defn ^:export traced
+  "Say every step the sync takes here (co.fwoar.moldable.trace: an action of spec/sync's
+  CatchUp or SyncWrites — Hello, RecvDiff, Write, Send, RecvAck …) to `f`, a function
+  of the event's JSON text; with no function, no more. Nothing the core does depends on
+  it: it is for a run to be checked against the specification."
+  [f]
+  (trace/sink! ::port (when (fn? f) (fn [event] (f (js/JSON.stringify (clj->js event))))))
+  nil)
 
 (defn ^:export underneath
   "A JSON string in, JSON out: a newer drawing of what is shown has come that nobody
@@ -725,12 +855,13 @@
   ([command supplied specs doc] (accept-panes command supplied specs doc nil nil))
   ([command supplied specs doc source] (accept-panes command supplied specs doc source nil))
   ([command supplied specs doc source ui]
-   (let [{:keys [snapshot library]} @loaded
-         {:keys [given around]} @application
+   (let [{:keys [library]} @loaded
+         {:keys [around]} @application
+         snapshot (shown)
          specs (when (seq specs) (in specs))
          types (types-of source)]
      (out (around #(ui/accept-panes snapshot library command (in (or supplied "{}"))
-                                    (cond-> (given snapshot)
+                                    (cond-> (drawn-with snapshot)
                                       (seq specs) (assoc :specs (mapv vec specs) :doc (not-empty doc))
                                       types       (assoc :types types)
                                       (seq ui)    (assoc :ui ui))))))))
@@ -742,9 +873,10 @@
   `value` is the value as it stands, as written (or nothing)."
   ([kind] (edit-panes kind nil))
   ([kind value]
-   (let [{:keys [snapshot library]} @loaded
-         {:keys [given around]} @application]
-     (out (around #(ui/edit-panes snapshot library kind (not-empty value) (given snapshot)))))))
+   (let [{:keys [library]} @loaded
+         {:keys [around]} @application
+         snapshot (shown)]
+     (out (around #(ui/edit-panes snapshot library kind (not-empty value) (drawn-with snapshot)))))))
 
 (defn ^:export applicable
   "A UI document (its EDN text) and the objects shown (refs, JSON) -> which of its
@@ -754,7 +886,7 @@
   ([source objects] (applicable source objects nil))
   ([source objects state] (applicable source objects state nil))
   ([source objects state frame]
-   (out (ui/applicable (:snapshot @loaded) (framing source frame) (vec (in objects)) (:library @loaded)
+   (out (ui/applicable (shown) (framing source frame) (vec (in objects)) (:library @loaded)
                        (when (seq state) (in state))))))
 
 (defn ^:export inherit
@@ -947,6 +1079,10 @@
              :syncTake     sync-take
              :syncSnapshot sync-snapshot
              :syncRoot     sync-root
+             :syncStep     sync-step
+             :outboxEffect outbox-effect
+             :outboxStep   outbox-step
+             :traced       traced
              :named        named
              :prepareSheet prepare-sheet
              :give         give

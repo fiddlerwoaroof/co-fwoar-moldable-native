@@ -45,7 +45,7 @@ public final class OfflineCache: Sendable {
             ?? FileManager.default.temporaryDirectory
         let name = [base.host ?? "server", base.port.map(String.init) ?? "", base.path]
             .joined(separator: "_")
-            .map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" }
+            .map { (c: Character) -> Character in c.isLetter || c.isNumber || c == "." || c == "-" ? c : "_" }
         return OfflineCache(directory: support.appendingPathComponent("MoldableKit").appendingPathComponent(String(name)))
     }
 
@@ -201,6 +201,11 @@ public final class OfflineCache: Sendable {
     /// texts: kind "texts", key a ref); a key is a file name, never a path.
     public func kept(_ kind: String, _ key: String) -> String? {
         read(keptFile(kind, key)).map { String(decoding: $0, as: UTF8.self) }
+    }
+    /// Whether something is kept there, though it cannot be read now (a device locked since it
+    /// was started).
+    func hasKept(_ kind: String, _ key: String) -> Bool {
+        lock.withLock { FileManager.default.fileExists(atPath: url(keptFile(kind, key)).path) }
     }
     public func keep(_ kind: String, _ key: String, _ text: String) throws {
         try write(keptFile(kind, key), Data(text.utf8))

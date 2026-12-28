@@ -101,6 +101,50 @@ what a token does not allow. An HTML island comes with its gadgets already marke
 An object is the framework's own application's (`co.fwoar.moldable.objects`): an entity
 with an `:object/id`.
 
+**Writes, kept while the server is away.** A command's effect that writes is not posted
+by the port: it asks `outboxEffect(effect)` whether the effect is a write (`{"step" …}`;
+null for any other, `{"lacks" why}` for one that cannot be made), gives the step an id it
+makes (a UUID) and hands it to `outboxStep(held, step)` with the outbox it holds — JSON
+text the core answers as `"state"`. The answer says what to do: `"keep"` (write this
+durably, first), `"send"` (carry this request, and hand back its answer — the request's
+`"under"`, the status, the `Write-Outcome` and `Write-Pairing` headers, the body — or
+that none came, as the step `{"op" "answer" …}`),
+`"again"` (ask `{"op" "send"}` when the server may be there again), `"refresh"` (bring the
+copy along now), `"tell"` and `"note"` (what to say). The queue, the order, what is sent
+again, what a refusal or a conflict becomes (a draft, made again or let go of from the UI
+`outbox`) are `co.fwoar.moldable.outbox`'s, a pure reducer of the specification's steps
+(`spec/sync/SyncWrites.tla`); the port keeps a text and carries requests. **A write names
+the pairing it is sent under**: the server says the name of the pairing in force on every
+answer to a paired device (`Write-Pairing`), the port hands what each answer says of it to
+the core — a write's with its answer, any other's as the step `{"op" "paired" "name"
+header "under" n}`, the header as it is, absent included, and `n` the pairing the device
+was on when it made that request (`"pairing"` of the outbox it held then, 0 where it had
+none) — and the core puts the last name heard on each write it sends. A write that
+arrives after the device was paired again is refused by the server for the name it
+carries, and a refusal of a sending under a pairing since ended is not taken: the write
+is sent again. Once a name is heard, another is taken only from the server's refusal of a
+sending that named the present one (an answer may come late, and name a pairing since
+ended): the device is on that one from then, and the write goes again. **No write is sent while the core knows no
+name** (none heard yet, or the port said `{"op" "paired"}` with no name: paired again,
+not told): a step then answers `"ask"` in `"send"`'s place — a read to carry for its
+answer's `Write-Pairing` header alone (`GET /api/session`; the copy is not brought along
+by it) — and the port hands back `{"op" "asked" "under" (the ask's) "status" "pairing"
+header "body"}`, or `"error"` where none came. A refusal of it (401, 403) refuses the
+oldest write as its sending would have been refused — a draft — and asks for the next. A
+write that would replace a thing another queued write changes (a page saved behind a
+passage of it marked), or change one another replaces, is declined and said
+(`"did" "refused"`, `"tell"`). A server that answers the ask and names none (the framework's own application) is written to as before. A host that
+answers `outbox()` with the text it holds has its writes drawn over the copy
+(`outbox/lay`: the copy kept is never changed), the panes that show a queued write's
+object marked (`"unsent"`), and the `outbox` UI filled. The copy's catching up is asked
+the same way, a step at a time (`syncStep(state, said)`: `loop/catch-up`), and is held
+while a write is queued. It begins with what the outbox said last (`"holds"`, `"settled"`),
+is told of each answer whether it has the header `Graph-Behind` (`"behind"`: the server's
+graph was not built since its last write), and ends, where the copy was brought along or
+found current, with `"refreshed"`: the step to hand `outboxStep` once the copy is kept. A
+write applied stays laid over the copy until a graph that has it was sent; with `"again"`
+the copy is brought along once more in a while.
+
 **Threads (Swift).** A core is called on one thread only, the one its `CoreRoom` has for
 it, never on the main thread, and in a JavaScript machine of its own. A session has two, of
 the same script: `session.room` answers what a hand does (a gesture, a menu, a command, an
@@ -199,6 +243,12 @@ clojure -M:dev:test -e "(require 'co.fwoar.moldable-native.conformance-test) (cl
 
 The test needs `node`. It tests the core as built, so run `./build.sh` first after
 changing this library's ClojureScript or the framework's portable code.
+The others are run the same way: `loop-test`, `writes-test` (pure), and — against the core
+as built — `sync-test`, `designer-test`, `outbox-test` (a port played in node,
+`test/outbox.mjs`: writes queued with no server, the app killed, the queue drained,
+answers lost and come twice, a conflict, a refusal, redo and discard, a request and an
+answer that arrive after the device was paired again, the name asked for before a write
+is sent) and `catch-up-test`.
 
 ```
 clojure -M:dev:test -m co.fwoar.moldable-native.fixtures   # write the Swift tests' fixtures again
