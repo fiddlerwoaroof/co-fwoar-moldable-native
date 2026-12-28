@@ -240,12 +240,12 @@
     (testing "the app killed: the draft is there still, listed with what the server holds"
       (is (= ["w1"] (ids (get killed "held") "drafts")))
       (let [said (cells (get listed "panes"))]
-        (is (some #{"conflict"} said))
-        (is (some #{"1820"} said))
+        (is (some #{"Not made: conflict."} said))
+        (is (some #{"The server holds 1820."} said))
         (is (some #{"ada's :person/born is 1820, not 1815"} said))))
     (testing "what is done with a draft applies while there is one, and only then"
       (is (= {} (get waiting "applies")) "changes wait, none was refused: nothing to send again or discard")
-      (is (= {"send-again" true "discard" true} (get kept "applies")))
+      (is (= {"send-again" true "discard" true "settle" true} (get kept "applies")))
       (is (= {} (get none-left "applies")) "the last one discarded"))
     (testing "the sheet that asks which draft offers it"
       (is (some #(= {"value" "w1" "text" "change :person/born of ada (conflict)"} %)
@@ -269,6 +269,42 @@
       (is (= ["refused"] (dids gone)) "there is no such draft any more")
       (is (= 1900 (get-in server ["values" "grace :person/born"])))
       (is (= {"w2" 1 "w3" 1} (get server "applied"))))))
+
+(defn- nodes "Every pane of a drawing whose component is `tag`." [panes tag]
+  (filter #(and (map? %) (= tag (get % "tag"))) (tree-seq coll? #(if (map? %) (vals %) %) panes)))
+
+(deftest two-changes-of-one-text-are-shown-and-put-together
+  (let [title (fn [old new] ["change" "ada" ":object/title" old new])
+        {:strs [results sent server]}
+        (played [{"do" "offline"}
+                 {"do" "run" "effect" (title "Ada Lovelace" "Ada King Lovelace") "id" "w1"}
+                 {"do" "elsewhere" "object" "ada" "attr" ":object/title" "value" "Ada Lovelace of London"}
+                 {"do" "online"}
+                 {"do" "kill"}
+                 {"do" "panes" "source" outbox-doc}
+                 {"do" "accept" "command" "settle" "supplied" {"draft" "=w1"} "specs" [["text" "any" "text"]] "doc" "Put together" "source" outbox-doc "ui" "outbox"}
+                 {"do" "run" "effect" ["outbox-settle" "=w1" {"value" "Ada King Lovelace of London"}] "id" "w2"}
+                 {"do" "panes" "source" outbox-doc}])
+        [_ _ _ online _ shown sheet settled after] results]
+    (is (= ["sent" "conflict"] (dids online)))
+    (testing "the draft shows both changes, each from what both began from"
+      (is (= [["Your change" ["p" {} "Ada " ["strong" {} "King "] "Lovelace"] "added “King”"]
+              ["The server's change" ["p" {} "Ada Lovelace" ["strong" {} " of London"]] "added “of London”"]]
+             (mapv (fn [n] [(get n "label") (get-in n ["doc" 2]) (get n "said")]) (nodes (get shown "panes") "differences"))))
+      (is (some #{"Both changes fit together."} (cells (get shown "panes"))))
+      (is (= [["settle" "=w1"] ["send-again" "=w1"] ["discard" "=w1"]]
+             (mapv #(get-in % ["gadget" "activate"]) (nodes (get shown "panes") "button")))))
+    (testing "the sheet begins with the two put together, both changes still in sight"
+      (is (= "Ada King Lovelace of London" (get-in (first (nodes (get sheet "sheet") "field")) ["gadget" "value"])))
+      (is (= 2 (count (nodes (get sheet "sheet") "differences"))))
+      (is (= {"text" "sent/value"} (get-in sheet ["sheet" "args"]))))
+    (testing "what is settled is one write, over what the server held, and is applied"
+      (is (= ["queued" "applied"] (dids settled)))
+      (is (= {"attr" ":object/title" "old" "Ada Lovelace of London" "new" "Ada King Lovelace of London"}
+             (get (last sent) "body")))
+      (is (= "Ada King Lovelace of London" (get-in server ["values" "ada :object/title"])))
+      (is (= [] (ids (get settled "held") "drafts")))
+      (is (empty? (nodes (get after "panes") "differences"))))))
 
 (deftest a-refusal-is-a-draft-sent-again-under-its-own-id
   (let [{:strs [results sent server]}

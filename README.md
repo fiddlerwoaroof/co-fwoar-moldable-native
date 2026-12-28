@@ -111,8 +111,8 @@ durably, first), `"send"` (carry this request, and hand back its answer — the 
 that none came, as the step `{"op" "answer" …}`),
 `"again"` (ask `{"op" "send"}` when the server may be there again), `"refresh"` (bring the
 copy along now), `"tell"` and `"note"` (what to say). The queue, the order, what is sent
-again, what a refusal or a conflict becomes (a draft, made again or let go of from the UI
-`outbox`) are `co.fwoar.moldable.outbox`'s, a pure reducer of the specification's steps
+again, what a refusal or a conflict becomes (a draft, made again, settled with what the server holds — the effect
+`outbox-settle`, a draft and the text to send — or let go of from the UI `outbox`) are `co.fwoar.moldable.outbox`'s, a pure reducer of the specification's steps
 (`spec/sync/SyncWrites.tla`); the port keeps a text and carries requests. **A write names
 the pairing it is sent under**: the server says the name of the pairing in force on every
 answer to a paired device (`Write-Pairing`), the port hands what each answer says of it to

@@ -37,7 +37,7 @@
 //                                    request at the server (its answer comes back at
 //                                    once), an answer at the device
 //   {do: "panes", source, state}     a document drawn: its pane tree
-//   {do: "accept", command, source, ui, specs}   the sheet a command asks in
+//   {do: "accept", command, supplied, source, ui, specs}   the sheet a command asks in
 //   {do: "applies", source}          which of a document's commands that say when they
 //                                    apply do now (applicable's "commands")
 //   {do: "copy"}                     the copy as the core would write it (syncSnapshot)
@@ -199,7 +199,7 @@ for (const s of script) {
       case "hold": hold = s.what; waited = !!s.waited; out = {}; break;
       case "arrive": out = { log: arrive() }; break;
       case "panes": out = { panes: JSON.parse(core.panesJSON(s.source, JSON.stringify(s.state || {}))) }; break;
-      case "accept": out = { sheet: JSON.parse(core.acceptPanes(s.command, "{}", JSON.stringify(s.specs || []), s.doc || "", s.source || "", s.ui || "")) }; break;
+      case "accept": out = { sheet: JSON.parse(core.acceptPanes(s.command, JSON.stringify(s.supplied || {}), JSON.stringify(s.specs || []), s.doc || "", s.source || "", s.ui || "")) }; break;
       case "applies": out = { applies: JSON.parse(core.applicable(s.source, "[]", "{}")).commands || {} }; break;
       case "copy": out = { copy: JSON.parse(core.syncSnapshot()) }; break;
       case "refreshed": out = { log: step({ op: "refreshed", ids: s.behind ? [] : (held.settled || []).map((w) => w.id) }) }; break;

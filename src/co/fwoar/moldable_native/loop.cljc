@@ -853,6 +853,8 @@
 
     {\"step\" {\"op\" \"write\" \"write\" request}}        an effect that writes
     {\"step\" {\"op\" \"redo\"|\"discard\" \"draft\" id}}  a draft sent again, or let go of
+    {\"step\" {\"op\" \"redo\" \"draft\" id \"text\" t}}  a draft settled with what the server
+                                                    holds, and sent saying `t`
     {\"lacks\" why}                                   a write that cannot be made as it
                                                     is (a reply with no text): said,
                                                     and nothing is queued
@@ -864,6 +866,7 @@
         args (mapv plain-arg args)]
     (case effect-name
       "outbox-redo"    {"step" {"op" "redo" "draft" (str (first args))}}
+      "outbox-settle"  {"step" {"op" "redo" "draft" (str (first args)) "text" (str (second args))}}
       "outbox-discard" {"step" {"op" "discard" "draft" (str (first args))}}
       (when-let [request (outbox/request (into [effect-name] args))]
         (if-let [lacks (get request "lacks")]

@@ -290,6 +290,21 @@ final class OutboxTests: XCTestCase {
         XCTAssertNil(s.outboxNote)
     }
 
+    func testAConflictIsSettledWithWhatTheServerHolds() async throws {
+        let s = await session()
+        server.holds["ada :object/title"] = "Ada Lovelace of London"
+        await rename(s, "Ada Lovelace", "Ada King Lovelace")
+        await s.outbox.quiet()
+        await s.show("outbox")
+        XCTAssertTrue(said(s).contains("Both changes fit together."), "both are shown")
+        let draft = try XCTUnwrap(try kept()["drafts"]?[0])
+        let sent = await s.perform(["outbox-settle", draft["id"]!, "Ada King Lovelace of London"])
+        await s.outbox.quiet()
+        XCTAssertTrue(sent)
+        XCTAssertEqual(server.applied, ["Ada King Lovelace of London"], "both, in one write")
+        XCTAssertEqual(try kept()["drafts"], [])
+    }
+
     func testARefusalIsKeptAsADraftUntilItIsLetGoOf() async throws {
         let s = await session()
         await rename(s, "Ada Lovelace", "Ada Byron")
