@@ -15,10 +15,9 @@ final class Writes: Transport, @unchecked Sendable {
     func panes(name: String, state: JSON) async throws -> PaneTree { try await inner.panes(name: name, state: state) }
     func snapshot() async throws -> String { try await inner.snapshot() }
     func library() async throws -> [String: String] { try await inner.library() }
-    func write(_ path: String, _ body: JSON) async throws -> JSON { try await write(path, body, headers: [:]) }
-    func write(_ path: String, _ body: JSON, headers: [String: String]) async throws -> JSON {
-        lock.withLock { kept.append((path, headers)) }
-        return [:]
+    func answer(_ asked: ServerRequest) async throws -> HTTPAnswer {
+        if asked.method == "POST" { lock.withLock { kept.append((asked.path, asked.headers)) } }
+        return HTTPAnswer(status: 200, body: Data("{}".utf8))
     }
 }
 
@@ -66,6 +65,7 @@ final class OwnWriteTests: XCTestCase {
         server.changed = "Own, as the change left it"
         let ran = await s.perform(["change", "own-object", ["value": "status"], ["value": "open"], ["value": "done"]])
         XCTAssertTrue(ran)
+        await s.outbox.quiet()
         XCTAssertEqual(writes.written.map(\.path), ["/api/change"])
         XCTAssertEqual(writes.written.first?.headers["Moldable-Scope"], "own-object")
         XCTAssertEqual(followed.times, 1)

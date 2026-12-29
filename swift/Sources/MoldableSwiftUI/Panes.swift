@@ -12,6 +12,19 @@ extension FrameManager {
         register("row") { p, c in AnyView(RowPane(pane: p, ctx: c)) }
         register("measure") { p, c in AnyView(MeasurePane(pane: p, ctx: c)) }
         register("markdown") { p, c in AnyView(MarkdownPane(pane: p, ctx: c)) }
+        register("differences") { p, c in
+            // how one text differs from another: struck and strong runs of a document, and
+            // for a reader who does not see them, what was taken out and put in, in words
+            AnyView(
+                VStack(alignment: .leading, spacing: 4) {
+                    if let label = p["label"]?.string { Text(label).font(.footnote).foregroundStyle(.secondary) }
+                    if let said = p["said"]?.string {
+                        MarkdownPane(pane: p, ctx: c).accessibilityElement(children: .ignore).accessibilityLabel(said)
+                    } else {
+                        MarkdownPane(pane: p, ctx: c)
+                    }
+                })
+        }
         register("section") { p, c in AnyView(SectionPane(pane: p, ctx: c)) }
         register("dialog") { p, c in AnyView(DialogPane(pane: p, ctx: c)) }
         register("import") { p, c in AnyView(ImportPane(pane: p, ctx: c)) }

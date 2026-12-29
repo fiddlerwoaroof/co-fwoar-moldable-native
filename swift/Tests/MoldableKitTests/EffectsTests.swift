@@ -36,11 +36,18 @@ final class Writable: Transport, @unchecked Sendable {
         headers.append([:])
         return answers
     }
-    func write(_ path: String, _ body: JSON, headers: [String: String]) async throws -> JSON {
-        if refuses { throw HTTPTransport.Refused(status: 409, message: "ada's :person/born is 1816, not \"1815\"") }
-        written.append((path, body))
-        self.headers.append(headers)
-        return answers
+    /// The outbox's requests: a write, or what is asked before the first.
+    func answer(_ asked: ServerRequest) async throws -> HTTPAnswer {
+        guard asked.method == "POST" else { return HTTPAnswer(status: 200, body: Data("{}".utf8)) }
+        if refuses { return HTTPAnswer(status: 409, body: Data(#"{"error":"ada's :person/born is 1816, not 1815"}"#.utf8)) }
+        written.append((asked.path, try JSON.parse(asked.body ?? Data())))
+        headers.append(asked.headers)
+        return HTTPAnswer(status: 200, body: Data(answers.serialized.utf8))
+    }
+    /// Run a command and wait for what the server says of what it wrote.
+    @MainActor func run(_ s: Session, _ command: JSON, given: [String: JSON] = [:]) async {
+        await s.run(command, given: given)
+        await s.outbox.quiet()
     }
     func upload(_ path: String, _ query: [URLQueryItem], _ bytes: Data) async throws -> JSON {
         if refuses { throw HTTPTransport.Refused(status: 400, message: "not a file to import") }
@@ -70,54 +77,56 @@ final class EffectsTests: XCTestCase {
         server.drawn = []
 
         // a row's push-button: the attribute taken away
-        await s.run(["schema-remove", .value("person/name")])
+        await server.run(s, ["schema-remove", .value("person/name")])
         XCTAssertEqual(server.written.last?.path, "/api/schema")
         XCTAssertEqual(server.written.last?.body, ["remove": "person/name"])
         XCTAssertEqual(server.drawn, ["own"], "drawn again over the graph as it now is")
         XCTAssertNil(s.notice)
 
         // a form's button sends its fields as JSON text, as the browser's does
-        await s.run(["schema-set", .value(#"{"ident":"person/age","type":"long"}"#)])
+        await server.run(s, ["schema-set", .value(#"{"ident":"person/age","type":"long"}"#)])
         XCTAssertEqual(server.written.last?.body, ["set": ["ident": "person/age", "type": "long"]])
-        await s.run(["schema-declare", .value(#"{"kind":"book"}"#)])
+        await server.run(s, ["schema-declare", .value(#"{"kind":"book"}"#)])
         XCTAssertEqual(server.written.last?.body, ["declare": ["kind": "book"]])
 
-        await s.run(["fact-assert", .value("ada"), .value(#"{"attr":"person/age","value":"36"}"#)])
+        await server.run(s, ["fact-assert", .value("ada"), .value(#"{"attr":"person/age","value":"36"}"#)])
         XCTAssertEqual(server.written.last?.path, "/api/facts")
         XCTAssertEqual(server.written.last?.body, ["assert": ["ref": "ada", "attr": "person/age", "value": "36"]])
-        await s.run(["fact-retract", .value("ada"), .value("person/age"), .value("36")])
+        await server.run(s, ["fact-retract", .value("ada"), .value("person/age"), .value("36")])
         XCTAssertEqual(server.written.last?.body, ["retract": ["ref": "ada", "attr": "person/age", "json": "36"]])
 
         // a server that refuses says why, and nothing is drawn again
         server.refuses = true
         server.drawn = []
-        await s.run(["schema-remove", .value("nothing")])
-        XCTAssertEqual(s.notice, "not done: no such attribute")
+        await server.run(s, ["schema-remove", .value("nothing")])
+        XCTAssertEqual(s.outboxNote?["text"], "1 was not made: kept as a draft")
+        XCTAssertTrue(s.notice?.contains("take the attribute nothing away") == true, s.notice ?? "nothing said")
         XCTAssertEqual(server.drawn, [])
     }
 
     /// A view's change (ticket 0a13abf5): posted as the browser posts it, the object its
     /// scope — a header, never a token or an entity in the body — and what is shown drawn
-    /// again; a refusal is said, and nothing drawn.
+    /// again; a refusal is said and the change kept as a draft, and nothing drawn.
     func testAChangeIsPostedScopedToItsObjectAndARefusalSaid() async throws {
         let (s, server) = try await session()
         await s.show("own")
         server.drawn = []
         let ada: JSON = ["eid": 3, "type": "person", "title": "Ada Lovelace", "object": "ada", "ns": "person"]
-        await s.run(["change", "object", .value(":person/born"), .value("1815"), .value("1816")], given: ["object": ada])
+        await server.run(s, ["change", "object", .value(":person/born"), .value("1815"), .value("1816")], given: ["object": ada])
         XCTAssertNil(s.asking, "nothing lacked: nothing asked")
         XCTAssertEqual(server.written.last?.path, "/api/change")
         XCTAssertEqual(server.written.last?.body, ["attr": ":person/born", "old": "1815", "new": "1816"])
-        XCTAssertEqual(server.headers.last, ["Moldable-Scope": "ada"])
+        XCTAssertEqual(server.headers.last?["Moldable-Scope"], "ada")
+        XCTAssertNotNil(server.headers.last?["Write-Id"])
         XCTAssertEqual(server.drawn, ["own"], "drawn again over the graph as it now is")
         XCTAssertNil(s.notice)
 
         server.refuses = true
         server.drawn = []
         let before = server.written.count
-        await s.run(["change", "object", .value(":person/born"), .value("1815"), .value("1817")], given: ["object": ada])
+        await server.run(s, ["change", "object", .value(":person/born"), .value("1815"), .value("1817")], given: ["object": ada])
         XCTAssertEqual(server.written.count, before)
-        XCTAssertEqual(s.notice, #"not changed: ada's :person/born is 1816, not "1815""#)
+        XCTAssertTrue(s.notice?.contains("ada's :person/born is 1816, not 1815") == true, s.notice ?? "nothing said")
         XCTAssertEqual(server.drawn, [])
     }
 

@@ -50,8 +50,6 @@ extension Session {
             if let object = args.first?.text, !object.isEmpty, frame != nil {
                 return await follow(exploreAddress(object))
             }
-        case "schema-set", "schema-remove", "schema-declare", "fact-assert", "fact-retract":
-            return await edit(what, args)
         case "import-data":
             return await importData(args)
         case "design":
@@ -116,76 +114,6 @@ extension Session {
         } catch {
             notice = "Couldn't describe \(object). \(plainly(error))"
         }
-        return true
-    }
-
-    /// The graph edited (the `:schema` and `:facts` components' effects): the server
-    /// writes the change, as the browser asks it to, and what is shown is drawn again
-    /// over the graph as it now is -> whether it was (a tree was drawn).
-    fileprivate func edit(_ effect: String, _ args: [BoundArg]) async -> Bool {
-        func text(_ at: Int) -> String { args.indices.contains(at) ? args[at].text : "" }
-        // a form's fields, as its button sends them: JSON text ({field value})
-        func form(_ at: Int) -> JSON { (try? JSON.parse(text(at).isEmpty ? "{}" : text(at))) ?? [:] }
-        let schema = effect.hasPrefix("schema-")
-        let body: JSON
-        switch effect {
-        case "schema-set": body = ["set": form(0)]
-        case "schema-remove": body = ["remove": .string(text(0))]
-        case "schema-declare": body = ["declare": form(0)]
-        case "fact-assert":
-            var fact = form(1).object ?? [:]
-            fact["ref"] = .string(text(0))
-            body = ["assert": .object(fact)]
-        default:
-            body = ["retract": ["ref": .string(text(0)), "attr": .string(text(1)), "json": .string(text(2))]]
-        }
-        do {
-            _ = try await transport.write(schema ? "/api/schema" : "/api/facts", body)
-        } catch {
-            notice = "not done: \(plainly(error))"
-            return false
-        }
-        await wroteShown()
-        return true
-    }
-
-    /// One attribute of an object changed from the value it holds to another (the
-    /// `change` command, a view's one write): posted as the browser's command loop posts
-    /// it — `POST /api/change`, the object named by the `Moldable-Scope` header, to
-    /// which the server narrows the transport's token; the body names no entity — and
-    /// what is shown drawn again over the graph as it now is. A refusal (the object no
-    /// longer holds the old value; an attribute no view may change) is said, and nothing
-    /// is drawn again -> whether it was.
-    func change(_ parts: [JSON]) async -> Bool {
-        guard parts.count >= 4, let scope = BoundArg(json: parts[0])?.text, !scope.isEmpty else {
-            notice = "not changed: a change names its object, attribute, old and new values"
-            return false
-        }
-        // a value as the browser's loop reads one: a value's text, an object's ref, a
-        // literal ("=" its mark of a value) — and nothing as nothing
-        func value(_ x: JSON) -> JSON {
-            if let v = x["value"]?.string { return .string(v) }
-            if let o = x["object"] { return o }
-            if let s = x.string, s.hasPrefix("=") { return .string(String(s.dropFirst())) }
-            return x
-        }
-        var fields: [String: JSON] = ["attr": .string(value(parts[1]).text), "old": value(parts[2]), "new": value(parts[3])]
-        // a move that asks for a value (the `move` command): the attribute it asks for,
-        // and the value, set with it
-        if parts.count >= 6 {
-            let asks = value(parts[4]).text
-            if !asks.isEmpty { fields["with"] = .object([asks: value(parts[5])]) }
-        }
-        let body = JSON.object(fields)
-        do {
-            _ = try await transport.write("/api/change", body, headers: ["Moldable-Scope": scope])
-        } catch {
-            notice = "not changed: \(plainly(error))"
-            return false
-        }
-        notice = nil
-        // (the reader's own write: what its rebuild brings is drawn, not noted)
-        await wroteShown()
         return true
     }
 

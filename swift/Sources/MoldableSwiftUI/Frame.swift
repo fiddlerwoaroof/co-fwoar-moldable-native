@@ -422,6 +422,7 @@ private struct PageMainColumn: View {
             }
             .loadingVeil(session, hasContent: hasContent)
             if let changed = session.changed { ChangedBar(session: session, changed: changed) }
+            if let note = session.outboxNote { OutboxBar(session: session, note: note) }
             if let notice = session.notice { NoticeBar(notice: notice, retry: session.retry) }
         }
     }
@@ -449,6 +450,44 @@ struct ChangedBar: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// What waits to be sent, or was not taken by the server, said as `ChangedBar` says its own:
+/// the core's words, beside a gadget for the command that shows it (`Session.outboxNote`).
+struct OutboxBar: View {
+    let session: Session
+    let note: JSON
+    var body: some View {
+        Divider()
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Label(note["text"]?.string ?? "", systemImage: "arrow.up.circle")
+                .labelStyle(.titleAndIcon)
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let command = note["command"] {
+                Button(note["label"]?.string ?? "Show") { Task { await session.run(command) } }
+                    .font(.footnote)
+                    .buttonStyle(.borderless)
+                    .fingerSized()
+                    .accessibilityHint("Shows the changes made on this device")
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The discreet mark on what shows an object a change to which waits to be sent (a pane the
+/// core says is "unsent"): in its corner, over nothing that is pressed.
+struct Unsent: ViewModifier {
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .topTrailing) {
+            Image(systemName: "arrow.up.circle")
+                .font(.caption2).foregroundStyle(.secondary)
+                .allowsHitTesting(false)
+                .accessibilityLabel("Not sent yet")
+        }
     }
 }
 

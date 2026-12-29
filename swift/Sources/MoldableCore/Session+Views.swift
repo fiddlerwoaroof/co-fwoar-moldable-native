@@ -206,7 +206,8 @@ extension Session {
     }
 
     private func answerView(_ objects: [String], of ui: DrawnUI, drawing mine: Int) async {
-        var said = ui.offline ? nil : try? await transport.applicable(name: ui.name, objects: objects, state: ui.state)
+        let ours = ui.offline || (tree?.isTheDevices == true && hasGraph)
+        var said = ours ? nil : try? await transport.applicable(name: ui.name, objects: objects, state: ui.state)
         guard mine == drawing else { return }
         if said?.object == nil, let graph = await core(drawing: ui), let source = ui.source {
             let frame = frame

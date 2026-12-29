@@ -37,12 +37,14 @@ public final class Session {
     /// What is loaded in `graph`; nil until a copy is.
     @ObservationIgnored var loaded: Loaded?
     public let cache: OfflineCache?
+    /// The writes made here and not yet answered: the one outbox of the copy's server.
+    @ObservationIgnored let outbox: Outbox
     /// Whether a copy of the graph is kept (synced now, or before) to be drawn from: the
     /// core takes it up when it is first asked something of it.
     public internal(set) var hasGraph = false
     @ObservationIgnored var takingUp: Task<Void, Never>?
     /// The copy's graph being brought to the server's (`caughtUp`): one at a time.
-    @ObservationIgnored var catchingUp: Task<CaughtUp?, Error>?
+    @ObservationIgnored var catchingUp: Task<CaughtUp, Error>?
     /// Told each tree the server sends (a UI's name, its tree): where an application
     /// keeps what came with it (`PaneTree.extras`), to draw it again offline.
     @ObservationIgnored public var received: (@Sendable (String, PaneTree) -> Void)?
@@ -252,12 +254,24 @@ public final class Session {
     public func say(_ text: String) { notice = text }
 
     public init(transport: Transport, core: sending Core, cache: OfflineCache? = nil) {
-        self.transport = transport
+        let outbox = Outbox.of(cache)
+        self.outbox = outbox
+        if var http = transport as? HTTPTransport {
+            // (every answer says which pairing is in force)
+            http.exchange = HearingExchange(inner: http.exchange, outbox: outbox)
+            self.transport = http
+        } else {
+            self.transport = transport
+        }
         let room = CoreRoom(core)
         self.room = room
         self.graph = room.another(name: Session.graphThread)
         self.cache = cache
         hasGraph = cache?.syncedAt != nil
+        // (the core draws the copy with what waits laid over it)
+        room.provide("outbox") { [said = outbox.said] _ in said.withLock { $0.text } }
+        outbox.join(self)
+        if cache != nil { Task { await outbox.begin() } }
     }
 
     /// A session of its own beside `other` — over the same transport, its cores of the same
@@ -265,6 +279,7 @@ public final class Session {
     /// with nothing shown and no copy: a tool's in a window of its own (`Designer`).
     init(beside other: Session) {
         transport = other.transport
+        outbox = other.outbox
         let room = other.room.another(name: "co.fwoar.moldable.tool")
         self.room = room
         graph = room.another(name: Session.graphThread)
@@ -323,6 +338,7 @@ extension Session {
         let what = parts.first?.string ?? ""
         let args = parts.dropFirst().map { BoundArg(json: $0) ?? .value("") }
         let arg = args.first
+        if let drew = await write(effect) { return drew }
         if let perform = effects[what] { return await perform(self, args) }
         switch what {
         case "show-ui":
@@ -370,10 +386,6 @@ extension Session {
                 Self.open(url)
                 return false
             }
-        case "change":
-            // one attribute of an object, from the value it holds to another: its
-            // values as the core gave them (nothing is not the empty text)
-            return await change(Array(parts.dropFirst()))
         case "sort":
             // nothing for a session to do. A table whose document holds its order (a
             // `:sort` slot) is sorted by `set-slot`, its headings' command, and drawn

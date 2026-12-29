@@ -31,6 +31,7 @@ public final class Reachability: Sendable {
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
+    private let back = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
     private let clock: @Sendable () -> ContinuousClock.Instant
     private let monitor: NWPathMonitor?
     static let logger = Logger(subsystem: "co.fwoar.moldable", category: "reachability")
@@ -42,7 +43,7 @@ public final class Reachability: Sendable {
         if watching {
             let monitor = NWPathMonitor()
             self.monitor = monitor
-            let state = state
+            let (state, back) = (state, back)
             let seen = OSAllocatedUnfairLock(initialState: false)
             monitor.pathUpdateHandler = { path in
                 // (the first update is the network as it is: nothing changed)
@@ -53,6 +54,7 @@ public final class Reachability: Sendable {
                 guard before, path.status == .satisfied else { return }
                 state.withLock { $0 = State() }
                 Reachability.logger.info("the network changed: the server will be asked again")
+                back.withLock { $0 }?()
             }
             monitor.start(queue: DispatchQueue(label: "co.fwoar.moldable.reachability"))
         } else {
@@ -62,12 +64,16 @@ public final class Reachability: Sendable {
 
     deinit { monitor?.cancel() }
 
+    /// Told when the device's network has changed: what waits to be sent may go.
+    func whenBack(_ body: @escaping @Sendable () -> Void) { back.withLock { $0 = body } }
+
     /// Whether the server is taken to answer now: no failure is standing.
     public var reachable: Bool { state.withLock { s in s.until.map { clock() >= $0 } ?? true } }
 
     /// Refuse a request that only reads while a failure stands -> throws `Waiting`.
     func admit(_ request: URLRequest, posted: Set<String> = []) throws {
-        guard Self.reads(request, posted: posted) else { return }
+        // (what the outbox asks before it writes goes as a write does)
+        guard Self.reads(request, posted: posted), !OutboxRequest.isOne else { return }
         let now = clock()
         if let left = state.withLock({ s -> Duration? in s.until.flatMap { now < $0 ? $0 - now : nil } }) {
             throw Waiting(seconds: max(1, Int(left.components.seconds)))

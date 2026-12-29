@@ -385,12 +385,14 @@ extension Session {
     /// by their tokens), those put back; the whole tree where it holds none, or where
     /// one left out is not there to put back.
     private func drawn(name: String, state: JSON, over held: PaneTree?) async throws -> PaneTree {
-        if let held, let known = held.tokens,
-            let tree = try await transport.panes(name: name, state: state, known: known).reusing(held)
-        {
-            return tree
+        var tree: PaneTree?
+        if let held, let known = held.tokens {
+            tree = try await transport.panes(name: name, state: state, known: known).reusing(held)
         }
-        return try await transport.panes(name: name, state: state)
+        let made: PaneTree
+        if let tree { made = tree } else { made = try await transport.panes(name: name, state: state) }
+        if made.isTheDevices, hasGraph, let own = try? await fromCopy(name, state, whole: false) { return own.tree }
+        return made
     }
 
     /// The objects of a tree whose tested translators are still to be answered: those it
@@ -405,6 +407,7 @@ extension Session {
     /// a server out of reach or one that refuses — by the core over the copy.
     private func answer(name: String, _ objects: [String], drawing mine: Int) async {
         guard !objects.isEmpty else { return }
+        if tree?.isTheDevices == true, hasGraph { return await tested(fromCopy: objects, drawing: mine) }
         // (with the state shown: the commands that say :when are answered again too)
         let said = try? await transport.applicable(name: name, objects: objects, state: state)
         guard mine == generation else { return }
